@@ -1,0 +1,886 @@
+/**
+ * Question-bank tests. A host keeps topic banks (for example "Excel"). Each bank holds questions with a
+ * category (a subtopic, for example "Shortcuts") and a difficulty (easy, medium, hard).
+ * A test draws from one bank: a fixed number of questions for each row (category + difficulty), the same
+ * for every player, but a different random set. Each question has its own timer, enforced on the server.
+ * Correct answers never leave the server until the feedback PDF, which a player gets after finishing.
+ *
+ * Question types: mcq (one or more right options), tf, text (typed answer), match (pairs), pic (tap a box).
+ *
+ * Storage keys (in the Hub's storage):
+ *   qb:banks:<owner>            { banks: [{ id, name, createdAt }] }  (the first bank is always "main")
+ *   qb:bank:<owner>             questions of the "main" bank: { questions: [...] }
+ *   qb:bank:<owner>:<bankId>    questions of another bank
+ *   qb:test:<id>                test settings (includes its 10-character code and its bank)
+ *   qb:code:<CODE>              the test id for a test code
+ *   qb:attempt:<id>             one player's attempt (holds answers, never sent to players)
+ *   qb:used:<test>:<email>      the attempt id, so each email takes a test once
+ *   qb:retake:<id>              a retake request: pending, approved, declined or used
+ *   qb:retakeof:<test>:<email>  the open retake request id for that email
+ */
+import { createPersonalFeedback } from './personal-feedback.js';
+
+export function createQbank(h) {
+  const { normalizeQuiz, str, json, randHex, clampInt, normText } = h;
+  const pfb = createPersonalFeedback({ str });
+
+  const MAIN = 'main';
+  const BANKS = (owner) => 'qb:banks:' + owner;
+  const BANK = (owner, bank = MAIN) => (bank === MAIN ? 'qb:bank:' + owner : 'qb:bank:' + owner + ':' + bank);
+  const TEST = (id) => 'qb:test:' + id;
+  const CODE = (c) => 'qb:code:' + c;
+  const ATT = (id) => 'qb:attempt:' + id;
+  const USED = (t, email) => 'qb:used:' + t + ':' + email;
+  const RETAKE = (id) => 'qb:retake:' + id;
+  const RETAKE_OF = (t, email) => 'qb:retakeof:' + t + ':' + email;
+  const GRACE_MS = 1500; // a late answer within this grace still counts
+  const MAX_DRAW = 100;
+  const MAX_BANKS = 20;
+  const TYPES = ['mcq', 'tf', 'text', 'match', 'pic'];
+  const LEVELS = ['easy', 'medium', 'hard'];
+  // 10-character test codes: no look-alike characters (0, O, 1, I, L).
+  const CODE_ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const CODE_LEN = 10;
+
+  const randomFrom = (alpha, n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => alpha[x % alpha.length]).join('');
+  async function newTestCode(store) {
+    for (;;) {
+      const c = randomFrom(CODE_ALPHA, CODE_LEN);
+      if (!(await store.get(CODE(c)))) return c;
+    }
+  }
+  const istText = (ms) => {
+    if (!ms) return '';
+    const d = new Date(ms + 330 * 60 * 1000); // India time, no daylight saving
+    return d.toISOString().slice(0, 16).replace('T', ' ') + ' IST';
+  };
+
+  async function bankList(store, owner) {
+    const idx = (await store.get(BANKS(owner))) || { banks: [] };
+    if (!idx.banks.some((b) => b.id === MAIN)) idx.banks.unshift({ id: MAIN, name: 'Question bank', createdAt: 0 });
+    return idx.banks;
+  }
+  async function bankFor(store, owner, id) {
+    const banks = await bankList(store, owner);
+    return banks.find((b) => b.id === (id || MAIN)) || null;
+  }
+  async function bankQuestions(store, owner, bankId) {
+    return ((await store.get(BANK(owner, bankId || MAIN))) || {}).questions || [];
+  }
+
+  // A test is found by its code, or by its old id (links made before codes existed still work).
+  async function resolveTest(store, key) {
+    const tid = (await store.get(CODE(String(key).toUpperCase()))) || key;
+    return store.get(TEST(tid));
+  }
+
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const r = crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+      const j = Math.floor(r * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  // Validate one question with the live quiz rules (all five types), plus category and difficulty.
+  const tfLabelsOf = (q) => { const l = q && Array.isArray(q.tfLabels) ? q.tfLabels.map((x) => String(x || '').trim()) : []; return l.length === 2 && l[0] && l[1] ? l : ['True', 'False']; };
+  function cleanQuestion(b) {
+    const category = str(b.category || b.tag, 40);
+    if (!category) return { error: 'Add a category for this question, for example "Excel" or "Safety".' };
+    const difficulty = LEVELS.includes(b.difficulty) ? b.difficulty : 'medium';
+    const type = TYPES.includes(b.type) ? b.type : 'mcq';
+    const { quiz, errors } = normalizeQuiz({
+      questions: [{
+        type, text: b.text, rationale: b.rationale, options: b.options, correct: b.correct,
+        accepted: b.accepted, open: b.open, pairs: b.pairs, image: b.image, target: b.target, aspect: b.aspect, tfLabels: b.tfLabels,
+      }],
+    });
+    if (errors.length) return { error: errors[0] };
+    const q = quiz.questions[0];
+    const out = { id: randHex(8), category, difficulty, type: q.type, text: q.text, rationale: q.rationale || '' };
+    if (q.image && q.type !== 'pic') out.image = q.image; // optional picture shown with the question
+    if (q.type === 'mcq') Object.assign(out, { options: q.options, correct: q.correct });
+    if (q.type === 'tf') { out.correct = q.correct; if (q.tfLabels) out.tfLabels = q.tfLabels; }
+    if (q.type === 'text') Object.assign(out, { open: !!q.open, accepted: q.accepted || [] });
+    if (q.type === 'match') out.pairs = q.pairs;
+    if (q.type === 'pic') Object.assign(out, { image: q.image, target: q.target, aspect: q.aspect });
+    return { q: out };
+  }
+
+  // What a player may see of a question at the moment they are asked it. Never the answer key.
+  function publicQuestion(q) {
+    // The optional picture of any question goes with it (a "click the picture" question sends its picture below).
+    const base = { id: q.id, category: q.category, difficulty: q.difficulty, type: q.type, text: q.text, ...(q.image ? { image: q.image } : {}) };
+    if (q.type === 'mcq') return { ...base, options: q.options, multi: q.correct.length > 1 };
+    if (q.type === 'tf') return { ...base, labels: tfLabelsOf(q) };
+    if (q.type === 'text') return base;
+    if (q.type === 'pic') return { ...base, image: q.image, aspect: q.aspect };
+    if (q.type === 'match') {
+      return {
+        ...base,
+        lefts: q.pairs.map((p) => ({ text: p.left, image: p.leftImage || '' })),
+        rights: q.order.map((i) => ({ text: q.pairs[i].right, image: q.pairs[i].rightImage || '' })),
+      };
+    }
+    return base;
+  }
+
+  // Does the answer fit the question? Returns true or false.
+  function isCorrect(q, answer) {
+    if (answer === null || answer === undefined) return false;
+    if (q.type === 'tf') return typeof answer === 'boolean' && answer === q.correct;
+    if (q.type === 'mcq') {
+      if (!Array.isArray(answer) || !answer.length) return false;
+      const picked = [...new Set(answer.map(Number))].sort((a, b) => a - b);
+      const right = [...q.correct].sort((a, b) => a - b);
+      return picked.length === right.length && picked.every((x, i) => x === right[i]);
+    }
+    if (q.type === 'text') {
+      const a = normText(String(answer)).trim();
+      if (!a) return false;
+      return q.open || q.accepted.some((x) => normText(x).trim() === a);
+    }
+    if (q.type === 'match') {
+      // answer[i] = the position in the shuffled right column chosen for left item i
+      if (!Array.isArray(answer) || answer.length !== q.key.length) return false;
+      return q.key.every((k, i) => Number(answer[i]) === k);
+    }
+    if (q.type === 'pic') {
+      const x = Number(answer && answer.x), y = Number(answer && answer.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      const t = q.target;
+      return x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h;
+    }
+    return false;
+  }
+
+  // Parse the draw rows: [{category, difficulty: 'easy'|'medium'|'hard', count}]. Every row needs a difficulty,
+  // so every player gets the same mix of levels.
+  function validateDraw(draw) {
+    if (!Array.isArray(draw) || !draw.length) return { error: 'Add at least one row to draw from.' };
+    const out = [];
+    for (const d of draw) {
+      const category = str(d && d.category, 40);
+      const difficulty = d && LEVELS.includes(d.difficulty) ? d.difficulty : null;
+      const count = clampInt(d && d.count, 1, MAX_DRAW, 0);
+      if (!category || !count) return { error: 'Each row needs a category and a number of questions.' };
+      if (!difficulty) return { error: `Choose easy, medium or hard for "${category}", so every player gets the same mix.` };
+      if (out.some((x) => x.category === category && x.difficulty === difficulty)) return { error: `"${category}" (${difficulty}) is listed twice.` };
+      out.push({ category, difficulty, count });
+    }
+    const total = out.reduce((n, x) => n + x.count, 0);
+    if (total > MAX_DRAW) return { error: `A test can have at most ${MAX_DRAW} questions.` };
+    return { draw: out, total };
+  }
+
+  const poolFor = (bank, d) => bank.filter((q) => q.category === d.category && q.difficulty === d.difficulty);
+
+  // Prepare a question for one attempt: a match question gets its own shuffled right column.
+  function prepare(q) {
+    const copy = { ...q };
+    if (q.type === 'match') {
+      copy.order = shuffle(q.pairs.map((_, i) => i));
+      const pos = new Array(q.pairs.length);
+      copy.order.forEach((pairIndex, k) => { pos[pairIndex] = k; });
+      copy.key = pos; // for left item i, the right column position that is correct
+    }
+    return copy;
+  }
+
+  // Move the attempt past any question whose time has run out (no answer).
+  // Each question has its own time (quiz questions have one; bank questions use the test's time).
+  // A test with no time limit (seconds 0): each question waits until it is answered. Its deadline is set a year
+  // ahead, so it never runs out but every "question is open" check still works.
+  const secsFor = (att, i) => (att.untimed ? 0 : (att.questions[i] && att.questions[i].time) || att.seconds);
+  const UNTIMED_MS = 365 * 24 * 3600 * 1000;
+  // Total time (optional): att.clock = { ms, used, runStart }. It runs while a question is open and stops while a
+  // self assessment shows the answer (runStart null). Time left = ms - used - (running ? now - runStart : 0).
+  const newClock = (minutes, now) => (minutes > 0 ? { ms: minutes * 60000, used: 0, runStart: now } : null);
+  const clockEnd = (att) => (att.clock && att.clock.runStart ? att.clock.runStart + att.clock.ms - att.clock.used : Infinity);
+  const clockLeft = (att, now) => (!att.clock ? null : Math.max(0, att.clock.ms - att.clock.used - (att.clock.runStart ? now - att.clock.runStart : 0)));
+  function clockPause(att, now) { const c = att.clock; if (c && c.runStart) { c.used = Math.min(c.ms, c.used + (now - c.runStart)); c.runStart = null; } }
+  function clockResume(att, now) { const c = att.clock; if (c && !c.runStart) c.runStart = now; }
+  // A question's deadline: its own time (or none), but never after the total time runs out.
+  const nextDeadline = (att, from) => Math.min(from + (att.untimed ? UNTIMED_MS : secsFor(att, att.index) * 1000), clockEnd(att));
+
+  // Move the attempt past any question whose time has run out (no answer). A paused attempt (reveal, waiting for Next) has no deadline.
+  // When the total time runs out, every question left counts as no answer and the attempt finishes.
+  // Time a finished attempt took: the total clock's time when it has one (it stops while answers are shown), else start to finish.
+  const timeUsed = (a) => (!a.done ? null : a.clock ? a.clock.used : Math.max(0, (a.finishedAt || a.startedAt) - a.startedAt));
+  function timeUp(att, now) {
+    const end = Math.min(now, clockEnd(att));
+    while (att.index < att.questions.length) { att.answers.push({ id: att.questions[att.index].id, answer: null, correct: false }); att.index++; }
+    att.done = true; att.finishedAt = end; att.timedOut = true;
+    att.clock.used = att.clock.ms; att.clock.runStart = null; att.deadline = null;
+  }
+  function advance(att, now) {
+    // Questions whose own time ran out first, in order. A deadline that equals the end of the total time is left for
+    // the total-time check below, so "ran out of time" is only reported when the total time really ended it.
+    while (!att.done && att.deadline && now > att.deadline + GRACE_MS) {
+      if (att.clock && att.clock.runStart && att.deadline >= clockEnd(att)) break;
+      att.answers.push({ id: att.questions[att.index].id, answer: null, correct: false });
+      att.index++;
+      if (att.index >= att.questions.length) { att.done = true; att.finishedAt = att.deadline; }
+      else att.deadline = nextDeadline(att, att.deadline);
+    }
+    if (!att.done && att.clock && att.clock.runStart && now > clockEnd(att) + GRACE_MS) timeUp(att, now);
+    if (att.done) clockPause(att, att.finishedAt || now);
+    return att;
+  }
+
+  function view(att) {
+    const total = att.questions.length;
+    const now = Date.now();
+    if (att.done) return { title: att.title, done: true, score: att.score, total, answered: att.answers.filter((a) => a && a.answer !== null && a.answer !== undefined).length, timedOut: !!att.timedOut, now };
+    return {
+      title: att.title, done: false, index: att.index, total, seconds: secsFor(att, att.index),
+      deadline: att.deadline || null, now, question: publicQuestion(att.questions[att.index]),
+      clock: att.clock ? { ms: att.clock.ms, left: clockLeft(att, now), running: !!att.clock.runStart } : null,
+    };
+  }
+
+  // When a test can be started: 'open', 'before' its start time, 'after' its end time, or 'closed' by the host.
+  function windowState(t, now = Date.now()) {
+    if (!t.open) return 'closed';
+    if (t.opensAt && now < t.opensAt) return 'before';
+    if (t.closesAt && now > t.closesAt) return 'after';
+    return 'open';
+  }
+
+  // ---------------------------------------------------------------- feedback PDF
+  // Answers as text, for the PDF. The stored question is used, so match and picture answers can be read back.
+  const pct = (n) => Math.round(n * 100);
+  function answerText(q, ans) {
+    const a = ans ? ans.answer : null;
+    if (a === null || a === undefined) return '(no answer)';
+    if (q.type === 'tf') return tfLabelsOf(q)[a ? 0 : 1];
+    if (q.type === 'mcq') return (Array.isArray(a) ? a : [a]).map((i) => (q.options || [])[Number(i)]).filter((x) => x != null).join(', ') || '(no answer)';
+    if (q.type === 'text') return String(a);
+    if (q.type === 'match') {
+      return q.pairs.map((p, i) => {
+        const pos = Array.isArray(a) ? a[i] : undefined;
+        const right = pos === undefined ? '(none)' : (q.pairs[q.order[Number(pos)]] || {}).right;
+        return `${p.left} -> ${right || '(none)'}`;
+      }).join('\n');
+    }
+    if (q.type === 'pic') return ans.correct ? 'Tapped inside the right area' : 'Tapped outside the right area';
+    return '(no answer)';
+  }
+  function correctText(q) {
+    if (q.type === 'tf') return tfLabelsOf(q)[q.correct ? 0 : 1];
+    if (q.type === 'mcq') return q.correct.map((i) => q.options[i]).join(', ');
+    if (q.type === 'text') return q.open ? '(any answer)' : q.accepted.join(' / ');
+    if (q.type === 'match') return q.pairs.map((p) => `${p.left} -> ${p.right}`).join('\n');
+    if (q.type === 'pic') return 'The highlighted area on the picture';
+    return '';
+  }
+  // Greedy word wrap for the PDF's Helvetica text.
+  function wrapText(text, max) {
+    const out = [];
+    for (const para of String(text).split('\n')) {
+      let line = '';
+      for (let word of para.split(' ')) {
+        while (word.length > max) {
+          if (line) { out.push(line); line = ''; }
+          out.push(word.slice(0, max));
+          word = word.slice(max);
+        }
+        if (!line) line = word;
+        else if ((line + ' ' + word).length <= max) line += ' ' + word;
+        else { out.push(line); line = word; }
+      }
+      out.push(line);
+    }
+    return out;
+  }
+  // A small one-column PDF written by hand (standard fonts, ASCII text only, no images).
+  // The feedback report: the same layout as the player's report for a live or practice quiz (Novintix Quiz header,
+  // question-by-question table, the answer in green or red, the explanation for a wrong answer). Save as PDF from the browser.
+  // Each question with the person's answer, the correct answer, right/wrong and the explanation.
+  function reportRows(att) {
+    return att.questions.map((q, i) => {
+      const ans = att.answers[i];
+      const status = !ans || ans.answer === null || ans.answer === undefined ? 'No answer' : ans.correct ? 'Right' : 'Wrong';
+      return { n: i + 1, text: q.text, status, category: q.category || '',
+        yours: status === 'No answer' ? '' : answerText(q, ans).replace(/ -> /g, ' → '), correct: correctText(q).replace(/ -> /g, ' → '),
+        points: ans && ans.correct ? 1 : 0, why: q.rationale || '' };
+    });
+  }
+  function reportPage(att) {
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const total = att.questions.length;
+    const right = att.answers.filter((x) => x && x.correct).length;
+    const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
+    const when = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const started = att.startedAt, ended = att.finishedAt || att.startedAt;
+    const breakdown = (key, title, label) => {
+      const byKey = new Map();
+      att.questions.forEach((q, i) => {
+        const r = byKey.get(q[key]) || { asked: 0, correct: 0 };
+        const ans = att.answers[i];
+        if (ans) { r.asked++; if (ans.correct) r.correct++; }
+        byKey.set(q[key], r);
+      });
+      return `<h3 style="color:#033c59;margin:22px 0 8px">${title}</h3>
+<table style="width:100%;border-collapse:collapse;font-size:14px">
+<tr style="background:#eef3f6;text-align:left"><th style="padding:6px">${label}</th><th style="padding:6px;text-align:right">Right</th><th style="padding:6px;text-align:right">Asked</th><th style="padding:6px;text-align:right">%</th></tr>
+${[...byKey.entries()].map(([k, r]) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6px">${esc(key === 'difficulty' ? String(k).charAt(0).toUpperCase() + String(k).slice(1) : k)}</td><td style="padding:6px;text-align:right">${r.correct}</td><td style="padding:6px;text-align:right">${r.asked}</td><td style="padding:6px;text-align:right">${pct(r.correct, r.asked)}%</td></tr>`).join('')}
+</table>`;
+    };
+    const rows = reportRows(att);
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Novintix Quiz results</title><style>@media print{.tools{display:none}}</style></head><body style="margin:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#1d2a33">
+<div class="tools" style="max-width:640px;margin:12px auto 0;padding:0 16px;text-align:right"><button onclick="window.print()" style="font:inherit;font-weight:bold;padding:8px 14px;border-radius:8px;border:0;background:#033c59;color:#fff;cursor:pointer">Save as PDF / Print</button></div>
+<div style="max-width:640px;margin:0 auto;padding:16px">
+<div style="background:#033c59;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0;border-bottom:4px solid #f4a105"><b style="font-size:18px">Novintix Quiz</b></div>
+<div style="background:#fff;padding:20px;border-radius:0 0 10px 10px">
+<p>Hi ${esc(att.name)},</p>
+<p>Here are your results for <b>${esc(att.title)}</b>.</p>
+<p style="margin:4px 0"><b>Date and time:</b> ${esc(when(started))} to ${esc(new Date(ended).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }))} IST</p>
+<p><span style="display:inline-block;background:#e0f2fe;color:#075985;font-weight:bold;padding:4px 10px;border-radius:999px;font-size:13px;letter-spacing:.5px">${att.source === 'self' ? 'SELF ASSESSMENT' : 'KNOWLEDGE TEST'}</span></p>
+<p style="font-size:18px"><b>You scored ${right} out of ${total}.</b></p>
+${att.aiFeedback ? pfb.html(att.aiFeedback) : `<div class="tools" style="margin:14px 0;padding:12px 14px;border:1px dashed #f4a105;border-radius:10px;background:#fffaf0"><button id="ql-fb" onclick="(async function(b){b.disabled=true;b.textContent='Writing your feedback…';try{var r=await fetch('/api/qbank/a/${att.id}/feedback',{method:'POST'});var j=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(j.error||'Could not make the feedback');location.reload();}catch(e){b.disabled=false;b.textContent='✨ Get AI feedback';b.nextElementSibling.textContent=e.message;b.nextElementSibling.style.color='#b42318';}})(this)" style="font:inherit;font-weight:bold;padding:8px 14px;border-radius:8px;border:0;background:#f4a105;color:#1e2a33;cursor:pointer">✨ Get AI feedback</button> <span style="color:#6b7b86;font-size:13px">Personal tips on what you did well and what to revise, written from your answers.</span></div>`}
+${att.source === 'self' ? '' : breakdown('category', 'By category', 'Category') + '\n' + breakdown('difficulty', 'By difficulty', 'Difficulty')}
+<h3 style="color:#033c59;margin:22px 0 8px">Question by question</h3>
+<table style="width:100%;border-collapse:collapse;font-size:14px">
+<tr style="background:#eef3f6;text-align:left"><th style="padding:6px">#</th><th style="padding:6px">Question</th><th style="padding:6px">Your answer</th><th style="padding:6px">Correct answer</th><th style="padding:6px;text-align:right">Points</th></tr>
+${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6px;vertical-align:top">${r.n}</td><td style="padding:6px;vertical-align:top">${esc(r.text)}</td><td style="padding:6px;vertical-align:top;white-space:pre-line;color:${r.status === 'Right' ? '#16a34a' : '#b91c1c'}">${r.yours ? `<b>${esc(r.status)}:</b> ${esc(r.yours)}` : '<b>No answer</b>'}</td><td style="padding:6px;vertical-align:top;white-space:pre-line">${esc(r.correct)}</td><td style="padding:6px;vertical-align:top;text-align:right">${r.points}</td></tr>${r.why ? `<tr><td></td><td colspan="4" style="padding:0 6px 10px;font-size:14px;white-space:pre-line;${r.status === 'Right' ? 'color:#33424d' : 'color:#b91c1c;font-weight:bold'}">${r.status === 'Right' ? '<b>Explanation:</b>' : 'Why:'} ${esc(r.why)}</td></tr>` : ''}`).join('')}
+</table>
+<p style="color:#6b7b86;font-size:12px;margin-top:24px">Novintix Quiz results for ${esc(att.name)}.</p>
+</div></div></body></html>`;
+  }
+
+  // Check a test's settings (used when creating and when editing). `existing` is the test being edited, if any.
+  async function testSettings(store, owner, b, bankId, existing) {
+    const title = str(b.title, 120);
+    if (!title) return { error: 'Give the test a title.' };
+    const seconds = Number(b.seconds) === 0 ? 0 : clampInt(b.seconds, 5, 240, 30); // 0 = no time limit
+    const totalMinutes = Number(b.totalMinutes) > 0 ? clampInt(b.totalMinutes, 1, 600, 20) : 0; // 0 = no total time
+    const v = validateDraw(b.draw);
+    if (v.error) return { error: v.error };
+    const bank = await bankQuestions(store, owner, bankId);
+    const short = v.draw.filter((d) => poolFor(bank, d).length < d.count);
+    if (short.length) {
+      return { error: 'Not enough questions in this bank for: ' + short.map((d) => `${d.category} (${d.difficulty}) need ${d.count}, have ${poolFor(bank, d).length}`).join('; ') };
+    }
+    const opensAt = b.opensAt ? Number(b.opensAt) : null;
+    const closesAt = b.closesAt ? Number(b.closesAt) : null;
+    if ((opensAt !== null && !Number.isFinite(opensAt)) || (closesAt !== null && !Number.isFinite(closesAt))) return { error: 'Pick a valid start and end time.' };
+    if (opensAt && closesAt && closesAt <= opensAt) return { error: 'The end time must be after the start time.' };
+    const endChanged = !existing || existing.closesAt !== closesAt;
+    if (closesAt && endChanged && closesAt <= Date.now()) return { error: 'The end time has already passed.' };
+    const groupIds = [...new Set((Array.isArray(b.groupIds) ? b.groupIds : []).map((x) => str(x, 60)).filter(Boolean))].slice(0, 20);
+    for (const gid of groupIds) if (!(await store.get('group:' + gid))) return { error: 'One of the chosen groups no longer exists. Pick again.' };
+    return { settings: { title, seconds, totalMinutes, draw: v.draw, total: v.total, groupIds, opensAt, closesAt } };
+  }
+
+  async function publicRoute({ store, request, url, p, m, body, domain, env }) {
+    let mm;
+    const emailFormat = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    const emailOk = (email) => emailFormat(email) && (!domain || email.endsWith('@' + domain));
+    const emailError = () => (domain ? `Enter your work email, ending in @${domain}.` : 'Enter a valid email address.');
+    // The emails in a test's groups, or null when the test is open to everyone with a work email.
+    async function listedFor(t) {
+      const gids = t.groupIds || [];
+      if (!gids.length) return null;
+      const allowed = new Set();
+      for (const id of gids) {
+        const gr = await store.get('group:' + id);
+        if (gr) for (const e of gr.emails || []) allowed.add(String(e.email).toLowerCase());
+      }
+      return allowed;
+    }
+    // A work email always passes the domain rule. Any other email (an interview candidate's, say) passes only
+    // when the host listed it in one of this test's groups beforehand.
+    const emailAllowed = (email, listed) => emailFormat(email) && (emailOk(email) || !!(listed && listed.has(email)));
+
+    if ((mm = p.match(/^\/api\/qbank\/t\/([\w-]+)$/)) && m === 'GET') {
+      const t = await resolveTest(store, mm[1]);
+      if (!t) return json({ error: 'Test not found' }, 404);
+      const st = windowState(t);
+      // The question types the test can draw, so the lobby can show how to answer each one. Types only, never answers.
+      const bank = await bankQuestions(store, t.owner, t.bankId);
+      const types = [...new Set((t.draw || []).flatMap((d) => poolFor(bank, d).map((q) => q.type)))];
+      return json({ title: t.title, seconds: t.seconds, totalMinutes: t.totalMinutes || 0, questions: t.total, open: st === 'open', status: st, types,
+        opensAt: t.opensAt || null, closesAt: t.closesAt || null, restricted: (t.groupIds || []).length > 0 });
+    }
+    if ((mm = p.match(/^\/api\/qbank\/t\/([\w-]+)\/start$/)) && m === 'POST') {
+      const t = await resolveTest(store, mm[1]);
+      if (!t) return json({ error: 'Test not found' }, 404);
+      const st = windowState(t);
+      if (st === 'closed') return json({ error: 'This test is closed.', status: st }, 403);
+      if (st === 'before') return json({ error: 'This test has not opened yet.', status: st, opensAt: t.opensAt }, 403);
+      if (st === 'after') return json({ error: 'This test has ended.', status: st, closesAt: t.closesAt }, 403);
+      const b = await body();
+      const name = str(b.name, 40).replace(/\s+/g, ' ');
+      const email = str(b.email, 120).toLowerCase();
+      if (!name) return json({ error: 'Enter your name.' }, 400);
+      const listed = await listedFor(t);
+      if (!emailAllowed(email, listed)) return json({ error: emailError() }, 400);
+      if (listed && !listed.has(email)) return json({ error: 'This test is only for the people the host has listed. Use the email the host has on the list.' }, 403);
+      // A second start is allowed only with an approved retake.
+      let retake = null;
+      if (await store.get(USED(t.id, email))) {
+        const rid = await store.get(RETAKE_OF(t.id, email));
+        const rq = rid ? await store.get(RETAKE(rid)) : null;
+        if (!rq || rq.status !== 'approved') {
+          return json({ error: 'You have already taken this test. Each email can take it once.', canRequestRetake: !rq || rq.status !== 'pending',
+            retakeStatus: rq ? rq.status : null }, 409);
+        }
+        retake = rq;
+      }
+      const bank = await bankQuestions(store, t.owner, t.bankId);
+      const picked = [];
+      for (const d of t.draw) {
+        const pool = shuffle(poolFor(bank, d));
+        if (pool.length < d.count) return json({ error: `Not enough questions for "${d.category}" (${d.difficulty}) in the bank yet.` }, 409);
+        picked.push(...pool.slice(0, d.count));
+      }
+      shuffle(picked);
+      if (retake) {
+        retake.status = 'used';
+        retake.usedAt = Date.now();
+        await store.put(RETAKE(retake.id), retake);
+        await store.delete(RETAKE_OF(t.id, email));
+      }
+      const now = Date.now();
+      const att = {
+        id: randHex(16), testId: t.id, owner: t.owner, title: t.title, name, email,
+        seconds: t.seconds, untimed: t.seconds === 0, questions: picked.map(prepare), answers: [], index: 0, score: 0, done: false,
+        startedAt: now, clock: newClock(t.totalMinutes || 0, now),
+      };
+      att.deadline = nextDeadline(att, now);
+      await store.put(ATT(att.id), att);
+      await store.put(USED(t.id, email), { attemptId: att.id, at: now });
+      return json({ attemptId: att.id });
+    }
+    // Whether a retake is open for this email: the player's finished screen uses it to show or hide the request button.
+    if ((mm = p.match(/^\/api\/qbank\/t\/([\w-]+)\/retake-status$/)) && m === 'GET') {
+      const t = await resolveTest(store, mm[1]);
+      if (!t) return json({ error: 'Test not found' }, 404);
+      const email = str(url.searchParams.get('email'), 120).toLowerCase();
+      if (!email) return json({ allowed: false, pending: false, status: null });
+      const used = await store.get(USED(t.id, email));
+      const oldId = await store.get(RETAKE_OF(t.id, email));
+      const rq = oldId ? await store.get(RETAKE(oldId)) : null;
+      const status = rq ? rq.status : null;
+      return json({ allowed: !used || status === 'approved', pending: status === 'pending', status });
+    }
+    if ((mm = p.match(/^\/api\/qbank\/t\/([\w-]+)\/retake$/)) && m === 'POST') {
+      const t = await resolveTest(store, mm[1]);
+      if (!t) return json({ error: 'Test not found' }, 404);
+      const b = await body();
+      const email = str(b.email, 120).toLowerCase();
+      if (!emailAllowed(email, await listedFor(t))) return json({ error: emailError() }, 400);
+      if (!(await store.get(USED(t.id, email)))) return json({ error: 'No attempt was found for this email on this test.' }, 404);
+      const oldId = await store.get(RETAKE_OF(t.id, email));
+      const old = oldId ? await store.get(RETAKE(oldId)) : null;
+      if (old && old.status === 'pending') return json({ error: 'Your retake request is with the host.', status: 'pending' }, 409);
+      if (old && old.status === 'approved') return json({ error: 'Your retake is approved. Start the test again.', status: 'approved' }, 409);
+      const rq = { id: randHex(4), testId: t.id, owner: t.owner, title: t.title, email, name: str(b.name, 40), status: 'pending', at: Date.now() };
+      await store.put(RETAKE(rq.id), rq);
+      await store.put(RETAKE_OF(t.id, email), rq.id);
+      return json({ ok: true, status: 'pending' });
+    }
+    if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})$/)) && m === 'GET') {
+      const att = await store.get(ATT(mm[1]));
+      if (!att) return json({ error: 'Attempt not found' }, 404);
+      advance(att, Date.now());
+      await store.put(ATT(att.id), att);
+      return json(view(att));
+    }
+    if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/answer$/)) && m === 'POST') {
+      const att = await store.get(ATT(mm[1]));
+      if (!att) return json({ error: 'Attempt not found' }, 404);
+      const b = await body();
+      const now = Date.now();
+      advance(att, now);
+      let feedback = null;
+      if (!att.done && att.deadline) {
+        const q = att.questions[att.index];
+        const answer = b.answer === undefined ? null : b.answer;
+        const correct = isCorrect(q, answer);
+        att.answers.push({ id: q.id, answer, correct });
+        if (correct) att.score++;
+        // Self assessment shows the answer first. The next question's timer starts when the player presses Next.
+        if (att.reveal) {
+          feedback = { correct, correctText: correctText(q).replace(/ -> /g, ' → '), rationale: q.rationale || '' };
+          // A picture question shows the picture with the right area highlighted and where the player tapped.
+          if (q.type === 'pic') Object.assign(feedback, { image: q.image, aspect: q.aspect, target: q.target, tapped: answer && typeof answer === 'object' ? { x: answer.x, y: answer.y } : null });
+          // A matching question: each pair on its own row, with what the player matched and whether it was right.
+          if (q.type === 'match') feedback.pairs = q.pairs.map((p, i) => {
+            const pos = Array.isArray(answer) ? Number(answer[i]) : NaN;
+            const mine = Number.isInteger(pos) && pos >= 0 ? q.pairs[q.order[pos]] : null;
+            return { left: p.left || '', leftImage: p.leftImage || '', right: p.right || '', rightImage: p.rightImage || '', yours: mine ? mine.right || (mine.rightImage ? '[picture]' : '') : '', ok: pos === q.key[i] };
+          });
+        }
+        att.index++;
+        if (att.index >= att.questions.length) { att.done = true; att.finishedAt = now; }
+        else if (att.reveal) { att.deadline = null; clockPause(att, now); } // the total clock stops while the answer is shown
+        else att.deadline = nextDeadline(att, now);
+        // The answer came in as the total time ran out: the rest count as not answered.
+        if (!att.done && att.clock && att.clock.runStart && now >= clockEnd(att)) timeUp(att, now);
+        if (att.done) clockPause(att, now);
+      }
+      await store.put(ATT(att.id), att);
+      return json({ ...view(att), feedback });
+    }
+    // The player left the test window while a question was open. Counted for the host; it does not change the score.
+    if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/away$/)) && m === 'POST') {
+      const att = await store.get(ATT(mm[1]));
+      if (!att) return json({ error: 'Attempt not found' }, 404);
+      advance(att, Date.now());
+      if (!att.done && att.deadline) {
+        att.away = (att.away || 0) + 1;
+        const b = await body().catch(() => ({}));
+        if (b && b.reason === 'panel') att.panel = (att.panel || 0) + 1; // a browser side panel was open
+        att.awayQs = att.awayQs || [];
+        if (!att.awayQs.includes(att.index)) att.awayQs.push(att.index);
+      }
+      await store.put(ATT(att.id), att);
+      return json({ ok: true });
+    }
+    // Self assessment: the player has read the answer and presses Next, so the next question's timer starts now.
+    if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/next$/)) && m === 'POST') {
+      const att = await store.get(ATT(mm[1]));
+      if (!att) return json({ error: 'Attempt not found' }, 404);
+      const now = Date.now();
+      if (!att.done && !att.deadline) { clockResume(att, now); att.deadline = nextDeadline(att, now); await store.put(ATT(att.id), att); }
+      return json(view(att));
+    }
+    // Personal AI feedback, made once on request (by the person or a host opening the report) and saved on the attempt.
+    if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/feedback$/)) && m === 'POST') {
+      const att = await store.get(ATT(mm[1]));
+      if (!att) return json({ error: 'Attempt not found' }, 404);
+      if (!att.done) return json({ error: 'Finish the test first.' }, 409);
+      if (att.aiFeedback) return json(att.aiFeedback);
+      const f = pfb.facts(att.source === 'self' ? 'Self assessment' : 'Question bank test', att.title, reportRows(att));
+      const rec = await pfb.make(env, store, f);
+      const fresh = await store.get(ATT(att.id));
+      if (fresh && fresh.aiFeedback) return json(fresh.aiFeedback); // someone else asked at the same moment
+      await store.put(ATT(att.id), { ...(fresh || att), aiFeedback: rec });
+      return json(rec);
+    }
+    if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/report$/)) && m === 'GET') {
+      const att = await store.get(ATT(mm[1]));
+      if (!att) return json({ error: 'Attempt not found' }, 404);
+      advance(att, Date.now());
+      if (!att.done) return json({ error: 'Finish the test first, then open your report.' }, 409);
+      await store.put(ATT(att.id), att);
+      return new Response(reportPage(att), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    return null;
+  }
+
+  async function hostRoute({ store, me, request, url, p, m, body, hostIds }) {
+    let mm;
+    const isAdmin = me.role === 'admin';
+    // A bank is named by its id for your own banks, and by "<owner>:<id>" for someone else's.
+    const parseRef = (ref) => { const s = String(ref || MAIN); const i = s.indexOf(':'); return i < 0 ? { owner: me.id, id: s } : { owner: s.slice(0, i), id: s.slice(i + 1) || MAIN }; };
+    const refOf = (owner, id) => (owner === me.id ? (id || MAIN) : `${owner}:${id || MAIN}`);
+    // Who can do what with a bank: 'edit' for its owner and the admin; 'use' for hosts it is assigned to
+    // (run its Knowledge Test, change the test settings, see results); nothing for anyone else.
+    async function bankAccess(ref) {
+      const { owner, id } = parseRef(ref);
+      if (!/^[a-z0-9][a-z0-9._-]{0,29}$/.test(owner)) return null;
+      const banks = await bankList(store, owner);
+      const bk = banks.find((b) => b.id === id);
+      if (!bk) return null;
+      const level = isAdmin || owner === me.id ? 'edit' : (bk.assignedTo || []).includes(me.id) ? 'use' : null;
+      return level ? { owner, id: bk.id, bk, banks, level } : null;
+    }
+    const testAccess = (t) => (t ? bankAccess(`${t.owner}:${t.bankId || MAIN}`) : null);
+    const notFound = () => json({ error: 'Not found' }, 404);
+    const editOnly = () => json({ error: 'Only the bank owner or the admin can do that. Ask them if something needs changing.' }, 403);
+    const allTests = async () => [...(await store.list({ prefix: 'qb:test:' })).values()];
+    const shape = (t) => ({ ...t, bankId: refOf(t.owner, t.bankId) });
+    const routeRef = (s) => { try { return decodeURIComponent(s); } catch { return ''; } };
+
+    // ---- topic banks: your own, plus banks assigned to you; the admin sees every host's banks.
+    if (p === '/api/qbank/banks' && m === 'GET') {
+      const owners = new Set([me.id]);
+      for (const k of (await store.list({ prefix: 'qb:banks:' })).keys()) owners.add(k.slice('qb:banks:'.length));
+      if (isAdmin) for (const k of (await store.list({ prefix: 'qb:bank:' })).keys()) owners.add(k.slice('qb:bank:'.length).split(':')[0]);
+      const tests = await allTests();
+      const out = [];
+      for (const owner of owners) {
+        for (const bk of await bankList(store, owner)) {
+          const a = await bankAccess(`${owner}:${bk.id}`);
+          if (!a) continue;
+          const questions = (await bankQuestions(store, owner, bk.id)).length;
+          const nTests = tests.filter((t) => t.owner === owner && (t.bankId || MAIN) === bk.id).length;
+          // Someone else's empty starter bank is left out.
+          if (owner !== me.id && bk.id === MAIN && !questions && !nTests && !(bk.assignedTo || []).length) continue;
+          out.push({ id: refOf(owner, bk.id), name: bk.name, owner, mine: owner === me.id, level: a.level,
+            assignedTo: a.level === 'edit' ? bk.assignedTo || [] : [], questions, tests: nTests });
+        }
+      }
+      return json(out.sort((x, y) => (y.mine - x.mine) || x.owner.localeCompare(y.owner)));
+    }
+    if (p === '/api/qbank/banks' && m === 'POST') {
+      const name = str((await body()).name, 60);
+      if (!name) return json({ error: 'Give the bank a name, for example "Excel".' }, 400);
+      const banks = await bankList(store, me.id);
+      if (banks.length >= MAX_BANKS) return json({ error: `You can have at most ${MAX_BANKS} banks.` }, 400);
+      const bk = { id: randHex(6), name, createdAt: Date.now() };
+      banks.push(bk);
+      await store.put(BANKS(me.id), { banks });
+      return json({ ...bk, owner: me.id, mine: true, level: 'edit', assignedTo: [] });
+    }
+    if ((mm = p.match(/^\/api\/qbank\/banks\/([^/]+)\/rename$/)) && m === 'POST') {
+      const a = await bankAccess(routeRef(mm[1]));
+      if (!a) return json({ error: 'Bank not found' }, 404);
+      if (a.level !== 'edit') return editOnly();
+      const name = str((await body()).name, 60);
+      if (!name) return json({ error: 'Give the bank a name.' }, 400);
+      a.bk.name = name;
+      await store.put(BANKS(a.owner), { banks: a.banks });
+      return json(a.bk);
+    }
+    // Assign a bank to hosts. They can run its Knowledge Test and see the results, but only the owner and the admin edit questions.
+    if ((mm = p.match(/^\/api\/qbank\/banks\/([^/]+)\/assign$/)) && m === 'POST') {
+      const a = await bankAccess(routeRef(mm[1]));
+      if (!a) return json({ error: 'Bank not found' }, 404);
+      if (a.level !== 'edit') return editOnly();
+      const b = await body();
+      const ids = new Set(hostIds ? await hostIds() : []);
+      a.bk.assignedTo = [...new Set((Array.isArray(b.hosts) ? b.hosts : []).map((x) => String(x || '').trim().toLowerCase()))].filter((x) => x !== a.owner && ids.has(x));
+      await store.put(BANKS(a.owner), { banks: a.banks });
+      return json({ ok: true, assignedTo: a.bk.assignedTo });
+    }
+    if ((mm = p.match(/^\/api\/qbank\/banks\/([^/]+)$/)) && m === 'DELETE') {
+      const a = await bankAccess(routeRef(mm[1]));
+      if (!a) return json({ error: 'Bank not found' }, 404);
+      if (a.level !== 'edit') return editOnly();
+      const tests = (await allTests()).filter((t) => t.owner === a.owner && (t.bankId || MAIN) === a.id);
+      if (tests.length) return json({ error: `This bank has ${tests.length} test${tests.length === 1 ? '' : 's'}, so it cannot be deleted.` }, 400);
+      await store.delete(BANK(a.owner, a.id));
+      await store.put(BANKS(a.owner), { banks: a.banks.filter((x) => x.id !== a.id) });
+      return json({ ok: true });
+    }
+
+    // Save a whole bank at once, from the question editor (the same editor as the Live quiz). Every question is checked first.
+    if (p === '/api/qbank/bank/save' && m === 'POST') {
+      const b = await body();
+      const a = await bankAccess(b.bank);
+      if (!a) return json({ error: 'Bank not found' }, 404);
+      if (a.level !== 'edit') return editOnly();
+      const list = Array.isArray(b.questions) ? b.questions : [];
+      if (list.length > 1000) return json({ error: 'A bank can hold at most 1000 questions.' }, 400);
+      const out = [], errors = [];
+      list.forEach((q, i) => {
+        const r = cleanQuestion(q || {});
+        if (r.error) errors.push(`Question ${i + 1}: ${r.error.replace(/^Question \d+: /, '')}`);
+        else out.push(r.q);
+      });
+      if (errors.length) return json({ error: errors.slice(0, 6).join(' · '), errors }, 400);
+      await store.put(BANK(a.owner, a.id), { questions: out });
+      return json({ questions: out });
+    }
+
+    // ---- questions (of one bank; the bank is ?bank=REF, or "main")
+    if (p === '/api/qbank/bank' && m === 'GET') {
+      const a = await bankAccess(url.searchParams.get('bank'));
+      if (!a) return json({ error: 'Bank not found' }, 404);
+      return json({ questions: await bankQuestions(store, a.owner, a.id), level: a.level });
+    }
+    if (p === '/api/qbank/bank' && m === 'POST') {
+      const b = await body();
+      const a = await bankAccess(b.bank);
+      if (!a) return json({ error: 'Bank not found' }, 404);
+      if (a.level !== 'edit') return editOnly();
+      const r = cleanQuestion(b);
+      if (r.error) return json({ error: r.error }, 400);
+      const bank = (await store.get(BANK(a.owner, a.id))) || { questions: [] };
+      if (bank.questions.length >= 1000) return json({ error: 'This bank is full (1000 questions). Remove some first.' }, 400);
+      bank.questions.push(r.q);
+      await store.put(BANK(a.owner, a.id), bank);
+      return json(r.q);
+    }
+    if ((mm = p.match(/^\/api\/qbank\/bank\/([a-f0-9]{16})$/)) && m === 'DELETE') {
+      const a = await bankAccess(url.searchParams.get('bank'));
+      if (!a) return json({ error: 'Bank not found' }, 404);
+      if (a.level !== 'edit') return editOnly();
+      const bank = (await store.get(BANK(a.owner, a.id))) || { questions: [] };
+      bank.questions = bank.questions.filter((q) => q.id !== mm[1]);
+      await store.put(BANK(a.owner, a.id), bank);
+      return json({ ok: true });
+    }
+
+    // ---- tests: a test belongs to its bank's owner. Hosts the bank is assigned to can run it too.
+    if (p === '/api/qbank/tests' && m === 'GET') {
+      const out = [];
+      for (const t of await allTests()) {
+        const a = await testAccess(t);
+        if (!a) continue;
+        t.bankId = t.bankId || MAIN;
+        if (!t.code) {
+          t.code = await newTestCode(store);
+          await store.put(CODE(t.code), t.id);
+          await store.put(TEST(t.id), t);
+        }
+        out.push({ ...shape(t), level: a.level });
+      }
+      return json(out.sort((a, b) => b.createdAt - a.createdAt));
+    }
+    if (p === '/api/qbank/tests' && m === 'POST') {
+      const b = await body();
+      const a = await bankAccess(b.bank);
+      if (!a) return json({ error: 'Pick a question bank for this test.' }, 400);
+      const s = await testSettings(store, a.owner, b, a.id, null);
+      if (s.error) return json({ error: s.error }, 400);
+      const code = await newTestCode(store);
+      const t = { id: randHex(6), code, owner: a.owner, createdBy: me.id, bankId: a.id, ...s.settings, open: true, createdAt: Date.now() };
+      await store.put(TEST(t.id), t);
+      await store.put(CODE(code), t.id);
+      return json(shape(t));
+    }
+    if ((mm = p.match(/^\/api\/qbank\/tests\/([a-f0-9]{12})\/update$/)) && m === 'POST') {
+      const t = await store.get(TEST(mm[1]));
+      if (!(await testAccess(t))) return notFound();
+      const s = await testSettings(store, t.owner, await body(), t.bankId || MAIN, t);
+      if (s.error) return json({ error: s.error }, 400);
+      Object.assign(t, s.settings);
+      await store.put(TEST(t.id), t);
+      return json(shape(t));
+    }
+    if ((mm = p.match(/^\/api\/qbank\/tests\/([a-f0-9]{12})\/open$/)) && m === 'POST') {
+      const t = await store.get(TEST(mm[1]));
+      if (!(await testAccess(t))) return notFound();
+      const b = await body();
+      t.open = !!b.open;
+      await store.put(TEST(t.id), t);
+      return json(shape(t));
+    }
+    if ((mm = p.match(/^\/api\/qbank\/tests\/([a-f0-9]{12})\/results$/)) && m === 'GET') {
+      const t = await store.get(TEST(mm[1]));
+      const acc = await testAccess(t);
+      if (!acc) return notFound();
+      const atts = [...(await store.list({ prefix: 'qb:attempt:' })).values()].filter((a) => a.testId === t.id);
+      // Summary only: no question-by-question answers.
+      const cats = new Map();
+      const diffs = new Map();
+      const add = (map, key, ok) => {
+        const r = map.get(key) || { name: key, asked: 0, correct: 0 };
+        r.asked++;
+        if (ok) r.correct++;
+        map.set(key, r);
+      };
+      for (const a of atts) {
+        a.questions.forEach((q, i) => {
+          const ans = a.answers[i];
+          if (!ans) return;
+          add(cats, q.category, ans.correct);
+          add(diffs, q.difficulty, ans.correct);
+        });
+      }
+      const pack = (map) => [...map.values()]
+        .map((r) => ({ ...r, pct: r.asked ? Math.round((100 * r.correct) / r.asked) : 0 }))
+        .sort((x, y) => x.name.localeCompare(y.name));
+      const players = atts.map((a) => ({ id: a.id, name: a.name, email: a.email, score: a.score, total: a.questions.length, done: a.done, startedAt: a.startedAt, finishedAt: a.finishedAt || null, timeUsedMs: timeUsed(a), timedOut: !!a.timedOut, totalMinutes: a.clock ? a.clock.ms / 60000 : 0, away: a.away || 0, panel: a.panel || 0, awayQs: (a.awayQs || []).map((i) => i + 1),
+        // Per-category right answers, for the Excel download.
+        cats: a.questions.reduce((o, q, i) => { const k = q.category || ''; o[k] = o[k] || { asked: 0, correct: 0 }; o[k].asked++; if (a.answers[i] && a.answers[i].correct) o[k].correct++; return o; }, {}) }))
+        .sort((x, y) => y.score - x.score);
+      const finished = players.filter((x) => x.done);
+      const average = finished.length ? Math.round((finished.reduce((n, x) => n + x.score, 0) / finished.length) * 10) / 10 : null;
+      return json({ title: t.title, total: t.total, taken: players.length, finished: finished.length, average, canDelete: acc.level === 'edit',
+        players, categories: pack(cats), difficulties: pack(diffs) });
+    }
+
+    // ---- delete taken attempts (the bank owner or the admin). Deleting an attempt also frees that email, so the player can take the test again.
+    if ((mm = p.match(/^\/api\/qbank\/tests\/([a-f0-9]{12})\/attempts\/clear$/)) && m === 'POST') {
+      const t = await store.get(TEST(mm[1]));
+      const acc = await testAccess(t);
+      if (!acc) return notFound();
+      if (acc.level !== 'edit') return editOnly();
+      const atts = [...(await store.list({ prefix: 'qb:attempt:' })).values()].filter((a) => a.testId === t.id);
+      for (const a of atts) {
+        await store.delete(ATT(a.id));
+        const used = await store.get(USED(t.id, a.email));
+        if (used && used.attemptId === a.id) await store.delete(USED(t.id, a.email));
+      }
+      return json({ ok: true, deleted: atts.length });
+    }
+    if ((mm = p.match(/^\/api\/qbank\/tests\/([a-f0-9]{12})\/attempts\/([a-f0-9]{8,32})\/delete$/)) && m === 'POST') {
+      const t = await store.get(TEST(mm[1]));
+      const acc = await testAccess(t);
+      if (!acc) return notFound();
+      if (acc.level !== 'edit') return editOnly();
+      const a = await store.get(ATT(mm[2]));
+      if (!a || a.testId !== t.id) return notFound();
+      await store.delete(ATT(a.id));
+      const used = await store.get(USED(t.id, a.email));
+      if (used && used.attemptId === a.id) await store.delete(USED(t.id, a.email));
+      return json({ ok: true });
+    }
+    // ---- retake requests: whoever can run the test can answer them.
+    const retakeOk = async (rq) => {
+      if (!rq) return false;
+      const t = await store.get(TEST(rq.testId));
+      return t ? !!(await testAccess(t)) : rq.owner === me.id;
+    };
+    if (p === '/api/qbank/retakes' && m === 'GET') {
+      const all = [];
+      for (const r of (await store.list({ prefix: 'qb:retake:' })).values()) if (await retakeOk(r)) all.push(r);
+      return json(all.sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.at - a.at));
+    }
+    // Finished requests (declined, or used) can be removed. An approved one stays: it is what lets the player start again.
+    if ((mm = p.match(/^\/api\/qbank\/retakes\/([a-f0-9]{8})\/delete$/)) && m === 'POST') {
+      const rq = await store.get(RETAKE(mm[1]));
+      if (!(await retakeOk(rq))) return notFound();
+      if (rq.status === 'pending' || rq.status === 'approved') return json({ error: 'Decide this request first. Approved retakes cannot be removed until the player has used them.' }, 409);
+      await store.delete(RETAKE(rq.id));
+      return json({ ok: true });
+    }
+    if ((mm = p.match(/^\/api\/qbank\/retakes\/([a-f0-9]{8})\/decide$/)) && m === 'POST') {
+      const rq = await store.get(RETAKE(mm[1]));
+      if (!(await retakeOk(rq))) return notFound();
+      if (rq.status !== 'pending') return json({ error: 'This request was already answered.' }, 409);
+      const b = await body();
+      rq.status = b.approve ? 'approved' : 'declined';
+      rq.decidedAt = Date.now();
+      rq.decidedBy = me.id;
+      await store.put(RETAKE(rq.id), rq);
+      if (!b.approve) await store.delete(RETAKE_OF(rq.testId, rq.email));
+      return json(rq);
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- self assessment
+  // A self-assessment attempt is an attempt built from a quiz's own questions. The answer is shown after each one.
+  // Retakes use the same USED key as tests, keyed by the quiz id, so the host's allow step frees the email.
+  async function startSelf(store, quiz, name, email) {
+    const now = Date.now();
+    const att = {
+      id: randHex(16), source: 'self', reveal: true, testId: quiz.id, quizId: quiz.id, owner: quiz.owner || null,
+      assignedTo: quiz.assignedTo || [], title: quiz.title, name, email, seconds: 20,
+      questions: quiz.questions.map((q) => prepare({ ...q, id: q.id || randHex(8) })),
+      untimed: !!quiz.noQuestionTimer, // "No timer per question" in the quiz: each question waits for the answer
+      answers: [], index: 0, score: 0, done: false, startedAt: now, clock: newClock(quiz.practiceTotalMinutes || 0, now),
+    };
+    att.deadline = nextDeadline(att, now);
+    await store.put(ATT(att.id), att);
+    await store.put(USED(quiz.id, email), { attemptId: att.id, at: now });
+    return att;
+  }
+
+  // A self-assessment attempt in the shape the host's Past games screens and CSV read.
+  function selfRecord(att) {
+    const results = att.questions.map((q, i) => {
+      const a = att.answers[i];
+      return { correct: !!(a && a.correct), points: a && a.correct ? 1 : 0 };
+    });
+    return {
+      id: att.id, title: att.title, quizId: att.quizId, owner: att.owner, assignedTo: att.assignedTo || [],
+      practiceName: att.name, practiceEmail: att.email, startedAt: att.startedAt,
+      endedAt: att.finishedAt || null, savedAt: att.finishedAt || att.startedAt, finished: !!att.done,
+      timeUsedMs: timeUsed(att), timedOut: !!att.timedOut, totalMinutes: att.clock ? att.clock.ms / 60000 : 0,
+      away: att.away || 0, panel: att.panel || 0, awayQs: (att.awayQs || []).map((i) => i + 1),
+      questions: att.questions,
+      players: [{ name: att.name, score: att.score, correctCount: att.score, results }],
+    };
+  }
+
+  return { publicRoute, hostRoute, newTestCode, startSelf, selfRecord, USED, ATT };
+}

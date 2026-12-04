@@ -1,0 +1,3185 @@
+// Pending 'Move' choice per question (direction + target), kept across editor re-renders.
+const moveDraft = new Map();
+// Shuffle mode for the question editor: type a new number on each question, then Apply. Null when off.
+let shuffleDraft = null;
+/* Quiz Live — host: login, quiz library, editor, live control panel. */
+(function () {
+  const { h, param, store, session } = QL;
+  // Leaving a page of the host screen stops any library preview, so nothing keeps playing.
+  let pv = null; // the library track being previewed: { value, audio }. Only the Music library page plays previews.
+  const mount = (root, ...kids) => { pvStop(); QL.mount(root, ...kids); if (window.QLNotify) QLNotify.soon(); };
+  const app = document.getElementById('app');
+  // Notifications: a bell in the top bar with everything waiting for this host (or, for the admin, for anyone):
+  // Knowledge Test and Self Assessment retake requests, and people asking to join a Crossroads launch.
+  // Clicking one opens the page where it is decided. It refreshes every minute and after every page change.
+  window.QLNotify = (function notifications() {
+    const brand = document.querySelector('header.brand');
+    if (!brand) return { soon() {}, refresh() {} };
+    let items = [], open = false, timer = null, soonT = null;
+    const baseTitle = document.title;
+    const bell = h('button', { type: 'button', class: 'nt-bell', 'aria-haspopup': 'true', 'aria-expanded': 'false', title: 'Notifications', onclick: (e) => { e.stopPropagation(); toggle(); } },
+      h('span', { 'aria-hidden': 'true' }, '🔔'), h('span', { class: 'nt-count', hidden: true }));
+    const panel = h('div', { class: 'nt-panel', role: 'dialog', 'aria-label': 'Notifications', hidden: true, onclick: (e) => e.stopPropagation() });
+    const wrap = h('div', { class: 'nt-wrap' }, bell, panel);
+    brand.append(wrap);
+    document.addEventListener('click', () => { if (open) toggle(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { toggle(false); bell.focus(); } });
+    const ago = (ms) => { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+    async function openResults(tab, anchor) {
+      resultsTab = tab;
+      await showHistory();
+      const el = document.getElementById(anchor);
+      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('nt-flash'); setTimeout(() => el.classList.remove('nt-flash'), 2400); }
+    }
+    async function refresh() {
+      wrap.hidden = !me; // only for signed-in hosts
+      if (!me) { items = []; paint(); return; }
+      // Quiet requests: a background check never signs anyone out or shows errors.
+      const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const [kt, sa, ct] = await Promise.all([get('/api/qbank/retakes'), get('/api/practice-retakes'), get('/api/contests/launches')]);
+      if (kt === null && sa === null && ct === null) return; // signed out or offline: keep what is shown
+      const next = [];
+      for (const r of kt || []) if (r.status === 'pending') next.push({ icon: '📝', title: `${r.name || r.email} asks to retake a Knowledge Test`, meta: `${r.title || 'Knowledge Test'} · ${r.email}`, at: r.at || 0, go: () => openResults('qb', 'qb-retakes') });
+      for (const r of sa || []) next.push({ icon: '🔁', title: `${r.name || r.email} asks to retake a Self Assessment`, meta: `${r.title || 'Self Assessment'} · ${r.email}`, at: r.requestedAt || 0, go: () => openResults('practice', 'sa-retakes') });
+      for (const x of ct || []) if (x.requests > 0) next.push({ icon: '🔀', title: `${x.requests} ${x.requests === 1 ? 'person asks' : 'people ask'} to join a Crossroads check`, meta: `${x.title} · ${x.name}`, at: x.lastRequestAt || x.createdAt || 0, go: () => getContestUi().viewLaunch(x.id, 'requests', () => { resultsTab = 'contests'; showHistory(); }) });
+      items = next.sort((a, b) => b.at - a.at);
+      paint();
+    }
+    function paint() {
+      const n = items.length;
+      const c = bell.querySelector('.nt-count');
+      c.hidden = !n; c.textContent = n > 99 ? '99+' : String(n);
+      bell.setAttribute('aria-label', n ? `Notifications: ${n} waiting` : 'Notifications: nothing waiting');
+      bell.classList.toggle('has', n > 0);
+      document.title = (n ? `(${n}) ` : '') + baseTitle;
+      panel.replaceChildren(
+        h('div', { class: 'nt-head' }, h('b', null, 'Waiting for you'), h('span', { class: 'muted small' }, n ? `${n} to decide` : '')),
+        n ? h('ul', { class: 'nt-list' }, ...items.map((it) => h('li', null, h('button', { type: 'button', class: 'nt-item', onclick: async () => { toggle(false); await it.go(); refresh(); } },
+          h('span', { class: 'nt-ic', 'aria-hidden': 'true' }, it.icon),
+          h('span', { class: 'nt-t' }, h('b', null, it.title), h('span', { class: 'muted small' }, `${it.meta}${it.at ? ' · ' + ago(it.at) : ''}`)),
+          h('span', { class: 'nt-go', 'aria-hidden': 'true' }, '›')))))
+          : h('p', { class: 'muted nt-empty' }, 'Nothing is waiting for you. Retake requests and requests to join a Crossroads check will show up here.'));
+    }
+    function toggle(force) {
+      open = force === undefined ? !open : force;
+      panel.hidden = !open; bell.setAttribute('aria-expanded', String(open));
+      if (open) { refresh(); const f = panel.querySelector('.nt-item'); if (f) setTimeout(() => f.focus(), 0); }
+    }
+    const loop = () => { clearTimeout(timer); timer = setTimeout(() => { if (!document.hidden) refresh(); loop(); }, 60000); };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    wrap.hidden = true; paint(); loop();
+    return { refresh, soon() { clearTimeout(soonT); soonT = setTimeout(refresh, 800); } };
+  })();
+  // A second Back button at the bottom of long pages, so nobody has to scroll up after saving.
+  // It presses the page's own top Back button, so it always goes to the same place.
+  (function bottomBack() {
+    const TOP = '.page-back, #edit-back, #launch-back, #launch-back2';
+    let queued = false;
+    const foot = document.createElement('div');
+    foot.className = 'page-foot';
+    const backBtn = document.createElement('button'); backBtn.type = 'button'; backBtn.textContent = '← Back';
+    const upBtn = document.createElement('button'); upBtn.type = 'button'; upBtn.className = 'ghost'; upBtn.textContent = '↑ Top';
+    foot.append(backBtn, upBtn);
+    // And a "↓ Bottom" button beside the top Back button, to jump to the end (Add question, Save…).
+    const downBtn = document.createElement('button'); downBtn.type = 'button'; downBtn.className = 'ghost page-down'; downBtn.textContent = '↓ Bottom';
+    downBtn.title = 'Go to the bottom of the page';
+    // Far jumps are instant; short ones glide.
+    const jump = (top) => window.scrollTo({ top, behavior: Math.abs(top - window.scrollY) > 3000 ? 'auto' : 'smooth' });
+    downBtn.addEventListener('click', () => jump(document.documentElement.scrollHeight));
+    let target = null;
+    backBtn.addEventListener('click', () => { if (target && target.isConnected) target.click(); });
+
+    upBtn.addEventListener('click', () => jump(0));
+    function check() {
+      queued = false;
+      target = [...app.querySelectorAll(TOP)].find((b) => b.offsetParent !== null && !foot.contains(b)) || null;
+      const live = app.classList.contains('live-mode');
+      const pinned = [...app.querySelectorAll('.sticky [data-back]')].some((b) => b.offsetParent !== null);
+      const long = document.documentElement.scrollHeight - (foot.isConnected && !foot.hidden ? foot.offsetHeight : 0) > window.innerHeight + 80;
+      if (target && !live && long) { if (target.nextElementSibling !== downBtn) target.after(downBtn); }
+      else if (downBtn.isConnected) downBtn.remove();
+      if (!target || live || pinned) { if (foot.isConnected) foot.remove(); return; }
+      if (app.lastElementChild !== foot) app.append(foot);
+      // Only on pages taller than the window; a short page already has Back in view.
+      const contentH = document.documentElement.scrollHeight - (foot.hidden ? 0 : foot.offsetHeight);
+      const hide = contentH <= window.innerHeight + 80;
+      if (foot.hidden !== hide) foot.hidden = hide; // only when it changes, so the observer does not loop
+    }
+    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(check); } };
+    new MutationObserver(queue).observe(app, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+    new ResizeObserver(queue).observe(app);
+    window.addEventListener('resize', queue);
+  })();
+  let token = session.get('ql:token') || '';
+  let me = null; // { id, role } of the signed-in host
+  let meetingId = param('meeting') || '';
+  let ctx = null;
+
+  // ------------------------------------------------ menu and page headers
+  // Every main page opens from the menu button. Pages reached from a list (editor, result, group, practice attempt) have a Back button.
+  const importInput = h('input', { type: 'file', accept: '.json,application/json', class: 'hidden', onchange: (e) => importQuiz(e) });
+  document.body.append(importInput);
+  // Excel import for questions: the chosen file is read here, checked, and added to the open bank or quiz (not saved until the host saves).
+  let sheetKind = 'live';
+  const sheetInput = h('input', { type: 'file', accept: '.xlsx', class: 'hidden', onchange: (e) => importSheet(e) });
+  document.body.append(sheetInput);
+  let openedMenu = null; // { scrim, panel, returnTo } while the menu is open
+
+  function closeMenu() {
+    if (!openedMenu) return;
+    const { scrim, panel, returnTo } = openedMenu;
+    openedMenu = null;
+    scrim.remove(); panel.remove();
+    if (returnTo && returnTo.focus) returnTo.focus();
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+
+  // Closes the menu, then runs the page it chose.
+  const go = (action) => { closeMenu(); action(); };
+  function signOut() {
+    session.del('ql:token');
+    token = '';
+    me = null;
+    location.href = '/auth/logout';
+  }
+  function menuItem(current, key, label, icon, action) {
+    const on = current === key;
+    return h('button', { class: 'menu-item' + (on ? ' on' : ''), ...(on ? { 'aria-current': 'page' } : {}), onclick: () => go(action) },
+      h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, icon), label);
+  }
+  function openMenu(current) {
+    closeMenu();
+    const admin = me && me.role === 'admin';
+    const who = me ? `Signed in as ${me.name || me.id}${me.email ? ' (' + me.email + ')' : ''}${admin ? ' · Admin' : ''}` : '';
+    const scrim = h('div', { class: 'menu-scrim', onclick: closeMenu });
+    const panel = h('nav', { class: 'menu-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
+      h('div', { class: 'menu-head' },
+        h('img', { src: '/brand/novintix-logo.png', alt: 'Novintix', height: '26' }),
+        h('button', { class: 'icon-btn', 'aria-label': 'Close menu', onclick: closeMenu }, '✕')),
+      h('p', { class: 'muted small menu-who' }, who),
+      h('div', { class: 'menu-sec' }, 'Quizzes'),
+      menuItem(current, 'quizzes', 'Quizzes', '📚', showHome),
+      menuItem(current, 'qbank', 'Knowledge Tests', '🧮', () => showQbank()),
+      menuItem(current, 'contests', 'Crossroads', '🔀', showContests),
+      h('div', { class: 'menu-sec' }, 'Results'),
+      menuItem(current, 'results', 'Results', '📊', showHistory),
+      admin || (me && me.dashShared > 0) ? menuItem(current, 'dashboard', 'Dashboard', '📈', showDashboard) : null,
+      h('div', { class: 'menu-sec' }, 'Setup'),
+      menuItem(current, 'groups', 'Groups', '👥', showGroups),
+      menuItem(current, 'music', 'Music library', '🎵', showMusicLib),
+      admin ? h('div', { class: 'menu-sec' }, 'Admin') : null,
+      admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
+      h('div', { class: 'menu-sec' }, 'Account'),
+      // menuItem(current, 'password', 'Change password', '🔑', showPassword),
+      h('button', { class: 'menu-item', onclick: () => go(signOut) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, '⏻'), 'Sign out'));
+    document.body.append(scrim, panel);
+    openedMenu = { scrim, panel, returnTo: document.activeElement };
+    const first = panel.querySelector('.menu-item.on') || panel.querySelector('.menu-item');
+    if (first) first.focus();
+  }
+
+  // The header of a main page: the menu button, the title and a one-line description.
+  function pageHead({ current, title, sub, actions = [] }) {
+    return h('header', { class: 'page-head' },
+      h('div', { class: 'page-title' },
+        h('button', { class: 'menu-btn', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', onclick: () => openMenu(current) }, h('span', { 'aria-hidden': 'true' }, '☰'), ' Menu'),
+        h('div', { class: 'page-words' }, h('h1', null, title), sub ? h('p', { class: 'muted small' }, sub) : null)),
+      actions.length ? h('div', { class: 'page-actions' }, ...actions) : null);
+  }
+  // The header of a page opened from a list: a Back button, the title and its actions.
+  function subHead({ back, title, actions = [] }) {
+    return h('header', { class: 'page-head' },
+      h('div', { class: 'page-title' },
+        h('button', { class: 'page-back', onclick: back }, '← Back'),
+        h('div', { class: 'page-words' }, h('h1', null, title))),
+      actions.length ? h('div', { class: 'page-actions' }, ...actions) : null);
+  }
+
+  // ------------------------------------------------ contests (their screens are in contest-host.js)
+  let contestUi = null;
+  const getContestUi = () => (contestUi = contestUi || window.QLContestHost.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, token: () => token, assignDialog }));
+  function showContests() { getContestUi().list(); }
+  // Admin Dashboard: rankings across Quiz Battles (and Self Assessments).
+  let dashUi = null;
+  function showDashboard() {
+    if (!me || (me.role !== 'admin' && !(me.dashShared > 0))) return showHome();
+    dashUi = dashUi || window.QLDashboard.create({ h, mount, app, api, pageHead, subHead, admin: me.role === 'admin', assignDialog });
+    dashUi.list();
+  }
+
+  // ------------------------------------------------ API
+  async function api(method, url, body) {
+    const r = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'x-host-token': token },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { signedOut(); throw new Error('AUTH'); }
+    if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { data: j });
+    return j;
+  }
+  function signedOut() {
+    session.del('ql:token'); token = ''; me = null;
+    showLogin('Please sign in again.');
+  }
+  async function signIn(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Could not sign in');
+    token = j.token; me = j.user;
+    session.set('ql:token', token);
+    return j;
+  }
+
+  // ------------------------------------------------ sign in (first time: create the admin account)
+  async function showLogin(msg) {
+    app.classList.remove('live-mode');
+    let identity = null;
+    try {
+      const r = await fetch('/api/me');
+      const d = await r.json().catch(() => ({}));
+      if (d && d.authenticated && d.user) identity = d.user;
+    } catch {}
+
+    const returnTo = encodeURIComponent(location.pathname + location.search);
+
+    // User signed in with Microsoft, but does not have Host or Admin role
+    if (identity && identity.role !== 'admin' && identity.role !== 'host') {
+      mount(
+        app,
+        h('div', { class: 'narrow', style: 'margin:8vh auto 0' },
+          h('div', { class: 'card stack' },
+            h('h1', null, 'Host access required'),
+            h('p', null, `You are signed in as `, h('b', null, identity.name), ` (${identity.email}), which currently has Player access only.`),
+            h('p', { class: 'muted small' }, 'Ask an administrator to add your work email under Manage hosts, then sign out and sign back in.'),
+            h('div', { class: 'ctl' },
+              h('a', { class: 'button primary', href: '/', style: 'text-decoration:none' }, 'Join a quiz'),
+              h('a', { class: 'button', href: '/auth/logout', style: 'text-decoration:none' }, 'Sign out'))))
+      );
+      return;
+    }
+
+    mount(
+      app,
+      h('div', { class: 'narrow', style: 'margin:8vh auto 0' },
+        h('div', { class: 'card stack' },
+          h('h1', null, 'Host a quiz'),
+          h('p', { class: 'muted' }, 'Sign in with your Novintix Microsoft account to create quizzes, run live games, and view results.'),
+          msg ? h('p', { class: 'err' }, msg) : null,
+          h('a', {
+            class: 'button primary big full',
+            href: `/auth/login?returnTo=${returnTo}`,
+            style: 'text-align:center;text-decoration:none;display:block;padding:14px 22px',
+          }, 'Sign in with Microsoft')))
+    );
+  }
+
+  // ------------------------------------------------ home: quiz library + active games
+  async function showHome() {
+    app.classList.remove('live-mode');
+    history.replaceState(null, '', meetingId ? `?meeting=${encodeURIComponent(meetingId)}` : location.pathname);
+    mount(app, h('p', { class: 'muted' }, 'Loading…'));
+    let list = [], active = [];
+    try {
+      if (!me) me = await api('GET', '/api/auth/me');
+      [list, active] = await Promise.all([api('GET', '/api/quizzes'), api('GET', '/api/games/active')]);
+    } catch (e) { if (e.message !== 'AUTH') mount(app, h('p', { class: 'err' }, e.message)); return; }
+
+    const admin = me.role === 'admin';
+    const listed = new Set(list.map((q) => q.id));
+    for (const id of [...pickedQuiz]) if (!listed.has(id)) pickedQuiz.delete(id);
+    mount(app,
+      pageHead({ current: 'quizzes', title: 'Quizzes', sub: 'Host a Quiz Battle, or switch on Self Assessment for any quiz.', actions: [
+        h('button', { class: 'primary', onclick: () => openEditor(null) }, '＋ New quiz'),
+        h('button', { onclick: () => importInput.click() }, '⬆ Import a quiz file')] }),
+      meetingId ? h('p', { class: 'pill' }, '🟣 Linked to this Teams meeting') : null,
+      active.length ? h('div', { class: 'card' },
+        h('h2', null, 'Quiz Battles running now'),
+        h('div', { class: 'qlist' }, active.map((g) => h('div', { class: 'qrow' },
+          h('span', { class: 'code' }, g.code),
+          h('span', { class: 't' }, g.title, h('span', { class: 'muted small' }, ` · ${g.state} · ${g.players} players`)),
+          h('button', { class: 'primary', onclick: () => { store.set(`ql:host:${g.code}`, g.hostKey); goLive(g.code); } }, 'Open controls'))))) : null,
+      h('div', { class: 'card' }, quizLibrary(list, admin)));
+  }
+
+  // Groups: lists of work emails, one card each.
+  async function showGroups() {
+    app.classList.remove('live-mode');
+    mount(app, h('p', { class: 'muted' }, 'Loading…'));
+    let groups = [];
+    try { groups = await api('GET', '/api/groups'); } catch (e) { if (e.message !== 'AUTH') mount(app, h('p', { class: 'err' }, e.message)); return; }
+    let query = '';
+    const cards = h('div', { class: 'gcards' });
+    const card = (g) => h('article', { class: 'gcard' },
+      h('div', { class: 'gcard-ico', 'aria-hidden': 'true' }, '👥'),
+      h('h2', { class: 'gcard-name' }, g.name),
+      h('p', { class: 'muted small' }, `${g.count} people · changed ${QL.fmtIST(g.updatedAt)}`),
+      h('div', { class: 'gcard-actions' }, h('button', { onclick: () => showGroup(g.id) }, 'Edit group')));
+    const paint = () => {
+      const shown = groups.filter((g) => !query || g.name.toLowerCase().includes(query));
+      if (!groups.length) cards.replaceChildren(h('div', { class: 'empty' }, h('p', null, 'No groups yet. A group is a list of work emails: add one to see who joined a quiz, or to let only its people join.'), h('button', { class: 'primary', onclick: () => showGroup(null) }, '+ New group')));
+      else if (!shown.length) cards.replaceChildren(h('p', { class: 'muted' }, 'No group matches your search.'));
+      else cards.replaceChildren(...shown.map(card));
+    };
+    mount(app,
+      pageHead({ current: 'groups', title: 'Groups', sub: 'Lists of people for quizzes that need only certain people. Interview candidates can be added with their own (non-work) emails: they can take only the Knowledge Tests and Crossroads checks that use their group.', actions: [h('button', { class: 'primary', onclick: () => showGroup(null) }, '+ New group')] }),
+      groups.length ? h('input', { type: 'search', class: 'gsearch', placeholder: 'Search groups', 'aria-label': 'Search groups', oninput: (e) => { query = e.target.value.trim().toLowerCase(); paint(); } }) : null,
+      cards);
+    paint();
+  }
+  // The page for past games and practice attempts. Each list has checkboxes, Select all, and download and delete icons.
+  let resultsTab = 'live';
+  async function showHistory() {
+    app.classList.remove('live-mode');
+    history.replaceState(null, '', location.pathname);
+    mount(app, h('p', { class: 'muted' }, 'Loading…'));
+    let past = [], attempts = [], retakes = [], qbList = [], qbRetakes = [];
+    try { [past, attempts, retakes] = await Promise.all([api('GET', '/api/results'), api('GET', '/api/practice-attempts'), api('GET', '/api/practice-retakes').catch(() => [])]); }
+    catch (e) { if (e.message !== 'AUTH') mount(app, h('p', { class: 'err' }, e.message)); return; }
+    qbList = await qbTestsWithAttempts();
+    qbRetakes = await api('GET', '/api/qbank/retakes').catch(() => []);
+    // Forget selected rows that are no longer listed (deleted, or no longer visible to this host).
+    const listed = new Set([...past.map((r) => `game:${r.id}`), ...attempts.map((x) => `practice:${x.id}`)]);
+    for (const k of [...picked]) if (!listed.has(k)) picked.delete(k);
+    let histFrom = '', histTo = '';
+    const body = h('div');
+    const inRange = (ms) => (!histFrom || (ms || 0) >= istDayStart(histFrom)) && (!histTo || (ms || 0) <= istDayStart(histTo, true));
+    const fromIn = dateField('Hosted from', '', (v) => { histFrom = v; render(); });
+    const toIn = dateField('Hosted to', '', (v) => { histTo = v; render(); });
+    const clear = h('button', { onclick: () => { histFrom = histTo = ''; fromIn.set(''); toIn.set(''); render(); } }, 'Clear dates');
+    const tabs = [['live', 'Quiz Battles'], ['qb', 'Knowledge Tests'], ['practice', 'Self Assessment'], ['contests', 'Crossroads']];
+    const contestLaunches = await api('GET', '/api/contests/launches').catch(() => []);
+    const tabBar = h('div', { class: 'qb-tabs' }, tabs.map(([k, label]) => h('button', { onclick: () => { resultsTab = k; render(); } }, label)));
+    // A row is filtered by the date it was hosted: the start of the game, or the save time if there is no start.
+    const render = () => {
+      [...tabBar.children].forEach((btn, i) => btn.classList.toggle('on', resultsTab === tabs[i][0]));
+      const shownPast = past.filter((r) => inRange(r.startedAt || r.savedAt));
+      const shownAtt = attempts.filter((x) => inRange(x.startedAt || x.savedAt));
+      let panel;
+      if (resultsTab === 'contests') {
+        const rows = contestLaunches.filter((x) => inRange(x.opensAt || x.createdAt));
+        panel = h('div', { class: 'card stack' },
+          h('h3', { class: 'card-h' }, `Crossroads launches${rows.length ? ` (${rows.length})` : ''}`),
+          h('p', { class: 'muted small' }, 'Each launch of a Crossroads check, with its own responses, personal reports and dashboard. Open one, or download everything as Excel.'),
+          rows.length ? h('div', { class: 'qlist' }, ...rows.map((x) => h('div', { class: 'qrow' },
+            h('div', { class: 't' }, h('div', { class: 'qb-test-title' }, `${x.title} · ${x.name}`),
+              h('div', { class: 'muted small' }, `${x.state === 'closed' ? (x.published ? 'Results published' : 'Closed') : x.state === 'open' ? 'Open' : 'Scheduled'} · closes ${QL.fmtIST(x.closesAt)} · ${x.submitted} of ${x.invited} submitted`)),
+            h('div', { class: 'qb-row-actions' },
+              h('button', { class: 'primary', onclick: () => getContestUi().viewLaunch(x.id, 'responses', () => { resultsTab = 'contests'; showHistory(); }) }, 'Open'),
+              h('button', { title: 'Responses, levels and scenarios as an Excel file', onclick: () => getContestUi().exportLaunch(x.id) }, '⬇ Excel'))))) : h('p', { class: 'muted' }, 'No Crossroads launches in this date range.'));
+      } else if (resultsTab === 'qb') {
+        panel = qbResultsCard(qbList.filter((x) => inRange(x.createdAt)), qbRetakes);
+      } else if (resultsTab === 'practice') {
+        panel = h('div', { class: 'stack' }, retakesCard(retakes), selfAssessmentCard(shownAtt));
+      } else {
+        panel = selectableCard({
+          kind: 'game', heading: 'Quiz Battles', intro: 'Every finished Quiz Battle is saved automatically. Times are India time (IST).', emptyText: 'No saved games in this date range.',
+          rows: shownPast.map((r) => ({ id: r.id, title: r.title, info: `${QL.fmtIST(r.savedAt)} · ${r.players} players · host: ${r.host || r.owner || '—'}`, canDelete: r.canDelete })),
+          openRow: (id) => showResult(id, showHistory), deletePath: '/api/results', reload: showHistory,
+        });
+      }
+      body.replaceChildren(panel);
+    };
+    mount(app,
+      pageHead({ current: 'results', title: 'Results', sub: 'Quiz Battles, Knowledge Tests, Self Assessment and Crossroads. Tick rows to open reports, download CSV or delete.' }),
+      tabBar,
+      h('div', { class: 'libbar' }, h('label', { class: 'check' }, 'Hosted from ', fromIn.el), h('label', { class: 'check' }, 'to ', toIn.el), clear),
+      body);
+    render();
+  }
+
+  // Question-bank tests that have at least one attempt. The server gives a summary only (no question-by-question answers).
+  async function qbTestsWithAttempts() {
+    let tests = [];
+    try { tests = await api('GET', '/api/qbank/tests'); } catch (e) { return []; }
+    const out = await Promise.all(tests.map(async (t) => {
+      try {
+        const s = await api('GET', `/api/qbank/tests/${t.id}/results`);
+        if (!s.taken) return null;
+        return { id: t.id, title: t.title, total: s.total, createdAt: t.createdAt, taken: s.taken, finished: s.finished, canDelete: s.canDelete !== false };
+      } catch (e) { return null; }
+    }));
+    return out.filter(Boolean);
+  }
+  // Retake requests: the host approves or declines. An approved player can start the test once more.
+  function qbRetakesCard(retakes, reload) {
+    const pending = retakes.filter((r) => r.status === 'pending').length;
+    const card = h('div', { class: 'card stack', id: 'qb-retakes' },
+      h('h3', { class: 'card-h' }, `Retake requests${pending ? ` (${pending} waiting)` : ''}`),
+      h('p', { class: 'muted small' }, 'A player who has finished can ask for one more attempt. Approve to allow it, or decline.'));
+    if (!retakes.length) { card.append(h('p', { class: 'muted' }, 'No retake requests yet.')); return card; }
+    const decide = async (r, approve) => {
+      try { await api('POST', `/api/qbank/retakes/${r.id}/decide`, { approve }); reload(); }
+      catch (e) { alert(e.message); }
+    };
+    retakes.forEach((r) => {
+      const label = { pending: 'Waiting', approved: 'Approved', declined: 'Declined', used: 'Used' }[r.status] || r.status;
+      const right = r.status === 'pending'
+        ? [h('button', { class: 'primary', onclick: () => decide(r, true) }, 'Approve'), h('button', { onclick: () => decide(r, false) }, 'Decline')]
+        : [h('span', { class: 'qb-status ' + (r.status === 'approved' ? 'is-on' : '') }, label)];
+      if (r.status === 'declined' || r.status === 'used') {
+        right.push(h('button', { class: 'danger small', onclick: async () => {
+          try { await api('POST', `/api/qbank/retakes/${r.id}/delete`); reload(); } catch (e) { alert(e.message); }
+        } }, 'Delete'));
+      }
+      card.append(h('div', { class: 'qrow' },
+        h('div', { class: 't' },
+          h('div', { class: 'qb-test-title' }, r.title || 'Test'),
+          h('div', { class: 'muted small' }, `${r.name ? r.name + ' · ' : ''}${r.email} · requested ${QL.fmtIST(r.at)}`)),
+        ...right));
+    });
+    return card;
+  }
+  // Deletes every taken attempt of one test (the test link stays). Everyone can then take it again.
+  async function clearQbTaken(x) {
+    if (!confirm(`Delete all ${x.taken} taken attempts for "${x.title}"? Everyone can take this test again. This cannot be undone.`)) return;
+    try { await api('POST', `/api/qbank/tests/${x.id}/attempts/clear`); showHistory(); }
+    catch (e) { alert(e.message); }
+  }
+  function qbResultsCard(list, retakes) {
+    const card = h('div', { class: 'stack' }, qbRetakesCard(retakes, showHistory));
+    const results = h('div', { class: 'card stack' },
+      h('h3', { class: 'card-h' }, `Knowledge Tests${list.length ? ` (${list.length})` : ''}`),
+      h('p', { class: 'muted small' }, 'Open a test for the summary and each player’s report: how many took it, how each category and difficulty did, and each player’s score. ⬇ Excel downloads everyone’s scores.'));
+    if (!list.length) { results.append(h('p', { class: 'muted' }, 'No Knowledge Test has been taken yet.')); card.append(results); return card; }
+    const sorted = [...list].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
+    const LIMIT = 5;
+    let showAll = false;
+    const listBox = h('div', { class: 'qlist' });
+    const draw = () => {
+      listBox.innerHTML = '';
+      (showAll ? sorted : sorted.slice(0, LIMIT)).forEach((x) => listBox.append(h('div', { class: 'qrow' },
+        h('div', { class: 't' },
+          h('div', { class: 'qb-test-title' }, x.title),
+          h('div', { class: 'muted small' }, `${x.taken} taken · ${x.finished} finished · ${QL.fmtIST(x.createdAt)}`)),
+        h('div', { class: 'qb-row-actions' },
+          h('button', { class: 'primary', onclick: () => showQbReport(x) }, 'Open'),
+          h('button', { title: 'Everyone’s scores as an Excel file', onclick: () => qbExcel(x) }, '⬇ Excel'),
+          x.canDelete ? h('button', { class: 'danger', onclick: () => clearQbTaken(x) }, 'Delete taken') : null))));
+      if (sorted.length > LIMIT) {
+        listBox.append(h('button', { style: 'justify-self:start', onclick: () => { showAll = !showAll; draw(); } },
+          showAll ? 'Show fewer' : `Show all ${sorted.length}`));
+      }
+    };
+    draw();
+    results.append(listBox);
+    card.append(results);
+    return card;
+  }
+  // One test's summary, on its own page with a Back button. No per-question answers.
+  async function showQbReport(x) {
+    const escText = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const LVL = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+    app.classList.remove('live-mode');
+    const head = subHead({ back: () => { resultsTab = 'qb'; showHistory(); }, title: x.title, actions: [h('span', { class: 'pill' }, 'Knowledge Test'), h('button', { onclick: () => qbExcel(x) }, '⬇ Download Excel')] });
+    mount(app, head, h('p', { class: 'muted' }, 'Loading…'));
+    try {
+      const s = await api('GET', `/api/qbank/tests/${x.id}/results`);
+      const bars = (rows) => rows.length
+        ? rows.map((r) => `<div class="qb-bar"><span>${escText(r.name)}</span><span class="qb-bar-track"><span style="width:${r.pct}%"></span></span><span class="muted small">${r.pct}% (${r.correct} of ${r.asked})</span></div>`).join('')
+        : '<p class="muted small">No answers yet.</p>';
+      const players = s.players.map((p) => `
+          <div class="qb-player">
+            <div class="qb-player-head">
+              <div class="who"><b>${escText(p.name)}</b><div class="muted small">${escText(p.email)}</div></div>
+              <div class="qb-score"><div class="qb-score-num"><span class="big-num">${p.score}</span> <span class="muted small">/ ${p.total}</span></div>
+                <div><span class="qb-status ${p.done ? 'is-on' : ''}">${p.done ? 'Finished' : 'In progress'}</span>${p.timedOut ? ' <span class="away-flag" title="The total time ran out before the player finished">⏱ Ran out of time</span>' : ''}${p.timeUsedMs != null ? ` <span class="muted small">${QL.clockText(p.timeUsedMs)} used</span>` : ''}${p.away ? ` <span class="away-flag" title="Times the player left the test page while a question was open">⚠ Left page ${p.away}× (Q${(p.awayQs || []).join(', Q')})${p.panel ? ` · side panel ${p.panel}×` : ''}</span>` : ''}</div></div>
+            </div>
+          </div>`).join('');
+      const body = h('div', { class: 'stack' });
+      body.innerHTML = `
+        <div class="card stack">
+          <h3 class="card-h">Summary</h3>
+          <p class="qb-note">${s.taken ? `${s.taken} taken · ${s.finished} finished · ${s.average === null ? 'no finished attempts yet' : `average ${s.average} out of ${s.total}`}` : 'No one has taken this test yet.'}</p>
+        </div>
+        <div class="qb-cols">
+          <div class="card stack"><h3 class="card-h">By category</h3>${bars(s.categories)}</div>
+          <div class="card stack"><h3 class="card-h">By difficulty</h3>${bars(s.difficulties.map((d) => ({ ...d, name: LVL[d.name] || d.name })))}</div>
+        </div>
+        ${s.players.length ? `<div class="card stack"><h3 class="card-h">Players</h3><div class="qb-players">${players}</div></div>` : ''}`;
+      // Delete taken attempts. Deleting frees the player's email so they can take the test again.
+      const delPlayer = async (pl) => {
+        if (!confirm(`Delete ${pl.name}'s attempt on this test? They will be able to take it again.`)) return;
+        try { await api('POST', `/api/qbank/tests/${x.id}/attempts/${pl.id}/delete`); showQbReport(x); }
+        catch (e) { alert(e.message); }
+      };
+      body.querySelectorAll('.qb-player').forEach((el, i) => {
+        const pl = s.players[i];
+        if (!pl || !pl.id) return;
+        const head = el.querySelector('.qb-player-head');
+        // The player's own feedback report (the one they get after finishing), opened in a new tab.
+        head.append(pl.done ? h('button', { class: 'small', title: `${pl.name}'s report`, onclick: () => window.open(`/api/qbank/a/${pl.id}/report`, '_blank', 'noopener') }, '📄 Report') : h('span', { class: 'muted small' }, 'Report after finishing'));
+        if (s.canDelete !== false) head.append(h('button', { class: 'danger small', onclick: () => delPlayer(pl) }, 'Delete'));
+      });
+      if (s.taken && s.canDelete !== false) {
+        const clearAll = async () => {
+          if (!confirm(`Delete all ${s.taken} taken attempts for "${x.title}"? Everyone can take this test again. This cannot be undone.`)) return;
+          try { await api('POST', `/api/qbank/tests/${x.id}/attempts/clear`); resultsTab = 'qb'; showHistory(); }
+          catch (e) { alert(e.message); }
+        };
+        body.querySelector('.card').append(h('div', { class: 'row' }, h('button', { class: 'danger', onclick: clearAll }, 'Delete all taken attempts')));
+      }
+      mount(app, head, body);
+    } catch (e) { mount(app, head, h('p', { class: 'err' }, e.message)); }
+  }
+
+  // Self assessment: one line for each quiz, covering everyone who took it. Open a quiz to list each person, with
+  // their report, CSV and delete. ⬇ Excel downloads everyone for that quiz; 🗑 deletes everyone's results for it.
+  const saOpen = new Set(); // quizzes whose list of people is open
+  function selfAssessmentCard(list) {
+    const byQuiz = new Map();
+    for (const x of list) {
+      const e = byQuiz.get(x.quizId) || { quizId: x.quizId, title: x.title, taken: 0, finished: 0, last: 0, rows: [] };
+      e.taken++; if (x.finished) e.finished++;
+      e.last = Math.max(e.last, x.savedAt || 0);
+      e.rows.push(x);
+      byQuiz.set(x.quizId, e);
+    }
+    const rows = [...byQuiz.values()].sort((a, b) => b.last - a.last);
+    const back = () => { resultsTab = 'practice'; showHistory(); };
+    const person = (x) => h('div', { class: 'qrow sa-person' },
+      h('span', { class: 't' }, h('b', null, x.name || '—'), h('span', { class: 'muted small' }, ` · ${x.email}`),
+        h('div', { class: 'muted small' }, `${x.finished ? `Finished · ${QL.fmtNum(x.score)} right` : 'Not finished'} · ${QL.fmtIST(x.startedAt || x.savedAt)}`,
+          x.away ? ' ' : null, x.away ? h('span', { class: 'away-flag' }, `⚠ Left page ${x.away}×${x.panel ? ' · side panel' : ''}`) : null)),
+      h('button', { onclick: () => showPractice(x.id, back) }, 'Open'),
+      x.finished ? h('button', { title: `${x.name}'s report`, onclick: () => window.open(`/api/qbank/a/${x.id}/report`, '_blank', 'noopener') }, '📄 Report') : null,
+      h('button', { class: 'icon-btn', title: 'Download CSV', 'aria-label': `Download ${x.name}'s CSV`, onclick: () => downloadReports([{ kind: 'practice', id: x.id }]) }, '⬇'),
+      x.canDelete ? h('button', { class: 'danger icon-btn', title: 'Delete this result', 'aria-label': `Delete ${x.name}'s result`, onclick: (ev) => QL.armed(ev.currentTarget, '🗑?', () => deleteQuizResults([x])) }, '🗑') : null);
+    return h('div', { class: 'card stack' },
+      h('h3', { class: 'card-h' }, 'Self assessment'),
+      h('p', { class: 'muted small' }, 'One line for each quiz, covering everyone who took it. Open the list to see each person’s report and CSV. ⬇ Excel downloads everyone for that quiz; 🗑 deletes everyone’s results for it. Each email can take a quiz once.'),
+      rows.length
+        ? h('div', { class: 'stack' }, rows.map((e) => {
+          const deletable = e.rows.filter((x) => x.canDelete);
+          const people = h('div', { class: 'qlist sa-people', hidden: !saOpen.has(e.quizId) }, [...e.rows].sort((a, b) => (b.score - a.score) || (a.name || '').localeCompare(b.name || '')).map(person));
+          const toggle = h('button', { 'aria-expanded': String(saOpen.has(e.quizId)), onclick: () => {
+            const open = people.hidden; people.hidden = !open; toggle.setAttribute('aria-expanded', String(open));
+            toggle.textContent = open ? `▾ Hide people` : `▸ ${e.taken} ${e.taken === 1 ? 'person' : 'people'}`;
+            if (open) saOpen.add(e.quizId); else saOpen.delete(e.quizId);
+          } }, saOpen.has(e.quizId) ? '▾ Hide people' : `▸ ${e.taken} ${e.taken === 1 ? 'person' : 'people'}`);
+          return h('div', { class: 'sa-quiz' },
+            h('div', { class: 'qrow' },
+              h('span', { class: 't' }, e.title, h('span', { class: 'muted small' }, ` · ${e.taken} taken · ${e.finished} finished · last ${QL.fmtIST(e.last)}`)),
+              toggle,
+              h('button', { title: 'Everyone’s results for this quiz as an Excel file', onclick: (ev) => saExcel(e, ev.currentTarget) }, '⬇ Excel'),
+              h('button', { title: 'One CSV per person, in a zip', onclick: () => downloadReports(e.rows.map((x) => ({ kind: 'practice', id: x.id }))) }, `⬇ CSV${e.rows.length > 1 ? ' (zip)' : ''}`),
+              deletable.length ? h('button', { class: 'danger icon-btn', title: 'Delete all results for this quiz', 'aria-label': 'Delete all results for this quiz', onclick: (ev) => QL.armed(ev.currentTarget, '🗑?', () => deleteQuizResults(deletable)) }, '🗑') : null),
+            people);
+        }))
+        : h('p', { class: 'muted' }, 'No one has taken a self-assessment quiz yet.'));
+  }
+  const fileSafe = (t) => String(t || 'Results').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'Results';
+  // Excel for one self-assessment quiz: a summary sheet (one row per person) and an answers sheet (each question).
+  async function saExcel(e, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const recs = [];
+      for (const x of e.rows) { try { recs.push(await api('GET', `/api/practice-attempts/${x.id}`)); } catch (err) { if (err.message === 'AUTH') return; } }
+      const nQ = Math.max(0, ...recs.map((r) => (r.questions || []).length));
+      const sum = [['Name', 'Email', 'Status', 'Right', 'Questions', 'Score %', 'Started (IST)', 'Finished (IST)', 'Time used', 'Ran out of time', 'Times left the page', 'Side panel']];
+      const ans = [['Name', 'Email', ...Array.from({ length: nQ }, (_, i) => `Q${i + 1}`)]];
+      for (const r of recs) {
+        const p = (r.players || [])[0] || { score: 0, results: [] };
+        const n = (r.questions || []).length;
+        sum.push([r.practiceName, r.practiceEmail, r.finished ? 'Finished' : 'Not finished', p.score, n, n ? Math.round((100 * p.score) / n) : 0,
+          r.startedAt ? QL.fmtIST(r.startedAt) : '', r.endedAt ? QL.fmtIST(r.endedAt) : '', r.timeUsedMs != null ? QL.clockText(r.timeUsedMs) : '', r.totalMinutes ? (r.timedOut ? 'Yes' : 'No') : '', r.away || 0, r.panel || 0]);
+        ans.push([r.practiceName, r.practiceEmail, ...Array.from({ length: nQ }, (_, i) => { const x = p.results[i]; return i >= n ? '' : !x ? 'No answer' : x.correct ? 'Right' : 'Wrong'; })]);
+      }
+      const qs = (recs[0] && recs[0].questions) || [];
+      const bytes = QXlsx.workbook([
+        { name: 'Summary', rows: sum, widths: [24, 32, 13, 8, 10, 9, 22, 22, 10, 14, 12, 10], freezeHeader: true },
+        { name: 'Answers', rows: ans, widths: [24, 32, ...Array.from({ length: nQ }, () => 10)], freezeHeader: true },
+        { name: 'Questions', rows: [['#', 'Question'], ...qs.map((q, i) => [i + 1, q.text])], widths: [5, 100], freezeHeader: true },
+      ]);
+      QXlsx.saveFile(bytes, `Self assessment - ${fileSafe(e.title)}.xlsx`);
+      QL.toast('Excel downloaded.');
+    } catch (err) { if (err.message !== 'AUTH') QL.toast(err.message); }
+    finally { if (btn) btn.disabled = false; }
+  }
+  // Excel for one Knowledge Test: players, categories and difficulties.
+  async function qbExcel(x) {
+    try {
+      const s = await api('GET', `/api/qbank/tests/${x.id}/results`);
+      const cats = s.categories.map((c) => c.name);
+      const LVL = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+      const players = [['Rank', 'Name', 'Email', 'Status', 'Score', 'Out of', 'Score %', 'Started (IST)', 'Finished (IST)', 'Time used', 'Ran out of time', 'Times left the page', 'Side panel', ...cats.map((c) => `${c} (right of asked)`)],
+        ...s.players.map((p, i) => [p.done ? i + 1 : '', p.name, p.email, p.done ? 'Finished' : 'In progress', p.score, p.total, p.total ? Math.round((100 * p.score) / p.total) : 0,
+          p.startedAt ? QL.fmtIST(p.startedAt) : '', p.finishedAt ? QL.fmtIST(p.finishedAt) : '', p.timeUsedMs != null ? QL.clockText(p.timeUsedMs) : '', p.totalMinutes ? (p.timedOut ? 'Yes' : 'No') : '', p.away || 0, p.panel || 0,
+          ...cats.map((c) => { const v = p.cats && p.cats[c]; return v ? `${v.correct} of ${v.asked}` : ''; })])];
+      const bytes = QXlsx.workbook([
+        { name: 'Players', rows: players, widths: [6, 24, 32, 12, 8, 8, 9, 22, 22, 10, 14, 12, 10, ...cats.map(() => 16)], freezeHeader: true },
+        { name: 'By category', rows: [['Category', 'Asked', 'Right', 'Right %'], ...s.categories.map((c) => [c.name, c.asked, c.correct, c.pct])], widths: [30, 9, 9, 9], freezeHeader: true },
+        { name: 'By difficulty', rows: [['Difficulty', 'Asked', 'Right', 'Right %'], ...s.difficulties.map((c) => [LVL[c.name] || c.name, c.asked, c.correct, c.pct])], widths: [16, 9, 9, 9], freezeHeader: true },
+      ]);
+      QXlsx.saveFile(bytes, `Knowledge Test - ${fileSafe(x.title || s.title)}.xlsx`);
+      QL.toast('Excel downloaded.');
+    } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); }
+  }
+  async function deleteQuizResults(list) {
+    let done = 0;
+    for (const x of list) {
+      try { await api('DELETE', `/api/practice-attempts/${x.id}`); done++; } catch (e) { if (e.message === 'AUTH') return; }
+    }
+    QL.toast(`${done} result${done === 1 ? '' : 's'} deleted${done < list.length ? ` · ${list.length - done} could not be deleted` : ''}`);
+    showHistory();
+  }
+  // Players who asked for another go after self assessment. Allowing one frees their email to practise again.
+  function retakesCard(list) {
+    return h('div', { class: 'card stack', id: 'sa-retakes' },
+      h('h3', { class: 'card-h' }, `Retake requests${list.length ? ` (${list.length})` : ''}`),
+      h('p', { class: 'muted small' }, 'People who finished a self-assessment quiz and asked to try again. Allow a retake to let them start again.'),
+      list.length
+        ? h('div', { class: 'qlist' }, list.map((r) => h('div', { class: 'qrow' },
+          h('span', { class: 't' }, r.name, h('span', { class: 'muted small' }, ` · ${r.email} · ${r.title} · ${QL.fmtIST(r.requestedAt)}`)),
+          h('button', { class: 'primary', onclick: (e) => allowRetake(r, e.currentTarget) }, 'Allow retake'))))
+        : h('p', { class: 'muted' }, 'No retake requests.'));
+  }
+  async function allowRetake(r, btn) {
+    btn.disabled = true;
+    try {
+      await api('POST', '/api/practice-retakes/allow', { quizId: r.quizId, email: r.email });
+      QL.toast(`${r.name} can take the self-assessment quiz again.`);
+      showHistory();
+    } catch (x) { btn.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message || 'Could not allow the retake'); }
+  }
+
+  // ------------------------------------------------ reports: download, select and delete
+  // Selected rows are kept as 'game:<id>' or 'practice:<id>' across screens.
+  const picked = new Set();
+
+  // Downloads CSV: one selected item gives one .csv file; several give a .zip with one .csv per item.
+  async function downloadReports(items) {
+    if (!items.length) return;
+    try {
+      const r = await fetch('/api/reports/csv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-host-token': token },
+        body: JSON.stringify({ items }),
+      });
+      if (r.status === 401) { signedOut(); throw new Error('AUTH'); }
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.statusText); }
+      const named = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(await r.blob());
+      const a = h('a', { href: url, download: named ? named[1] : `Quiz CSV ${new Date().toISOString().slice(0, 10)}.csv` });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      QL.toast(items.length > 1 ? `${items.length} CSV files downloaded as one zip.` : 'CSV downloaded.');
+    } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+  }
+
+  // A date box people can type into (YYYY-MM-DD), with a calendar button beside it.
+  // Typed and picked dates stay in step. Calls onChange with a YYYY-MM-DD string, or '' when cleared.
+  function dateField(label, value, onChange) {
+    const ISO = /^\d{4}-\d{2}-\d{2}$/;
+    const native = h('input', { type: 'date', tabindex: '-1', 'aria-hidden': 'true', style: 'position:absolute;opacity:0;width:1px;height:1px;pointer-events:none;left:0;bottom:0',
+      onchange: (e) => { text.value = e.target.value; onChange(e.target.value); } });
+    const text = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'YYYY-MM-DD', maxlength: 10, 'aria-label': label, value,
+      style: 'width:9.5em',
+      // A complete, valid date applies as it is typed; anything else waits for the change and is checked there.
+      oninput: (e) => { const v = e.target.value.trim(); if (ISO.test(v) && !isNaN(Date.parse(v))) { native.value = v; onChange(v); } },
+      onchange: (e) => {
+        const v = e.target.value.trim();
+        if (v === '' || (ISO.test(v) && !isNaN(Date.parse(v)))) { native.value = v; onChange(v); return; }
+        QL.toast('Type the date as YYYY-MM-DD, for example 2026-03-31.');
+        e.target.value = native.value;
+      } });
+    const cal = h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Open calendar for ${label}`, title: `Open calendar for ${label}`,
+      onclick: () => { native.value = text.value; try { native.showPicker(); } catch (x) { native.click(); } } }, '📅');
+    native.value = value;
+    return {
+      el: h('span', { style: 'display:inline-flex;gap:4px;align-items:center;position:relative' }, text, cal, native),
+      set(v) { text.value = v; native.value = v; },
+    };
+  }
+
+  // A list with a checkbox on each row, Select all, and a download and a delete icon on each row.
+  function selectableCard({ kind, heading, intro, rows, emptyText, openRow, deletePath, reload }) {
+    const key = (id) => `${kind}:${id}`;
+    const boxes = [];
+    const bar = h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' });
+    const selected = () => rows.filter((r) => picked.has(key(r.id)));
+    async function deleteMany(list) {
+      let done = 0;
+      for (const r of list) {
+        try { await api('DELETE', `${deletePath}/${r.id}`); done++; picked.delete(key(r.id)); } catch (x) { if (x.message === 'AUTH') return; }
+      }
+      QL.toast(`${done} deleted${done < list.length ? ` · ${list.length - done} could not be deleted` : ''}`);
+      reload();
+    }
+    const paint = () => {
+      boxes.forEach(({ cb, r }) => { cb.checked = picked.has(key(r.id)); });
+      const sel = selected();
+      const deletable = sel.filter((r) => r.canDelete);
+      bar.replaceChildren(...[
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: rows.length > 0 && sel.length === rows.length, onchange: (e) => { rows.forEach((r) => (e.target.checked ? picked.add(key(r.id)) : picked.delete(key(r.id)))); paint(); } }), ' Select all'),
+        h('span', { class: 'muted small' }, sel.length ? `${sel.length} selected` : `${rows.length} listed`),
+        sel.length ? h('button', { onclick: () => downloadReports(sel.map((r) => ({ kind, id: r.id }))) }, `⬇ Download CSV${sel.length > 1 ? ' (zip)' : ''} (${sel.length})`) : null,
+        kind === 'game' && sel.length ? h('button', { onclick: () => { if (sel.length > 10) QL.toast('Opening the first 10 reports. Pick fewer to open them all.'); sel.slice(0, 10).forEach((r) => openResultReport(r)); } }, `📄 Report (PDF) (${Math.min(sel.length, 10)})`) : null,
+        deletable.length ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Delete ${deletable.length} for good?`, () => deleteMany(deletable)) }, `🗑 Delete (${deletable.length})`) : null].filter(Boolean));
+    };
+    const list = rows.length
+      ? h('div', { class: 'qlist' }, rows.map((r) => {
+        const cb = h('input', { type: 'checkbox', 'aria-label': `Select ${r.title}`, onchange: (e) => { if (e.target.checked) picked.add(key(r.id)); else picked.delete(key(r.id)); paint(); } });
+        boxes.push({ cb, r });
+        return h('div', { class: 'qrow' },
+          cb,
+          h('span', { class: 't', style: 'cursor:pointer', onclick: () => openRow(r.id) }, r.title, kind === 'practice' ? ' ' : null, kind === 'practice' ? h('span', { class: 'pill' }, 'Self assessment') : null, h('span', { class: 'muted small' }, ` · ${r.info}`)),
+          kind === 'game' ? h('button', { class: 'icon-btn', title: 'Report (PDF)', 'aria-label': 'Report (PDF)', onclick: () => openResultReport(r) }, '📄') : null,
+          h('button', { class: 'icon-btn', title: 'Download CSV', 'aria-label': 'Download CSV', onclick: () => downloadReports([{ kind, id: r.id }]) }, '⬇'),
+          r.canDelete ? h('button', { class: 'danger icon-btn', title: 'Delete', 'aria-label': 'Delete', onclick: (e) => QL.armed(e.currentTarget, '🗑?', () => deleteMany([r])) }, '🗑') : null);
+      }))
+      : h('p', { class: 'muted' }, emptyText);
+    paint();
+    return h('div', { class: 'card' }, h('h2', null, heading), h('p', { class: 'muted small' }, intro), rows.length ? bar : null, list);
+  }
+
+  // One practice attempt: each question, whether it was right and the points earned.
+  async function showPractice(id, back = showHome) {
+    app.classList.remove('live-mode');
+    let rec;
+    try { rec = await api('GET', `/api/practice-attempts/${id}`); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    const p = (rec.players || [])[0] || { score: 0, rank: null, results: [] };
+    mount(app,
+      subHead({ back, title: rec.title, actions: [h('span', { class: 'pill' }, 'Self assessment'), rec.finished ? h('button', { onclick: () => window.open(`/api/qbank/a/${rec.id}/report`, '_blank') }, 'Open report') : null] }),
+      h('div', { class: 'card stack' },
+        h('p', null, h('b', null, rec.practiceName), ` · ${rec.practiceEmail}`),
+        h('p', { class: 'muted small' }, `Started ${QL.fmtIST(rec.startedAt)} · ${rec.finished ? `finished with ${QL.fmtNum(p.score)} points` : 'not finished'}`),
+        rec.away ? h('p', null, h('span', { class: 'away-flag' }, `⚠ Left the quiz page ${rec.away} time${rec.away === 1 ? '' : 's'} during questions (Q${(rec.awayQs || []).join(', Q')})${rec.panel ? `, ${rec.panel} with a browser side panel open` : ''}`)) : null,
+        h('table', null,
+          h('thead', null, h('tr', null, h('th', null, 'Question'), h('th', null, 'Result'), h('th', null, 'Points'))),
+          h('tbody', null, (rec.questions || []).map((q, i) => {
+            const r = p.results[i];
+            return h('tr', null, h('td', null, `${i + 1}. ${q.text}`), h('td', null, !r ? 'No answer' : r.correct ? 'Correct' : 'Not quite'), h('td', null, QL.fmtNum(r ? r.points : 0)));
+          })))));
+  }
+
+  // ------------------------------------------------ groups: named lists of work emails
+  // One group: a table with a Name and an Email column, like a spreadsheet. Rows can be typed, pasted from Excel
+  // (several rows and columns at once), imported from an Excel or CSV file, or downloaded as Excel.
+  const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
+  let workDomain = ''; // the work email domain (from the server), to mark outside emails in a group
+  fetch('/api/auth/status').then((r) => r.json()).then((d) => { workDomain = d.emailDomain || ''; }).catch(() => {});
+  async function showGroup(id) {
+    let gr = { name: '', rows: [] };
+    if (id) {
+      try {
+        const g = await api('GET', `/api/groups/${id}`);
+        gr = { id: g.id, name: g.name, rows: g.emails.map((e) => ({ name: e.name || '', email: e.email, dept: e.dept || '' })) };
+      } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    }
+    const blank = () => ({ name: '', email: '', dept: '' });
+    if (!gr.rows.length) gr.rows = [blank(), blank(), blank()];
+    let filter = '';
+    const MAX_ROWS = 2000;
+
+    // Each row's state: empty (ignored), ok, a bad email, or a repeat of an email higher up.
+    const check = () => {
+      const seen = new Map();
+      return gr.rows.map((r, i) => {
+        const name = r.name.trim(), email = r.email.trim().toLowerCase();
+        if (!name && !email) return { state: 'empty' };
+        if (!email) return { state: 'bad', msg: 'Email is missing' };
+        if (!EMAIL_RE.test(email)) return { state: 'bad', msg: 'Not a valid email' };
+        if (seen.has(email)) return { state: 'dup', msg: `Same email as row ${seen.get(email) + 1}` };
+        seen.set(email, i);
+        // An email outside the work domain (an interview candidate, say): allowed, and only for what uses this group.
+        if (workDomain && !email.endsWith('@' + workDomain)) return { state: 'ok', ext: true, msg: `Outside @${workDomain}: can take only the Knowledge Tests and Crossroads checks that use this group` };
+        return { state: 'ok' };
+      });
+    };
+    const tbody = h('tbody');
+    const deptList = h('datalist', { id: 'gx-depts' });
+    const summary = h('div', { class: 'gx-sum' });
+    function paintSummary(states) {
+      const ok = states.filter((x) => x.state === 'ok').length;
+      const bad = states.filter((x) => x.state === 'bad' || x.state === 'dup').length;
+      const ext = states.filter((x) => x.ext).length;
+      summary.replaceChildren(h('b', null, `${ok} ${ok === 1 ? 'person' : 'people'}`),
+        ext ? h('span', { class: 'muted', title: 'Allowed only for the Knowledge Tests and Crossroads checks that use this group' }, ` · ${ext} outside @${workDomain} (for interviews)`) : null, bad ? h('span', { class: 'gx-bad' }, ` · ${bad} row${bad === 1 ? '' : 's'} to fix`) : h('span', { class: 'muted' }, ' · no problems'));
+    }
+    function refreshStates() {
+      const states = check();
+      [...tbody.children].forEach((tr) => {
+        const i = Number(tr.dataset.i); const st = states[i]; if (!st) return;
+        tr.className = 'gx-' + st.state;
+        const cell = tr.querySelector('.gx-st');
+        cell.textContent = st.ext ? '✓ outside' : st.state === 'ok' ? '✓' : st.state === 'empty' ? '' : '⚠';
+        cell.title = st.msg || '';
+      });
+      paintSummary(states);
+    }
+    // Paste from Excel: tab-separated columns, one line per row. A single email column also works.
+    function pasteAt(rowIndex, colIndex, text) {
+      const lines = text.replace(/\r/g, '').split('\n').filter((l, k, a) => l.trim() || k < a.length - 1).map((l) => l.split('\t'));
+      if (lines.length && lines[lines.length - 1].every((c) => !c.trim())) lines.pop();
+      lines.forEach((cells, k) => {
+        const r = rowIndex + k;
+        while (gr.rows.length <= r) gr.rows.push(blank());
+        const row = gr.rows[r];
+        const vals = cells.map((c) => c.trim());
+        // One value that looks like an email goes to Email, wherever it was pasted.
+        if (vals.length === 1 && EMAIL_RE.test(vals[0])) { row.email = vals[0]; return; }
+        const fields = ['name', 'email', 'dept'];
+        vals.forEach((v, c) => { const f = fields[colIndex + c]; if (f) row[f] = v; });
+        if (row.name && !row.email && EMAIL_RE.test(row.name)) { row.email = row.name; row.name = ''; }
+      });
+      if (gr.rows.length > MAX_ROWS) { gr.rows.length = MAX_ROWS; QL.toast(`A group holds at most ${MAX_ROWS} people`); }
+      paintRows();
+      QL.toast(`Pasted ${lines.length} row${lines.length === 1 ? '' : 's'}`);
+    }
+    function paintRows(focus) {
+      const states = check();
+      const shown = gr.rows.map((r, i) => i).filter((i) => !filter || (gr.rows[i].name + ' ' + gr.rows[i].email + ' ' + (gr.rows[i].dept || '')).toLowerCase().includes(filter));
+      tbody.replaceChildren(...shown.map((i) => {
+        const r = gr.rows[i];
+        const cell = (field, col, attrs) => h('td', null, h('input', { ...attrs, value: r[field] || '', 'data-col': col, 'aria-label': `Row ${i + 1} ${field}`,
+          oninput: (e) => { r[field] = e.target.value; refreshStates(); },
+          onpaste: (e) => { const t = (e.clipboardData || window.clipboardData).getData('text'); if (/[\t\n]/.test(t.trim()) || (col === 0 && EMAIL_RE.test(t.trim()))) { e.preventDefault(); pasteAt(i, col, t); } },
+          onkeydown: (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); if (i === gr.rows.length - 1) gr.rows.push(blank()); paintRows({ row: i + 1, col }); }
+            else if (e.key === 'ArrowDown' && i < gr.rows.length - 1) { e.preventDefault(); focusCell(i + 1, col); }
+            else if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); focusCell(i - 1, col); }
+          } }));
+        const st = states[i];
+        return h('tr', { 'data-i': i, class: 'gx-' + st.state },
+          h('td', { class: 'gx-n' }, i + 1),
+          cell('name', 0, { type: 'text', maxlength: 60, placeholder: 'Name' }),
+          cell('email', 1, { type: 'email', maxlength: 120, placeholder: 'name@novintix.com', autocapitalize: 'off', spellcheck: false }),
+          cell('dept', 2, { type: 'text', maxlength: 60, placeholder: 'Department', list: 'gx-depts' }),
+          h('td', { class: 'gx-st', title: st.msg || '' }, st.ext ? '✓ outside' : st.state === 'ok' ? '✓' : st.state === 'empty' ? '' : '⚠'),
+          h('td', null, h('button', { class: 'icon-btn', title: `Remove row ${i + 1}`, 'aria-label': `Remove row ${i + 1}`, onclick: () => { gr.rows.splice(i, 1); if (!gr.rows.length) gr.rows.push(blank()); paintRows(); } }, '✕')));
+      }));
+      if (!shown.length) tbody.append(h('tr', null, h('td', { colspan: 6, class: 'muted' }, 'No one matches.')));
+      // Department suggestions: the names already used in this group.
+      deptList.replaceChildren(...[...new Set(gr.rows.map((x) => (x.dept || '').trim()).filter(Boolean))].sort().map((d) => h('option', { value: d })));
+      paintSummary(states);
+      if (focus) focusCell(focus.row, focus.col);
+    }
+    const focusCell = (row, col) => { const tr = tbody.querySelector(`tr[data-i="${row}"]`); const inp = tr && tr.querySelector(`input[data-col="${col}"]`); if (inp) inp.focus(); };
+
+    // Excel: template, import (Excel or CSV) and download.
+    function template() {
+      const bytes = QXlsx.workbook([
+        { name: 'Group', rows: [['Name', 'Email', 'Department'], ['Asha Patel', 'asha.patel@novintix.com', 'Quality Assurance'], ['Ravi Kumar', 'ravi.kumar@novintix.com', 'Production']], widths: [32, 42, 28], freezeHeader: true,
+          validations: [{ type: 'custom', formula1: 'AND(ISNUMBER(SEARCH("@",B2)),ISNUMBER(SEARCH(".",B2)),ISERROR(SEARCH(" ",B2)))', sqref: 'B2:B2001', title: 'Email', prompt: 'A work email, for example name@novintix.com', error: 'Enter a valid email address (with @, no spaces).' },
+            { type: 'textLength', operator: 'lessThanOrEqual', formula1: '60', sqref: 'A2:A2001', title: 'Name', prompt: 'Optional. Up to 60 characters.', error: 'Keep the name to 60 characters.' }] },
+        { name: 'Help', rows: [['How to fill in the Group sheet'], ['One person per row: Name (optional), Email, and Department (optional; used to slice the Crossroads dashboard).'], ['Delete the two example rows, then import the file on the group page with "Import Excel".'], [`A group holds up to ${MAX_ROWS} people. Repeated emails are flagged so you can remove them.`]], widths: [100] },
+      ]);
+      QXlsx.saveFile(bytes, 'group-template.xlsx');
+    }
+    function download() {
+      const rows = gr.rows.filter((r) => r.name.trim() || r.email.trim()).map((r) => [r.name.trim(), r.email.trim(), (r.dept || '').trim()]);
+      QXlsx.saveFile(QXlsx.workbook([{ name: 'Group', rows: [['Name', 'Email', 'Department'], ...rows], widths: [32, 42, 28], freezeHeader: true }]), `${(gr.name || 'group').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'group'}.xlsx`);
+    }
+    // Rows from a file. With an Email heading, the Email column (and a Name column if there is one) is used.
+    // Without headings, each row's email is the cell that looks like an email, and its name the other filled cell.
+    function rowsFromTable(table) {
+      const norm = (x) => String(x ?? '').trim();
+      const head = (table[0] || []).map((x) => norm(x).toLowerCase());
+      const ei = head.findIndex((x) => /e-?mail/.test(x));
+      if (ei >= 0) {
+        let ni = head.findIndex((x) => /^(full |employee |participant )?name$|^participant$|^employee$/.test(x));
+        if (ni < 0) ni = head.findIndex((x, c) => c !== ei && /name/.test(x));
+        const di = head.findIndex((x) => /dep(t|artment)|division|function|business unit/.test(x));
+        return table.slice(1).map((r) => ({ name: ni >= 0 ? norm(r && r[ni]).slice(0, 60) : '', email: norm(r && r[ei]), dept: di >= 0 ? norm(r && r[di]).slice(0, 60) : '' })).filter((r) => r.name || r.email);
+      }
+      const rows = table.filter((r) => r && r.some((c) => norm(c)));
+      if (!rows.some((r) => r.some((c) => EMAIL_RE.test(norm(c))))) throw new Error('No email addresses found. Use the template: Name in column A, Email in column B.');
+      const body = rows[0].some((c) => EMAIL_RE.test(norm(c)) || norm(c).includes('@')) ? rows : rows.slice(1); // a first row without an email is a heading
+      return body.map((r) => {
+        const cells = r.map(norm);
+        let k = cells.findIndex((c) => EMAIL_RE.test(c));
+        if (k < 0) k = cells.findIndex((c) => c.includes('@'));
+        const email = k >= 0 ? cells[k] : '';
+        const others = cells.filter((c, i) => i !== k && c);
+        return { name: (others[0] || '').slice(0, 60), email, dept: (others[1] || '').slice(0, 60) };
+      }).filter((r) => r.name || r.email);
+    }
+    const parseCsv = (text) => text.replace(/\r/g, '').split('\n').map((line) => {
+      const out = []; let cur = '', q = false;
+      for (let k = 0; k < line.length; k++) { const ch = line[k]; if (q) { if (ch === '"' && line[k + 1] === '"') { cur += '"'; k++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === ',' || ch === ';' || ch === '\t') { out.push(cur); cur = ''; } else cur += ch; }
+      out.push(cur); return out;
+    });
+    const fileIn = h('input', { type: 'file', accept: '.xlsx,.csv,.txt', class: 'hidden', onchange: async (e) => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      try {
+        let table;
+        if (/\.xlsx$/i.test(f.name)) { const sheets = await QXlsx.readXlsx(await f.arrayBuffer()); table = (sheets.find((x) => /group|people|member/i.test(x.name)) || sheets[0] || { rows: [] }).rows; }
+        else table = parseCsv(await f.text());
+        const found = rowsFromTable(table);
+        if (!found.length) throw new Error('No people found in that file.');
+        importDialog(found, f.name);
+      } catch (ex) { QL.toast(ex.message || 'Could not read that file.'); }
+    } });
+    function importDialog(found, fname) {
+      const bad = found.filter((r) => !EMAIL_RE.test(r.email.trim())).length;
+      const close = () => scrim.remove();
+      const apply = (replace) => {
+        const keep = replace ? [] : gr.rows.filter((r) => r.name.trim() || r.email.trim());
+        gr.rows = [...keep, ...found].slice(0, MAX_ROWS);
+        if (keep.length + found.length > MAX_ROWS) QL.toast(`Only the first ${MAX_ROWS} people were kept`);
+        filter = ''; search.value = '';
+        paintRows(); close();
+        QL.toast(`${found.length} ${found.length === 1 ? 'person' : 'people'} ${replace ? 'loaded' : 'added'} from ${fname}. Check the list, then Save.`);
+      };
+      const scrim = h('div', { class: 'xl-scrim', onclick: (e) => { if (e.target === scrim) close(); } },
+        h('div', { class: 'xl-dialog card stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Import people' },
+          h('h3', { style: 'margin:0' }, `${found.length} ${found.length === 1 ? 'person' : 'people'} found in ${fname}`),
+          bad ? h('p', { class: 'gx-bad', style: 'margin:0' }, `${bad} row${bad === 1 ? ' has' : 's have'} a missing or invalid email. They are marked ⚠ in the list so you can fix them.`) : null,
+          h('p', { class: 'muted', style: 'margin:0' }, 'Add them below the people already in the group, or replace the whole list. Nothing is saved until you press Save group.'),
+          h('div', { class: 'row' }, h('button', { onclick: close }, 'Cancel'), h('span', { class: 'spacer' }),
+            h('button', { onclick: () => apply(true) }, 'Replace list'),
+            h('button', { class: 'primary', onclick: () => apply(false) }, 'Add to list'))));
+      document.body.append(scrim);
+    }
+
+    const name = h('input', { type: 'text', maxlength: 60, value: gr.name, placeholder: 'e.g. Sales team', oninput: (e) => { gr.name = e.target.value; } });
+    const search = h('input', { type: 'search', placeholder: 'Find in this group', 'aria-label': 'Find in this group', oninput: (e) => { filter = e.target.value.trim().toLowerCase(); paintRows(); } });
+    async function save() {
+      if (!gr.name.trim()) return QL.toast('Give the group a name');
+      const states = check();
+      const problems = states.map((st, i) => (st.state === 'bad' || st.state === 'dup' ? `Row ${i + 1}: ${st.msg}` : null)).filter(Boolean);
+      if (problems.length) {
+        filter = ''; search.value = ''; paintRows();
+        const first = states.findIndex((st) => st.state === 'bad' || st.state === 'dup');
+        focusCell(first, 1);
+        return QL.toast(problems.length === 1 ? problems[0] : `${problems.length} rows to fix. First: ${problems[0]}`);
+      }
+      const people = gr.rows.filter((r, i) => states[i].state === 'ok');
+      if (!people.length) return QL.toast('Add at least one email address');
+      const rows = people.map((r) => ({ name: r.name.trim(), email: r.email.trim().toLowerCase(), dept: (r.dept || '').trim() }));
+      try {
+        if (id) await api('PUT', `/api/groups/${id}`, { name: gr.name, rows });
+        else await api('POST', '/api/groups', { name: gr.name, rows });
+        QL.toast(`Group saved: ${people.length} ${people.length === 1 ? 'person' : 'people'}`); showGroups();
+      } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+    }
+
+    mount(app,
+      subHead({ back: showGroups, title: id ? 'Edit group' : 'New group', actions: [id ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Delete this group? Quizzes that use it keep running, but lose the list.', async () => {
+          try { await api('DELETE', `/api/groups/${id}`); QL.toast('Group deleted'); showGroups(); } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+        }) }, 'Delete') : null] }),
+      h('div', { class: 'card stack' },
+        h('div', null, h('label', null, 'Group name'), name),
+        h('div', { class: 'gx-tools' },
+          h('button', { onclick: () => { gr.rows.push(blank()); paintRows({ row: gr.rows.length - 1, col: 0 }); } }, '＋ Add row'),
+          h('button', { onclick: template }, '⬇ Excel template'),
+          h('button', { onclick: () => fileIn.click() }, '⬆ Import Excel or CSV'),
+          id ? h('button', { onclick: download }, '⬇ Download as Excel') : null,
+          h('span', { class: 'spacer' }), search),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'Type in the table, or copy rows in Excel (Name, Email and Department columns) and paste them into any cell. Department is optional; it slices the Crossroads dashboard. Enter moves to the next row. Rows marked ⚠ need fixing before you save; empty rows are ignored.'),
+        h('div', { class: 'gx-wrap' }, h('table', { class: 'gx' },
+          h('thead', null, h('tr', null, h('th', { class: 'gx-n' }, '#'), h('th', null, 'Name'), h('th', null, 'Email'), h('th', null, 'Department'), h('th', { class: 'gx-st' }, ''), h('th'))),
+          tbody), deptList),
+        summary,
+        h('div', { class: 'ctl' }, h('button', { class: 'primary', onclick: save }, 'Save group'), h('button', { onclick: showGroups }, 'Cancel')),
+        fileIn));
+    paintRows();
+  }
+
+  // ------------------------------------------------ saved results
+  async function showResult(id, back = showHome) {
+    history.replaceState(null, '', location.pathname);
+    mount(app, h('p', { class: 'muted' }, 'Loading…'));
+    let r;
+    try { r = await api('GET', `/api/results/${id}`); } catch (e) { if (e.message !== 'AUTH') { mount(app, h('p', { class: 'err' }, e.message)); } return; }
+    const qs = r.questions;
+    // AI feedback the players asked for after the game (saved by email, or by name without one).
+    const fbs = r.feedback || {};
+    const fbOf = (p) => fbs[p.email ? String(p.email).toLowerCase() : 'name:' + String(p.name || '').trim().toLowerCase()];
+    const showFb = (p, fb) => {
+      const body = h('div', { class: 'ai-fb' }); body.innerHTML = fb.html;
+      const ov = h('div', { class: 'qb-modal', onclick: (e) => { if (e.target === ov) ov.remove(); } },
+        h('div', { class: 'card stack qb-modal-box', style: 'max-width:640px;max-height:90vh;overflow:auto', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Feedback for ${p.name}` },
+          h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, `Feedback for ${p.name}`), h('span', { class: 'spacer' }), h('button', { onclick: () => ov.remove() }, 'Close')), body));
+      document.body.append(ov);
+    };
+    const anyFb = r.players.some((p) => fbOf(p));
+    const table = h('table', { class: 'results' },
+      h('thead', null, h('tr', null, ['Rank', 'Name', 'Email', 'Score', 'Correct', ...(anyFb ? ['AI feedback'] : []), 'Left page', ...qs.map((_, i) => `Q${i + 1}`)].map((t) => h('th', null, t)))),
+      h('tbody', null, r.players.map((p) => h('tr', null,
+        h('td', null, p.rank), h('td', null, p.name), h('td', null, p.email || '—'), h('td', null, QL.fmtNum(p.score)), h('td', null, p.correctCount),
+        anyFb ? h('td', null, fbOf(p) ? h('button', { class: 'small', onclick: () => showFb(p, fbOf(p)) }, '✨ View') : h('span', { class: 'muted small' }, '—')) : null,
+        h('td', null, p.away ? h('span', { class: 'away-flag', title: 'Times the player left the quiz page while a question was open' }, `⚠ ${p.away}× (Q${(p.awayQs || []).join(', Q')})${p.panel ? ` · side panel ${p.panel}×` : ''}`) : '—'),
+        ...qs.map((_, i) => h('td', null, p.results[i] ? QL.fmtNum(p.results[i].points) : '—'))))));
+    const del = h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Delete this saved game for good?', async () => {
+      try { await api('DELETE', `/api/results/${r.id}`); QL.toast('Saved game deleted'); back(); } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+    }) }, '🗑 Delete');
+    mount(app,
+      subHead({ back, title: r.title, actions: [h('button', { onclick: () => openResultReport(r) }, '📄 Report (PDF)'), h('button', { onclick: () => downloadResultCsv(r) }, '⬇ Download CSV'), r.canDelete ? del : null] }),
+      h('p', { class: 'muted small' }, `Game ${r.code} · ran ${QL.fmtIST(r.startedAt)} · ended ${r.endedAt ? QL.fmtIST(r.endedAt) : '—'} · saved ${QL.fmtIST(r.savedAt)} · host: ${r.host || r.owner || '—'}`),
+      r.totalMinutes ? h('p', { class: 'small' }, r.endedByTime ? h('span', { class: 'tclock red', style: 'animation:none' }, `⏱ Ended by the ${r.totalMinutes}-minute total game time after ${r.endedByTime.after} of ${r.endedByTime.of} questions`) : h('span', { class: 'tclock' }, `⏱ Finished within the ${r.totalMinutes}-minute total game time`)) : null,
+      r.roster ? h('div', { class: 'card stack' },
+        h('h2', null, `Joined: ${r.roster.joined} of ${r.roster.total} on the list`),
+        r.roster.missing.length ? h('div', null, h('strong', null, 'Did not join'), h('ul', null, r.roster.missing.map((m) => h('li', null, m.name ? `${m.name} (${m.email})` : m.email)))) : h('p', { class: 'muted' }, 'Everyone on the list joined.'),
+        r.roster.unlisted.length ? h('p', { class: 'muted small' }, `Joined but not on the list: ${r.roster.unlisted.join(', ')}`) : null,
+        h('p', { class: 'muted small' }, `Mode: ${r.roster.mode === 'enforce' ? 'Enforce (only listed people could join)' : 'Report (anyone could join)'}. The CSV has a Joined column.`)) : null,
+      h('div', { class: 'card' }, h('h2', null, 'Standings'), r.players.length ? h('div', { class: 'tablewrap' }, table) : h('p', { class: 'muted' }, 'Nobody joined this game.')),
+      h('div', { class: 'card' }, h('h2', null, 'Questions'),
+        h('ol', null, qs.map((q) => h('li', null, q.text, h('span', { class: 'muted small' }, ` · ${q.type}`))))));
+  }
+
+  // The report opens in a new tab, where the browser prints it or saves it as PDF.
+  async function openResultReport(r) {
+    const w = window.open('', '_blank');
+    try {
+      const res = await fetch(`/api/results/${r.id}?format=report`, { headers: { 'x-host-token': token } });
+      if (res.status === 401) { if (w) w.close(); signedOut(); return; }
+      if (!res.ok) throw new Error('report');
+      const html = await res.text();
+      if (w) { w.document.open(); w.document.write(html); w.document.close(); } else QL.toast('Allow pop-ups to open the report');
+    } catch { if (w) w.close(); QL.toast('Could not make the report'); }
+  }
+
+  async function downloadResultCsv(r) {
+    try {
+      const res = await fetch(`/api/results/${r.id}?format=csv`, { headers: { 'x-host-token': token } });
+      if (res.status === 401) { signedOut(); return; }
+      if (!res.ok) { QL.toast('Could not download the CSV'); return; }
+      const a = h('a', { href: URL.createObjectURL(await res.blob()), download: `quiz-${r.code}-results.csv` });
+      document.body.append(a); a.click(); a.remove();
+    } catch { QL.toast('Could not download the CSV'); }
+  }
+
+  // ------------------------------------------------ quiz library: cards or list, with search and owner filter
+  let libView = (() => { try { return localStorage.getItem('ql:libView') || 'grid'; } catch { return 'grid'; } })();
+  let libQuery = '', libOwner = 'all', libSort = 'updated', libPractice = 'all';
+  const pickedQuiz = new Set(); // ids of the quizzes ticked in the quiz list
+  // Date filters use India time. A date string (YYYY-MM-DD) means that whole day.
+  const istDayStart = (d, end) => Date.parse(`${d}T${end ? '23:59:59.999' : '00:00:00.000'}+05:30`);
+  let libFrom = '', libTo = '';
+  const LIB_SORTS = {
+    updated: (a, b) => b.updatedAt - a.updatedAt,
+    name: (a, b) => a.title.localeCompare(b.title),
+    'name-desc': (a, b) => b.title.localeCompare(a.title),
+    questions: (a, b) => b.count - a.count,
+    'questions-asc': (a, b) => a.count - b.count,
+  };
+  function quizLibrary(list, admin) {
+    const root = h('div', { class: 'lib' });
+    const body = h('div');
+    const bar = h('div', { class: 'selbar' });
+    let shownNow = [];
+    const canDelete = (q) => q.mine || admin;
+    const onPick = () => paintBar();
+    function paintBar() {
+      const sel = shownNow.filter((q) => pickedQuiz.has(q.id));
+      const del = sel.filter(canDelete);
+      bar.replaceChildren(...[
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: shownNow.length > 0 && sel.length === shownNow.length, onchange: (e) => { shownNow.forEach((q) => (e.target.checked ? pickedQuiz.add(q.id) : pickedQuiz.delete(q.id))); paint(); } }), ' Select all'),
+        h('span', { class: 'muted small' }, sel.length ? `${sel.length} selected` : `${shownNow.length} shown`),
+        sel.length ? h('button', { onclick: () => exportQuizzes(sel.map((q) => q.id)) }, `⬇ Export JSON${sel.length > 1 ? ' (zip)' : ''} (${sel.length})`) : null,
+        del.length ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Delete ${del.length} quiz${del.length > 1 ? 'zes' : ''} for good?`, () => deleteQuizzes(del)) }, `🗑 Delete (${del.length})`) : null,
+      ].filter(Boolean));
+    }
+    const owners = [...new Set(list.map((q) => q.owner || 'admin'))].sort();
+    const setView = (v) => {
+      libView = v;
+      try { localStorage.setItem('ql:libView', v); } catch { /* the choice just won't be remembered */ }
+      root.replaceWith(quizLibrary(list, admin));
+    };
+    const paint = () => {
+      const shown = list
+        .filter((q) => (!libQuery || (q.search || q.title.toLowerCase()).includes(libQuery)) && (libOwner === 'all' || (q.owner || 'admin') === libOwner) && (libPractice === 'all' || (libPractice === 'on') === !!q.practiceOn)
+          && (!libFrom || q.updatedAt >= istDayStart(libFrom)) && (!libTo || q.updatedAt <= istDayStart(libTo, true)))
+        .sort(LIB_SORTS[libSort] || LIB_SORTS.updated);
+      shownNow = shown;
+      paintBar();
+      body.replaceChildren(shown.length
+        ? (libView === 'grid' ? quizGrid(shown, admin, onPick) : quizRows(shown, admin, onPick))
+        : h('p', { class: 'muted' }, list.length ? 'No quizzes match your search or filter.' : 'No quizzes yet. Create your first one.'));
+    };
+    const search = h('input', { type: 'search', value: libQuery, placeholder: 'Search by name, question or answer', 'aria-label': 'Search quizzes by name, question or answer', oninput: (e) => { libQuery = e.target.value.trim().toLowerCase(); paint(); } });
+    const ownerSel = admin && owners.length > 1
+      ? h('select', { 'aria-label': 'Filter by host', onchange: (e) => { libOwner = e.target.value; paint(); } },
+        h('option', { value: 'all' }, 'All hosts'), ...owners.map((o) => h('option', { value: o, selected: libOwner === o }, `Owner: ${o}`)))
+      : null;
+    const sortSel = h('select', { 'aria-label': 'Sort quizzes', onchange: (e) => { libSort = e.target.value; paint(); } },
+      ...[['updated', 'Recently edited'], ['name', 'Name A–Z'], ['name-desc', 'Name Z–A'], ['questions', 'Most questions'], ['questions-asc', 'Fewest questions']]
+        .map(([v, t]) => h('option', { value: v, selected: libSort === v }, t)));
+    const practiceSel = h('select', { 'aria-label': 'Filter by self assessment', onchange: (e) => { libPractice = e.target.value; paint(); } },
+      ...[['all', 'All quizzes'], ['on', 'Self assessment on'], ['off', 'Self assessment off']]
+        .map(([v, t]) => h('option', { value: v, selected: libPractice === v }, t)));
+    const fromQ = dateField('Modified from', libFrom, (v) => { libFrom = v; paint(); });
+    const toQ = dateField('Modified to', libTo, (v) => { libTo = v; paint(); });
+    const clearQ = h('button', { onclick: () => { libFrom = libTo = ''; fromQ.set(''); toQ.set(''); paint(); } }, 'Clear dates');
+    root.replaceChildren(
+      h('div', { class: 'libbar' },
+        h('div', { class: 'libsearch' }, search),
+        ownerSel,
+        practiceSel,
+        sortSel,
+        h('label', { class: 'check' }, 'Modified from ', fromQ.el),
+        h('label', { class: 'check' }, 'to ', toQ.el),
+        clearQ,
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'View' },
+          h('button', { class: libView === 'grid' ? 'on' : '', onclick: () => setView('grid') }, '▦ Cards'),
+          h('button', { class: libView === 'list' ? 'on' : '', onclick: () => setView('list') }, '☰ List'))),
+      bar,
+      body);
+    paint();
+    return root;
+  }
+
+  // Practice: a quiz can be switched to practice. Anyone with the link can take it once per email.
+  // The practice link is permanent: it uses a short code made once, so it does not change when practice is switched on and off.
+  function practiceControls(q) {
+    const link = `${location.origin}/play?code=${q.practiceSlug || q.id}`;
+    const sw = h('label', { class: 'practice-switch', title: 'Let people check their own knowledge with this quiz' },
+      h('input', { type: 'checkbox', role: 'switch', checked: !!q.practiceOn, 'aria-label': `Self assessment on for ${q.title}`,
+        onchange: (e) => togglePractice(q, e.target.checked, e.target) }),
+      h('span', { class: 'track' }, h('i')),
+      h('span', { class: 'lbl' }, q.practiceOn ? 'Self assessment on' : 'Self assessment off'));
+    // Optional total time for the whole self assessment, in whole minutes. Empty = no total time.
+    const tm = h('label', { class: 'sa-total', title: 'Total time for the whole self assessment. The clock stops while the player reads each answer. Leave empty for no total time.' },
+      '⏱ Total', h('input', { type: 'number', min: 1, max: 600, step: 1, placeholder: 'none', value: q.practiceTotalMinutes || '', 'aria-label': `Total minutes for the self assessment of ${q.title}`,
+        onchange: async (e) => {
+          const v = e.target.value === '' ? 0 : Math.max(0, Math.round(Number(e.target.value) || 0));
+          try { const r = await api('POST', `/api/quizzes/${q.id}/practice`, { totalMinutes: v }); q.practiceTotalMinutes = r.practiceTotalMinutes; e.target.value = r.practiceTotalMinutes || ''; QL.toast(r.practiceTotalMinutes ? `Self assessment: ${r.practiceTotalMinutes} minutes in total.` : 'Self assessment: no total time.'); }
+          catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+        } }), 'min');
+    return [
+      sw,
+      q.practiceOn ? tm : null,
+      q.practiceOn ? h('button', { onclick: async () => QL.toast((await QL.copyLink(link, `Join: ${q.title} (code ${q.practiceSlug || q.id})`)) ? 'Self-assessment link copied.' : link) }, '🔗 Copy self-assessment link') : null,
+    ];
+  }
+
+  async function togglePractice(q, on, input) {
+    if (input) input.disabled = true;
+    try {
+      await api('POST', `/api/quizzes/${q.id}/practice`, { on });
+      QL.toast(on ? 'Self assessment is on. The link stays the same.' : 'Self assessment is off. Existing results are kept.');
+      showHome();
+    } catch (x) {
+      if (x.message !== 'AUTH') QL.toast(x.message);
+      if (input) { input.disabled = false; input.checked = !on; }
+    }
+  }
+
+  // The tick box that selects a quiz in the list.
+  function pickBox(q, onPick) {
+    return h('input', { type: 'checkbox', class: 'qpick', checked: pickedQuiz.has(q.id), 'aria-label': `Select ${q.title}`,
+      onchange: (e) => { if (e.target.checked) pickedQuiz.add(q.id); else pickedQuiz.delete(q.id); onPick(); } });
+  }
+
+  // One card per quiz: the title is big, the owner is a badge, and Launch is the main button.
+  function quizGrid(shown, admin, onPick) {
+    return h('div', { class: 'qgrid' }, shown.map((q) => h('div', { class: `qcard ${q.mine ? 'mine' : 'shared'}` },
+      h('div', { class: 'qcard-top' },
+        h('span', { class: `badge ${q.mine ? 'own' : 'assigned'}` }, q.mine ? 'Yours' : `Owner: ${q.owner || 'admin'}`),
+        h('label', { class: 'check qpick-wrap' }, pickBox(q, onPick), ' Select')),
+      h('h3', { class: 'qcard-title' }, q.title),
+      h('div', { class: 'muted small' }, `${q.count} question${q.count === 1 ? '' : 's'} · edited ${new Date(q.updatedAt).toLocaleDateString()}`),
+      q.mine && q.assignedTo.length ? h('div', { class: 'muted small' }, `Shared with ${q.assignedTo.join(', ')}`) : null,
+      h('div', { class: 'qcard-actions' },
+        h('button', { class: 'primary big', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
+        q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
+        q.mine || admin ? h('button', { onclick: () => showShare(q) }, '🤝 Assign') : null,
+        ...practiceControls(q)))));
+  }
+
+  // The same quizzes as a compact list.
+  function quizRows(shown, admin, onPick) {
+    return h('div', { class: 'qlist' }, shown.map((q) => h('div', { class: 'qrow' },
+      h('label', { class: 'check qpick-wrap' }, pickBox(q, onPick)),
+      h('span', { class: 't' }, q.title, h('div', { class: 'muted small' },
+        `${q.count} questions · edited ${new Date(q.updatedAt).toLocaleString()}`,
+        admin || !q.mine ? ` · owner: ${q.owner || 'admin'}` : '',
+        q.mine && q.assignedTo.length ? ` · shared with ${q.assignedTo.join(', ')}` : '')),
+      q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
+      q.mine || admin ? h('button', { onclick: () => showShare(q) }, '🤝 Assign') : null,
+      h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
+      ...practiceControls(q))));
+  }
+
+  // Downloads the chosen quizzes as JSON: one file for one quiz, a zip for several (the same format the editor exports).
+  async function exportQuizzes(ids) {
+    if (!ids.length) return;
+    try {
+      const r = await fetch('/api/quizzes/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-host-token': token },
+        body: JSON.stringify({ ids }),
+      });
+      if (r.status === 401) { signedOut(); throw new Error('AUTH'); }
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.statusText); }
+      const named = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(await r.blob());
+      const a = h('a', { href: url, download: named ? named[1] : 'Quiz.json' });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      QL.toast(ids.length > 1 ? `${ids.length} quizzes exported as one zip.` : 'Quiz exported.');
+    } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+  }
+
+  // Deletes the chosen quizzes one by one, then shows the list again.
+  async function deleteQuizzes(list) {
+    let done = 0;
+    for (const q of list) {
+      try { await api('DELETE', `/api/quizzes/${q.id}`); done++; pickedQuiz.delete(q.id); }
+      catch (x) { if (x.message === 'AUTH') return; }
+    }
+    QL.toast(`${done} deleted${done < list.length ? ` · ${list.length - done} could not be deleted` : ''}`);
+    showHome();
+  }
+
+  // Assign a quiz you own to other hosts: they can launch and run it, but only you can edit it.
+  async function showShare(q) {
+    app.classList.remove('live-mode');
+    let hosts = [];
+    try { hosts = await api('GET', '/api/hosts'); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    const picked = new Set(q.assignedTo || []);
+    const boxes = hosts.filter((x) => x.id !== q.owner).map((x) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', value: x.id, checked: picked.has(x.id), onchange: (e) => (e.target.checked ? picked.add(x.id) : picked.delete(x.id)) }), x.id));
+    mount(app, h('div', { class: 'narrow', style: 'margin:6vh auto 0' },
+      h('div', { class: 'card stack' },
+        h('h2', null, `Assign "${q.title}"`),
+        h('p', { class: 'muted' }, 'Ticked hosts can launch this quiz and run its Quiz Battle. Only you can edit it.'),
+        boxes.length ? h('div', { class: 'stack' }, boxes) : h('p', { class: 'muted' }, 'No other hosts yet. The admin can add them under Manage hosts.'),
+        h('div', { class: 'ctl' },
+          h('button', { class: 'primary', onclick: async () => {
+            try { await api('POST', `/api/quizzes/${q.id}/assign`, { hosts: [...picked] }); QL.toast('Assignments saved'); showHome(); }
+            catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); }
+          } }, 'Save'),
+          h('button', { onclick: showHome }, 'Cancel')))));
+  }
+
+  // Assign something (a question bank, a Quality Culture Check) to hosts, in a dialog over the current page.
+  // save(hosts) stores the list; done() refreshes the page underneath.
+  // End of a live game (admin): a popup asks "Add this game to a Dashboard series?" once, when the game ends. The end
+  // screen only keeps a small "📈 Add to a series" button (or what was decided), so the page stays short.
+  const seriesLines = new Map(); // one line per game, kept across screen redraws
+  function addToSeriesCard(gameId) {
+    if (seriesLines.has(gameId)) return seriesLines.get(gameId);
+    const line = h('div', { class: 'row db-ask-line', id: 'db-ask', style: 'gap:8px;align-items:center;flex-wrap:wrap' });
+    seriesLines.set(gameId, line);
+    const doneKey = 'ql:series-asked:' + gameId;
+    let list = null;
+    const status = (text) => { try { sessionStorage.setItem(doneKey, text); } catch {} paintLine(); };
+    function paintLine() {
+      let asked = null; try { asked = sessionStorage.getItem(doneKey); } catch {}
+      line.replaceChildren(...[
+        asked ? h('span', { class: 'small' }, asked) : null,
+        h('button', { onclick: () => openDialog() }, asked && asked.startsWith('✓') ? '📈 Add to another series' : '📈 Add to a series')].filter(Boolean));
+    }
+    async function load() {
+      // Hosts cannot add to series: the server says no, and nothing is shown.
+      try { list = await fetch('/api/dashboard/series', { headers: { 'x-host-token': token } }).then((r) => (r.ok ? r.json() : Promise.reject(r))); return true; }
+      catch { line.remove(); seriesLines.set(gameId, h('span')); return false; }
+    }
+    function openDialog() {
+      const fresh = (list || []).filter((x) => !(x.battleIds || []).includes(gameId));
+      const ticks = fresh.slice(0, 20).map((x) => ({ x, cb: h('input', { type: 'checkbox' }) }));
+      const newOn = h('input', { type: 'checkbox' });
+      const newName = h('input', { type: 'text', maxlength: 80, placeholder: 'e.g. Quality Month 2026', 'aria-label': 'New series name', oninput: () => { newOn.checked = !!newName.value.trim(); } });
+      const org = h('input', { type: 'email', placeholder: 'name@novintix.com (optional)', 'aria-label': 'Organizer email' });
+      const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+      const onKey = (e) => { if (e.key === 'Escape') { close(); if (!sessionStorage.getItem(doneKey)) status('Not added to a series yet.'); } };
+      const add = async (e) => {
+        const chosen = ticks.filter((t) => t.cb.checked).map((t) => t.x);
+        if (!chosen.length && !(newOn.checked && newName.value.trim())) return QL.toast('Tick a series, or type a name for a new one');
+        const o = org.value.trim();
+        if (o && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o)) return QL.toast('That organizer email does not look right');
+        e.currentTarget.disabled = true;
+        const names = [];
+        try {
+          for (const x of chosen) { await api('POST', `/api/dashboard/series/${x.id}/add`, { battleId: gameId, organizer: o }); names.push(x.name); x.battleIds = [...(x.battleIds || []), gameId]; }
+          if (newOn.checked && newName.value.trim()) {
+            const made = await api('POST', '/api/dashboard/series', { name: newName.value.trim(), battleIds: [gameId], organizers: o ? { [gameId]: o.toLowerCase() } : {} });
+            names.push(made.name); list.push({ ...made, battles: 1 });
+          }
+          close(); QL.toast(`Added to ${names.join(' and ')}`);
+          status(`✓ Added to ${names.map((n) => `"${n}"`).join(' and ')}.`);
+        } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); e.currentTarget.disabled = false; }
+      };
+      const ov = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add this game to a Dashboard series' },
+        h('div', { class: 'card stack qb-modal-box db-ask', style: 'max-width:520px' },
+          h('h3', { style: 'margin:0' }, '📈 Add this game to a Dashboard series?'),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'It then counts in that series\' ranking. You can also do this later under Dashboard → Edit events.'),
+          ticks.length ? h('div', { class: 'db-ask-list' }, ...ticks.map(({ x, cb }) => h('label', { class: 'db-ask-item' }, cb, h('span', null, h('b', null, x.name), h('small', { class: 'muted' }, `${x.battles} game${x.battles === 1 ? '' : 's'} so far`))))) : null,
+          h('div', { class: 'stack', style: 'gap:4px' }, h('label', { class: 'db-ask-item' }, newOn, h('span', null, h('b', null, 'New series'))), newName),
+          h('div', { class: 'stack', style: 'gap:4px' }, h('label', { class: 'small' }, 'Who organized this game? (optional)'), org),
+          h('div', { class: 'row', style: 'gap:8px;justify-content:flex-end' },
+            h('button', { onclick: () => { close(); if (!sessionStorage.getItem(doneKey)) status('Not added to a series.'); } }, 'No, thanks'),
+            h('button', { class: 'primary', onclick: add }, 'Add to series'))));
+      ov.addEventListener('click', (e) => { if (e.target === ov) onKey({ key: 'Escape' }); });
+      document.addEventListener('keydown', onKey);
+      document.body.append(ov);
+      (ticks[0] ? ticks[0].cb : newName).focus();
+    }
+    paintLine();
+    (async () => {
+      if (!(await load())) return;
+      let asked = null; try { asked = sessionStorage.getItem(doneKey); } catch {}
+      if (!asked) openDialog(); // asked once, when the game ends
+    })();
+    return line;
+  }
+
+  async function assignDialog({ what, owner, current, note, save, done }) {
+    let hosts = [];
+    try { hosts = await api('GET', '/api/hosts'); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    const picked = new Set(current || []);
+    const ov = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Assign ${what}` });
+    const close = () => ov.remove();
+    const msg = h('p', { class: 'err small', role: 'alert' }, '');
+    const boxes = hosts.filter((x) => x.id !== owner).map((x) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', value: x.id, checked: picked.has(x.id), onchange: (e) => (e.target.checked ? picked.add(x.id) : picked.delete(x.id)) }), ' ', x.id));
+    const go = h('button', { class: 'primary', onclick: async () => {
+      go.disabled = true; msg.textContent = '';
+      try { await save([...picked]); close(); QL.toast('Assignments saved'); if (done) done(); }
+      catch (e) { go.disabled = false; if (e.message !== 'AUTH') msg.textContent = e.message; }
+    } }, 'Save');
+    ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    ov.append(h('div', { class: 'card stack qb-modal-box' },
+      h('h3', { class: 'card-h' }, `Assign ${what}`),
+      h('p', { class: 'muted small', style: 'margin:0' }, note),
+      boxes.length ? h('div', { class: 'stack', style: 'max-height:50vh;overflow:auto' }, boxes) : h('p', { class: 'muted' }, 'No other hosts yet. The admin can add them under Manage hosts.'),
+      msg,
+      h('div', { class: 'row' }, h('button', { onclick: close }, 'Cancel'), go)));
+    document.body.append(ov);
+  }
+
+  // Change your own password.
+  function showPassword() {
+    app.classList.remove('live-mode');
+    const cur = h('input', { type: 'password', autocomplete: 'current-password' });
+    const nw = h('input', { type: 'password', autocomplete: 'new-password' });
+    const nw2 = h('input', { type: 'password', autocomplete: 'new-password' });
+    const err = h('p', { class: 'err' });
+    mount(app,
+      pageHead({ current: 'password', title: 'Change password', sub: 'Use at least 8 characters.' }),
+      h('div', { class: 'narrow' },
+        h('form', { class: 'card stack', onsubmit: async (e) => {
+          e.preventDefault(); err.textContent = '';
+          if (nw.value !== nw2.value) { err.textContent = 'The two new passwords do not match.'; return; }
+          try { await api('POST', '/api/me/password', { current: cur.value, next: nw.value }); QL.toast('Password changed'); showHome(); }
+          catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; }
+        } },
+          h('div', null, h('label', null, 'Current password'), cur),
+          h('div', null, h('label', null, 'New password (at least 8 characters)'), nw),
+          h('div', null, h('label', null, 'Repeat new password'), nw2),
+          err,
+          h('div', { class: 'ctl' }, h('button', { class: 'primary', type: 'submit' }, 'Save password'), h('button', { type: 'button', onclick: showHome }, 'Cancel')))));
+  }
+
+  // Admin only: add hosts, reset their passwords, delete them (their quizzes move to you).
+  // Admin only: grant or remove Host/Admin access by organizational email (Entra ID).
+  async function showHosts() {
+    app.classList.remove('live-mode');
+    let users = [];
+    try { users = await api('GET', '/api/admin/roles'); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+
+    const emailIn = h('input', { type: 'email', placeholder: 'name@novintix.com', autocomplete: 'off', 'aria-label': 'Work email' });
+    const roleSel = h('select', { 'aria-label': 'Role' },
+      h('option', { value: 'host', selected: true }, 'Host (create & run quizzes)'),
+      h('option', { value: 'admin' }, 'Admin (full access + manage hosts)'));
+    const addBtn = h('button', { class: 'primary big full', onclick: async () => {
+      try {
+        await api('POST', '/api/admin/roles', { email: emailIn.value, role: roleSel.value });
+        QL.toast(`Access granted to ${emailIn.value.trim()}`);
+        showHosts();
+      } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); }
+    } }, 'Grant access');
+
+    const hostCount = users.filter((u) => u.role === 'host').length;
+    const myEmail = String((me && me.email) || '').toLowerCase();
+
+    const account = (u) => {
+      const isAdmin = u.role === 'admin';
+      const isMe = u.email.toLowerCase() === myEmail;
+      return h('article', { class: 'hcard' + (isAdmin ? ' admin' : '') },
+        h('div', { class: 'havatar', 'aria-hidden': 'true' }, u.email.charAt(0).toUpperCase()),
+        h('div', { class: 'hinfo' },
+          h('h2', { class: 'hname' }, u.email),
+          h('span', { class: isAdmin ? 'badge' : 'badge assigned' }, isAdmin ? 'Admin' : 'Host'),
+          h('span', { class: 'muted small' }, `Host ID: ${u.id}`)),
+        isMe
+          ? h('p', { class: 'muted small hnote' }, 'This is your account.')
+          : h('div', { class: 'hactions' },
+            h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Remove ${u.email}?`, async () => {
+              try {
+                await api('DELETE', `/api/admin/roles/${encodeURIComponent(u.email)}`);
+                QL.toast(`${u.email} removed. Their quizzes are now yours.`);
+                showHosts();
+              } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); }
+            }) }, 'Remove access')));
+    };
+
+    mount(app,
+      pageHead({ current: 'hosts', title: 'Manage hosts', sub: `${users.length} accounts · ${hostCount} ${hostCount === 1 ? 'host' : 'hosts'} · Microsoft Entra ID` }),
+      h('div', { class: 'hosts-layout' },
+        h('section', { class: 'card add-host' },
+          h('h2', { class: 'card-title' }, 'Add a host'),
+          h('p', { class: 'muted small' }, 'Enter a colleague’s Novintix work email. They will sign in directly with Microsoft — no password needed.'),
+          h('div', { class: 'stack' },
+            h('div', null, h('label', null, 'Work email'), emailIn),
+            h('div', null, h('label', null, 'Role'), roleSel),
+            addBtn)),
+        h('section', { class: 'hosts-list' },
+          h('h2', { class: 'card-title' }, 'Authorized accounts'),
+          users.length ? h('div', { class: 'hgrid' }, users.map(account)) : h('p', { class: 'muted' }, 'No accounts yet.'))));
+  }
+
+  // A separate window listing every problem in the uploaded file. It scrolls, so long files show all their errors.
+  function showSheetReport(errors, kind) {
+    const close = () => { scrim.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const list = h('ol', { class: 'xl-errs' }, errors.map((t) => h('li', null, t)));
+    const scrim = h('div', { class: 'xl-scrim', onclick: (e) => { if (e.target === scrim) close(); } },
+      h('div', { class: 'xl-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'xl-title' },
+        h('div', { class: 'xl-head' },
+          h('h3', { id: 'xl-title' }, 'Fix these rows, then upload again'),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, '✕')),
+        h('p', { class: 'muted small xl-sub' }, `${errors.length} problem${errors.length === 1 ? '' : 's'} found. Nothing was added. Scroll down to see them all.`),
+        h('div', { class: 'xl-body', tabindex: '0' }, list),
+        h('div', { class: 'xl-foot' },
+          h('span', { class: 'muted small' }, kind === 'bank' ? 'Question bank template' : 'Quiz template'),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'primary', onclick: close }, 'Close'))));
+    document.addEventListener('keydown', onKey);
+    document.body.append(scrim);
+    scrim.querySelector('.xl-body').focus();
+  }
+
+  // Reads a chosen .xlsx and adds its questions to the open bank or quiz. Any bad row adds nothing, and the errors are listed.
+  async function importSheet(e) {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const isBank = sheetKind === 'bank';
+    const qz = isBank ? bankEdit : editing;
+    try {
+      const res = await QXlsx.readQuestions(await f.arrayBuffer(), isBank ? 'bank' : 'live', blankQ);
+      if (res.errors.length) {
+        editorErrors = [];
+        renderEditor();
+        return showSheetReport(res.errors, isBank ? 'bank' : 'live');
+      }
+      const max = isBank ? 1000 : 200;
+      if (qz.questions.length + res.questions.length > max) {
+        editorErrors = [`This would make ${qz.questions.length + res.questions.length} questions. The limit is ${max}. Remove some first, or split the file.`];
+        return renderEditor();
+      }
+      qz.questions.push(...res.questions);
+      editorErrors = [];
+      renderEditor();
+      QL.toast(`${res.questions.length} question${res.questions.length === 1 ? '' : 's'} added. Review them, then save.`);
+    } catch (err) {
+      editorErrors = [err.message || 'Could not read that Excel file.'];
+      renderEditor();
+    }
+  }
+
+  async function importQuiz(e) {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      delete data.id;
+      editing = { id: null, ...blankQuiz(), ...data };
+      renderEditor();
+    } catch { QL.toast('That file is not a valid quiz JSON'); }
+  }
+
+  async function launch(id, btn) {
+    btn.disabled = true;
+    try {
+      const g = await api('POST', '/api/games', { quizId: id, meetingId });
+      store.set(`ql:host:${g.code}`, g.hostKey);
+      goLive(g.code);
+    } catch (e) {
+      btn.disabled = false;
+      if (e.data && e.data.errors) { QL.toast('This quiz has problems. Opening the editor…'); openEditor(id, e.data.errors); }
+      else if (e.message !== 'AUTH') QL.toast(e.message);
+    }
+  }
+
+  // ------------------------------------------------ editor
+  let editing = null;
+  let editorErrors = [];
+  const blankQuiz = () => ({ title: '', speedScoring: true, streakBonus: true, readSeconds: 5, questions: [] });
+  const PIC_MIN = 0.06; // the correct box is at least 6% of the picture's width and height
+  // Accepted answers for "Type the answer": one answer per line, any one line scores.
+  const normAnswer = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  function acceptedAnswersBox(q) {
+    const notes = h('ul', { class: 'muted small', style: 'margin:6px 0 0 18px' });
+    const check = () => {
+      const lines = q.accepted.map((x) => String(x).trim());
+      const items = [];
+      const filled = lines.map((x, i) => ({ x, i })).filter((o) => o.x);
+      items.push(`${filled.length} accepted answer${filled.length === 1 ? '' : 's'} (up to 20).`);
+      filled.filter((o) => o.x.includes(',')).forEach((o) => items.push(`Line ${o.i + 1} has a comma. Commas are part of the answer, so put each answer on its own line.`));
+      const seen = new Map();
+      filled.forEach((o) => { const k = normAnswer(o.x); if (!k) return; if (seen.has(k)) items.push(`Lines ${seen.get(k) + 1} and ${o.i + 1} are the same answer once case, accents and punctuation are ignored.`); else seen.set(k, o.i); });
+      if (filled.length > 20) items.push('Only the first 20 answers are used.');
+      notes.replaceChildren(...items.map((t) => h('li', null, t)));
+    };
+    const area = h('textarea', { rows: 4, value: q.accepted.join('\n'), oninput: (e) => { q.accepted = e.target.value.split('\n'); check(); } });
+    check();
+    return h('div', { class: 'stack' },
+      h('label', null, 'Accepted answers: one per line'),
+      area,
+      h('div', { class: 'muted small' },
+        h('p', { style: 'margin:0' }, h('b', null, 'How players are marked. '), 'Any one line counts as correct. Do not put several answers on one line or separate them with commas. Capitals, accents, punctuation and extra spaces are ignored, so "Zürich", "zurich" and "Zurich." all match.'),
+        h('p', { style: 'margin:6px 0 0' }, 'Numbers must match how players will type them, so add "1000" and "1,000" on separate lines if both should count. Add synonyms on their own lines, for example "USA" and "United States".')),
+      notes);
+  }
+
+  const blankQ = (type = 'mcq') => ({ id: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()), type, text: '', image: '', time: 20, points: 1000, options: ['', '', '', ''], correct: type === 'tf' ? true : [0], open: false, accepted: [], pairs: [{ left: '', right: '' }, { left: '', right: '' }], target: null, aspect: 1 });
+
+  // Click-the-picture: the host taps the correct spot on the picture. The spot is stored as a fraction of the picture.
+  // Click the picture: the host draws one correct rectangle. Drag on the picture to draw it, drag inside it to move it,
+  // and drag a corner or a side to resize it. Works with a mouse or a finger.
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  function picMarker(q) {
+    if (!q.image) return h('p', { class: 'muted small' }, 'Add the picture above first, then draw the correct box.');
+    const img = h('img', { class: 'picture', src: q.image, alt: '', draggable: false, onload: () => { q.aspect = (img.naturalHeight / img.naturalWidth) || 1; } });
+    const box = h('div', { class: 'picbox' }, ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((k) => h('span', { class: `hd hd-${k}`, 'data-k': k })));
+    const wrap = h('div', { class: 'picwrap picedit' }, img, box);
+    const place = () => {
+      if (!q.target) { box.style.display = 'none'; return; }
+      box.style.display = 'block';
+      box.style.left = q.target.x * 100 + '%'; box.style.top = q.target.y * 100 + '%';
+      box.style.width = q.target.w * 100 + '%'; box.style.height = q.target.h * 100 + '%';
+    };
+    // Keep a box inside the picture and at least the minimum size.
+    const norm = (L, R, T, B) => {
+      L = clamp01(Math.min(L, 1 - PIC_MIN)); R = Math.min(1, Math.max(R, L + PIC_MIN));
+      T = clamp01(Math.min(T, 1 - PIC_MIN)); B = Math.min(1, Math.max(B, T + PIC_MIN));
+      const r4 = (v) => Math.round(v * 10000) / 10000;
+      return { x: r4(L), y: r4(T), w: r4(R - L), h: r4(B - T) };
+    };
+    const at = (e) => { const r = img.getBoundingClientRect(); return { x: clamp01((e.clientX - r.left) / r.width), y: clamp01((e.clientY - r.top) / r.height) }; };
+    let drag = null;
+    wrap.addEventListener('pointerdown', (e) => {
+      const p = at(e);
+      const k = e.target.dataset ? e.target.dataset.k : null;
+      if (k && q.target) drag = { mode: 'resize', k, orig: { ...q.target } };
+      else if (q.target && e.target === box) drag = { mode: 'move', start: p, orig: { ...q.target } };
+      else if (e.target === img) { drag = { mode: 'new', start: p }; q.target = norm(p.x, p.x, p.y, p.y); }
+      else return;
+      e.preventDefault();
+      wrap.setPointerCapture(e.pointerId);
+      place();
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const p = at(e);
+      if (drag.mode === 'new') {
+        const a = drag.start;
+        q.target = norm(Math.min(a.x, p.x), Math.max(a.x, p.x), Math.min(a.y, p.y), Math.max(a.y, p.y));
+      } else if (drag.mode === 'move') {
+        const o = drag.orig;
+        const r4 = (v) => Math.round(v * 10000) / 10000;
+        q.target = { x: r4(clamp01(Math.min(o.x + p.x - drag.start.x, 1 - o.w))), y: r4(clamp01(Math.min(o.y + p.y - drag.start.y, 1 - o.h))), w: o.w, h: o.h };
+      } else {
+        const o = drag.orig;
+        let L = o.x, R = o.x + o.w, T = o.y, B = o.y + o.h;
+        if (drag.k.includes('w')) L = Math.min(p.x, R - PIC_MIN);
+        if (drag.k.includes('e')) R = Math.max(p.x, L + PIC_MIN);
+        if (drag.k.includes('n')) T = Math.min(p.y, B - PIC_MIN);
+        if (drag.k.includes('s')) B = Math.max(p.y, T + PIC_MIN);
+        q.target = norm(L, R, T, B);
+      }
+      place();
+    });
+    const done = () => { if (drag) { drag = null; renderEditor(); } };
+    wrap.addEventListener('pointerup', done);
+    wrap.addEventListener('pointercancel', done);
+    place();
+    return h('div', { class: 'stack' }, wrap,
+      h('p', { class: 'muted small' }, q.target
+        ? 'Correct box drawn. Drag inside it to move it, or drag a corner or side to resize it. Drag on the picture to draw a new one.'
+        : 'Drag on the picture to draw the correct box.'));
+  }
+
+  // Picture: upload from the computer (resized here, stored on the server) or paste a web link.
+  // One side of a match pair: text, or a picture (uploaded or a web link).
+  function itemEditor(p, side, k) {
+    const textKey = side, imgKey = side === 'left' ? 'leftImage' : 'rightImage';
+    const modeKey = side === 'left' ? 'leftMode' : 'rightMode';
+    // The type is remembered on the pair itself, so choosing "Picture" shows the upload box straight away,
+    // even before a picture is chosen.
+    const isPic = p[modeKey] === 'picture' || !!p[imgKey];
+    const typeSel = h('select', { 'aria-label': `${side} item type`, onchange: (e) => {
+      if (e.target.value === 'picture') { p[modeKey] = 'picture'; }
+      else { p[modeKey] = 'text'; p[imgKey] = ''; }
+      renderEditor();
+    } },
+      h('option', { value: 'text', selected: !isPic }, 'Text'),
+      h('option', { value: 'picture', selected: isPic }, 'Picture'));
+    const body = isPic
+      ? h('div', { class: 'stack' },
+        p[imgKey] ? h('img', { src: p[imgKey], alt: '', style: 'max-height:70px;border-radius:8px' }) : h('p', { class: 'muted small' }, 'No picture yet. Upload one below or paste a web link.'),
+        h('input', { type: 'file', accept: 'image/*', onchange: async (e) => {
+          const f = e.target.files[0];
+          if (!f) return;
+          try { p[imgKey] = await uploadImage(f); p[modeKey] = 'picture'; renderEditor(); QL.toast('Picture added'); }
+          catch (x) { QL.toast(x.message || 'Could not upload the picture'); }
+        } }),
+        h('input', { type: 'url', value: p[imgKey] && !p[imgKey].startsWith('/api/') ? p[imgKey] : '', placeholder: 'or paste a web link: https://…', oninput: (e) => { p[imgKey] = e.target.value; } }))
+      : h('input', { type: 'text', maxlength: 120, value: p[textKey], placeholder: `${side === 'left' ? 'Left' : 'Right'} ${k + 1}`, oninput: (e) => { p[textKey] = e.target.value; } });
+    return h('div', { class: 'stack item-edit' }, typeSel, body);
+  }
+
+  function pictureUi(q) {
+    const status = h('span', { class: 'muted small' });
+    const preview = q.image
+      ? h('div', { class: 'row' },
+        h('img', { src: q.image, alt: '', style: 'max-height:100px;border-radius:8px' }),
+        h('button', { onclick: () => { q.image = ''; renderEditor(); } }, 'Remove picture'))
+      : null;
+    const file = h('input', { type: 'file', accept: 'image/*', onchange: async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      status.textContent = 'Preparing and uploading…';
+      try {
+        q.image = await uploadImage(f);
+        renderEditor();
+        QL.toast('Picture added');
+      } catch (x) {
+        status.textContent = '';
+        QL.toast(x.message || 'Could not upload the picture');
+      }
+    } });
+    const link = h('input', { type: 'url', value: q.image && !q.image.startsWith('/api/') ? q.image : '', placeholder: 'or paste a web link: https://…', oninput: (e) => { q.image = e.target.value; } });
+    return h('div', { class: 'stack' }, preview, file, status, link);
+  }
+
+  async function uploadImage(f) {
+    let bmp;
+    try { bmp = await createImageBitmap(f); } catch { throw new Error("That picture couldn't be read. Try a JPEG or PNG."); }
+    const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(bmp.width * scale);
+    cv.height = Math.round(bmp.height * scale);
+    const c2 = cv.getContext('2d');
+    c2.fillStyle = '#fff';
+    c2.fillRect(0, 0, cv.width, cv.height);
+    c2.drawImage(bmp, 0, 0, cv.width, cv.height);
+    if (bmp.close) bmp.close();
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.85));
+    if (!blob) throw new Error('Could not prepare the picture');
+    const r = await fetch('/api/images', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'x-host-token': token }, body: blob });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Upload failed');
+    return j.url;
+  }
+
+  async function openEditor(id, errors) {
+    editorErrors = errors || [];
+    editorTarget = 'live';
+    shuffleDraft = null;
+    if (id) {
+      try { editing = await api('GET', `/api/quizzes/${id}`); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    } else {
+      editing = { id: null, ...blankQuiz(), questions: [blankQ()] };
+    }
+    renderEditor();
+  }
+
+  function renderEditor() {
+    const isBank = editorTarget === 'bank';
+    const qz = isBank ? bankEdit : editing;
+    const field = (labelText, el) => h('div', null, h('label', null, labelText), el);
+    const sel = (value, options, onchange) => h('select', { onchange: (e) => onchange(e.target.value) },
+      options.map(([v, l]) => { const o = h('option', { value: v }, l); if (String(v) === String(value)) o.selected = true; return o; }));
+
+    const move = (i, d) => { const a = qz.questions; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; renderEditor(); };
+    // slot = the position the question should sit before (0..length). Moving it next to itself does nothing.
+    // Above / Below, the question number to place it next to (typed in), and a Shuffle button.
+    const moveControls = (q, i) => {
+      const md = moveDraft.get(q.id) || { dir: 'below', target: '' };
+      const n = qz.questions.length;
+      const indexOf = (v) => (v === '' ? null : Number(v) - 1);
+      const isValid = (v) => {
+        const k = indexOf(v);
+        if (k === null || !Number.isInteger(k) || k < 0 || k >= n) return false;
+        return md.dir === 'above' ? (k !== i && k !== i + 1) : (k !== i && k !== i - 1);
+      };
+      if (md.target !== '' && !isValid(md.target)) md.target = '';
+      const setDraft = () => { moveDraft.set(q.id, md); renderEditor(); };
+      const hint = h('span', { class: 'move-hint muted small', role: 'status' }, '');
+      let shuffleBtn;
+      return h('div', { class: 'move-ctl' },
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'Move above or below' },
+          h('button', { type: 'button', 'aria-pressed': String(md.dir === 'above'), onclick: () => { md.dir = 'above'; setDraft(); } }, 'Above'),
+          h('button', { type: 'button', 'aria-pressed': String(md.dir === 'below'), onclick: () => { md.dir = 'below'; setDraft(); } }, 'Below')),
+        h('label', { class: 'move-num-lab' }, 'Question no.',
+          h('input', { type: 'number', class: 'move-num', min: 1, max: n, step: 1, inputmode: 'numeric', placeholder: '1-' + n, value: md.target,
+            'aria-label': 'Question number to place it next to',
+            oninput: (e) => {
+              md.target = e.target.value; moveDraft.set(q.id, md);
+              const ok = isValid(md.target);
+              shuffleBtn.disabled = !ok;
+              hint.textContent = md.target === '' ? '' : (!ok ? (indexOf(md.target) === i ? 'That is this question.' : 'Enter a number from 1 to ' + n + ' that would move it.') : '');
+            } })),
+        hint,
+        shuffleBtn = h('button', { type: 'button', class: 'primary move-btn', disabled: !isValid(md.target), onclick: () => {
+          if (!isValid(md.target)) return;
+          const k = indexOf(md.target); moveDraft.delete(q.id);
+          moveTo(i, md.dir === 'above' ? k : k + 1);
+        } }, 'Move'));
+    };
+    const moveTo = (i, slot) => { if (slot === i || slot === i + 1) return; const a = qz.questions; const [item] = a.splice(i, 1); a.splice(slot > i ? slot - 1 : slot, 0, item); renderEditor(); };
+
+    // Shuffle mode: a Shuffle button for the whole list; each question then gets a number box.
+    const startShuffle = () => { shuffleDraft = { nums: Object.fromEntries(qz.questions.map((q, i) => [q.id, String(i + 1)])), error: '' }; renderEditor(); };
+    const cancelShuffle = () => { shuffleDraft = null; renderEditor(); };
+    const applyShuffle = () => {
+      const n = qz.questions.length;
+      const nums = qz.questions.map((q) => { const v = shuffleDraft.nums[q.id]; return v === undefined || v === '' ? NaN : Number(v); });
+      if (nums.some((x) => !Number.isInteger(x) || x < 1 || x > n)) { shuffleDraft.error = `Every question needs a number from 1 to ${n}.`; return renderEditor(); }
+      if (new Set(nums).size !== n) { shuffleDraft.error = 'Two questions have the same number. Each number can be used once.'; return renderEditor(); }
+      const sorted = qz.questions.map((q, i) => ({ q, n: nums[i] })).sort((x, y) => x.n - y.n).map((x) => x.q);
+      qz.questions.splice(0, n, ...sorted);
+      shuffleDraft = null; renderEditor(); QL.toast('Questions reordered.');
+    };
+    const shuffleBar = () => h('div', { class: 'shuffle-bar' },
+      h('div', null, h('b', null, 'Shuffle order'), h('span', { class: 'muted small' }, ' Type a number on each question for its new position, then press Apply.')),
+      shuffleDraft.error ? h('p', { class: 'err small', role: 'alert' }, shuffleDraft.error) : null,
+      h('div', { class: 'shuffle-actions' },
+        h('button', { type: 'button', onclick: cancelShuffle }, 'Cancel'),
+        h('button', { type: 'button', class: 'primary', onclick: applyShuffle }, 'Apply order')));
+    const movePanel = (q) => {
+      const pick = h('select', { 'aria-label': 'Quiz to move the question to' },
+        liveQuizzes.length ? liveQuizzes.map((z) => h('option', { value: z.id }, z.title || 'Untitled quiz')) : h('option', { value: '' }, 'No quizzes yet'));
+      return h('div', { class: 'move-live' },
+        h('b', null, 'Move to one of your quizzes'),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'The question leaves this bank and is added to the end of the quiz. Its category and difficulty are not kept.'),
+        h('div', { class: 'row' }, pick,
+          h('button', { class: 'primary', disabled: !liveQuizzes.length, onclick: () => moveToLive(q, pick.value) }, 'Move'),
+          h('button', { onclick: () => { moveLiveFor = null; renderEditor(); } }, 'Cancel')));
+    };
+    const cards = qz.questions.map((q, i) => {
+      if (!q.options || !q.options.length) q.options = ['', '', '', ''];
+      if (!Array.isArray(q.accepted)) q.accepted = [];
+      if (!Array.isArray(q.pairs)) q.pairs = [{ left: '', right: '' }, { left: '', right: '' }];
+      if (q.type === 'mcq' && !Array.isArray(q.correct)) q.correct = typeof q.correct === 'number' ? [q.correct] : [];
+      let answerUi;
+      if (q.type === 'mcq') {
+        answerUi = h('div', { class: 'stack' },
+          h('label', null, 'Options: tick the correct one (players pick one), or several (players must tick them all)'),
+          h('p', { class: 'muted small' }, q.correct.length > 1 ? `${q.correct.length} correct: players see tick boxes and must tick all of them.` : 'One correct: players see radio buttons and pick one.'),
+          q.options.map((o, k) => h('div', { class: 'optrow' },
+            h('input', { type: 'checkbox', checked: q.correct.includes(k), title: 'Counts as correct', onchange: (e) => { q.correct = e.target.checked ? [...q.correct, k].sort((a, b) => a - b) : q.correct.filter((x) => x !== k); } }),
+            h('span', { class: `sw o${k}` }, QL.shapes[k]),
+            h('input', { type: 'text', maxlength: 200, value: o, placeholder: `Option ${k + 1}`, oninput: (e) => { q.options[k] = e.target.value; } }),
+            q.options.length > 2 ? h('button', { class: 'icon-btn', title: 'Remove option', onclick: () => { q.options.splice(k, 1); q.correct = q.correct.filter((x) => x !== k).map((x) => (x > k ? x - 1 : x)); renderEditor(); } }, '✕') : null)),
+          q.options.length < 6 ? h('button', { onclick: () => { q.options.push(''); renderEditor(); } }, '+ Add option') : null);
+      } else if (q.type === 'tf') {
+        if (typeof q.correct !== 'boolean') q.correct = true;
+        // The two answers can be renamed: True / False, Yes / No, Agree / Disagree… or your own words.
+        const PRESETS = [['True', 'False'], ['Yes', 'No'], ['Agree', 'Disagree'], ['Correct', 'Incorrect'], ['Right', 'Wrong'], ['Safe', 'Unsafe']];
+        const cur = QL.tfLabels(q);
+        const presetAt = PRESETS.findIndex((p) => p[0] === cur[0] && p[1] === cur[1]);
+        const custom = presetAt < 0 || q._tfCustom;
+        const setLabels = (a, b) => { q.tfLabels = a === 'True' && b === 'False' ? undefined : [a, b]; };
+        const lab = (k) => h('input', { type: 'text', maxlength: 30, value: cur[k], placeholder: k ? 'Second answer' : 'First answer', style: 'max-width:200px',
+          oninput: (e) => { const l = QL.tfLabels(q).slice(); l[k] = e.target.value; q.tfLabels = l; },
+          onchange: () => renderEditor() });
+        answerUi = h('div', { class: 'stack', style: 'gap:8px' },
+          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, h('label', { style: 'margin:0' }, 'Answer names'),
+            sel(custom ? 'custom' : String(presetAt), [...PRESETS.map((p, i) => [String(i), `${p[0]} / ${p[1]}`]), ['custom', 'Your own words…']], (v) => {
+              if (v === 'custom') { q._tfCustom = true; } else { delete q._tfCustom; setLabels(...PRESETS[Number(v)]); }
+              renderEditor();
+            }),
+            custom ? lab(0) : null, custom ? h('span', { class: 'muted' }, '/') : null, custom ? lab(1) : null),
+          h('div', null, h('label', null, 'Correct answer'),
+            h('div', { class: 'seg' },
+              h('button', { class: q.correct === true ? 'on' : '', onclick: () => { q.correct = true; renderEditor(); } }, cur[0] || 'True'),
+              h('button', { class: q.correct === false ? 'on' : '', onclick: () => { q.correct = false; renderEditor(); } }, cur[1] || 'False'))));
+      } else if (q.type === 'match') {
+        answerUi = h('div', { class: 'stack' },
+          h('label', null, 'Pairs: each left item goes with its right item. Players must match every pair to score.'),
+          q.pairs.map((p, k) => h('div', { class: 'optrow' },
+            itemEditor(p, 'left', k),
+            h('span', { class: 'muted' }, '→'),
+            itemEditor(p, 'right', k),
+            q.pairs.length > 2 ? h('button', { class: 'icon-btn', title: 'Remove pair', onclick: () => { q.pairs.splice(k, 1); renderEditor(); } }, '✕') : null)),
+          q.pairs.length < 6 ? h('button', { onclick: () => { q.pairs.push({ left: '', right: '' }); renderEditor(); } }, '+ Add pair') : null);
+      } else if (q.type === 'pic') {
+        answerUi = h('div', { class: 'stack' }, picMarker(q));
+      } else {
+        answerUi = h('div', { class: 'stack' },
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!q.open, onchange: (e) => { q.open = e.target.checked; renderEditor(); } }), 'Any answer is correct (for slogans, names or opinions, with no single right answer)'),
+          q.open
+            ? h('p', { class: 'muted small' }, 'Every player who types something scores. The dashboard shows all the answers so you can read them out.')
+            : acceptedAnswersBox(q));
+      }
+      return h('div', { class: 'card qcard stack' },
+        h('div', { class: 'qhead' },
+          moveControls(q, i),
+          shuffleDraft
+            ? h('input', { type: 'number', class: 'qnum-input', min: 1, max: qz.questions.length, step: 1, inputmode: 'numeric', 'aria-label': `New number for question ${i + 1}`, value: shuffleDraft.nums[q.id] ?? '', oninput: (e) => { shuffleDraft.nums[q.id] = e.target.value; } })
+            : h('span', { class: 'qnum' }, `${i + 1}`),
+          h('span', { class: 'spacer' }),
+          ...(isBank ? [h('button', { class: 'move-live-btn', title: 'Move this question to one of your quizzes', onclick: () => openMoveLive(q) }, '→ Quiz')] : []),
+          h('button', { class: 'icon-btn', title: 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
+          h('button', { class: 'icon-btn', title: 'Move down', disabled: i === qz.questions.length - 1, onclick: () => move(i, 1) }, '↓'),
+          h('button', { class: 'icon-btn', title: 'Duplicate', onclick: () => { qz.questions.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(q)), id: blankQ().id }); renderEditor(); } }, '⧉'),
+          h('button', { class: 'icon-btn danger', title: 'Delete question', onclick: (e) => QL.armed(e.currentTarget, 'Delete?', () => { qz.questions.splice(i, 1); renderEditor(); }) }, '✕')),
+        h('div', { class: 'grid' },
+          field('Type', sel(q.type, [['mcq', 'Multiple choice'], ['tf', 'True / False'], ['text', 'Type the answer'], ['match', 'Match the answers'], ['pic', 'Click the picture']], (v) => {
+            q.type = v; if (v === 'tf') q.correct = true; else if (v === 'mcq' && !Array.isArray(q.correct)) q.correct = [0]; renderEditor();
+          })),
+          ...(isBank ? [
+            field('Category', h('input', { type: 'text', list: 'cat-list', maxlength: 40, placeholder: 'e.g. Shortcuts', value: q.category || '', oninput: (e) => { q.category = e.target.value; } })),
+            field('Difficulty', sel(q.difficulty || 'medium', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']], (v) => { q.difficulty = v; })),
+          ] : [
+          field('Time limit', (() => {
+            const el = sel(q.time, withCurrent([5, 10, 15, 20, 30, 45, 60, 90, 120, 240], q.time).map((s) => [s, `${s} seconds`]), (v) => { q.time = Number(v); });
+            if (!isBank && qz.noQuestionTimer) { el.disabled = true; el.title = '"No timer per question" is on for this quiz'; }
+            return el;
+          })()),
+          field('Points', sel(q.points, withCurrentPairs([[0, 'No points'], [500, 'Half (500)'], [1000, 'Standard (1000)'], [2000, 'Double (2000)']], q.points), (v) => { q.points = Number(v); })),
+          ])),
+        field('Question', h('textarea', { rows: 2, maxlength: 500, value: q.text, placeholder: 'Type your question', oninput: (e) => { q.text = e.target.value; } })),
+        field(q.type === 'pic' ? 'Picture (required: players tap the right spot on it)' : 'Picture (optional)', pictureUi(q)),
+        field('Explanation (optional, shown to every player after they answer; press Enter for a new line)', h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
+        answerUi,
+        isBank && moveLiveFor === q.id ? movePanel(q) : null);
+    });
+
+    const shared = [
+      editorErrors.length ? h('ul', { class: 'errlist', style: 'margin-top:14px' }, editorErrors.map((e) => h('li', null, e))) : null,
+      shuffleDraft ? shuffleBar() : h('div', { class: 'row' }, h('button', { type: 'button', onclick: startShuffle }, '⇅ Shuffle order')),
+      h('div', { class: 'qlist', style: 'margin-top:14px' }, cards),
+      h('div', { class: 'addbar' },
+        h('button', { onclick: () => QXlsx.downloadTemplate(isBank ? 'bank' : 'live') }, '⬇ Excel template'),
+        h('button', { onclick: () => { sheetKind = isBank ? 'bank' : 'live'; sheetInput.click(); } }, '⬆ Upload Excel'),
+        h('button', { onclick: () => { qz.questions.push(blankQ('mcq')); renderEditor(); scrollBottom(); } }, '+ Multiple choice'),
+        h('button', { onclick: () => { const q = blankQ('tf'); q.correct = true; qz.questions.push(q); renderEditor(); scrollBottom(); } }, '+ True / False'),
+        h('button', { onclick: () => { qz.questions.push(blankQ('text')); renderEditor(); scrollBottom(); } }, '+ Type answer'),
+        h('button', { onclick: () => { qz.questions.push(blankQ('match')); renderEditor(); scrollBottom(); } }, '+ Match the answers'),
+        h('button', { onclick: () => { qz.questions.push(blankQ('pic')); renderEditor(); scrollBottom(); } }, '+ Click the picture')),
+    ];
+    if (isBank) {
+      const cats = [...new Set(qz.questions.map((q) => q.category).filter(Boolean))].sort();
+      const dl = document.getElementById('cat-list');
+      if (dl) dl.innerHTML = cats.map((c) => `<option value="${esc(c)}">`).join('');
+      const host = document.getElementById('bank-editor');
+      if (!host) return;
+      host.replaceChildren(...shared.filter((x) => x != null), h('div', { class: 'sticky row' },
+        h('button', { class: 'ghost', 'data-back': '1', onclick: () => { const b = document.getElementById('edit-back'); if (b) b.click(); } }, '← Back'), ...jumpButtons(),
+        h('span', { class: 'muted small' }, `${qz.questions.length} question${qz.questions.length === 1 ? '' : 's'}${bankDirty() ? ' · unsaved changes' : ''}`),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'primary', onclick: saveBankQuestions }, 'Save bank')));
+      return;
+    }
+    mount(app,
+      subHead({ back: showHome, title: qz.id ? 'Edit quiz' : 'New quiz', actions: [h('button', { onclick: () => QXlsx.downloadTemplate('live') }, '⬇ Excel template'), h('button', { onclick: () => { sheetKind = 'live'; sheetInput.click(); } }, '⬆ Upload Excel'), h('button', { onclick: copyQuizToBank }, '⧉ Copy to question bank'), h('button', { onclick: exportQuiz }, '⬇ Export'), qz.id ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Delete quiz?', async () => { await api('DELETE', `/api/quizzes/${qz.id}`); showHome(); }) }, 'Delete') : null] }),
+      h('div', { class: 'card stack editor-top' },
+        field('Quiz title', h('input', { type: 'text', maxlength: 120, value: qz.title, placeholder: 'e.g. Friday team trivia', oninput: (e) => { qz.title = e.target.value; } })),
+        (() => {
+          // Total game time (optional, whole minutes). While it is set the game has no reading time.
+          const readSel = sel(qz.readSeconds ?? 5, [[0, 'No reading time'], [3, '3 seconds'], [5, '5 seconds'], [10, '10 seconds'], [15, '15 seconds'], [20, '20 seconds'], [30, '30 seconds']], (v) => { qz.readSeconds = Number(v); });
+          const readNote = h('p', { class: 'muted small', style: 'margin:4px 0 0' }, 'Off while a total game time is set: questions open for answers straight away.');
+          const sumSecs = () => qz.questions.reduce((n, q) => n + (Number(q.time) || 20), 0);
+          const hint = h('p', { class: 'muted small', style: 'margin:4px 0 0' });
+          const mins = h('input', { type: 'number', min: 1, max: 600, step: 1, value: qz.totalMinutes || 20, style: 'max-width:110px', 'aria-label': 'Total game time in minutes',
+            onchange: (e) => { qz.totalMinutes = Math.max(1, Math.min(600, Math.round(Number(e.target.value) || 1))); e.target.value = qz.totalMinutes; paint(); } });
+          const minsWrap = h('span', { class: 'row', style: 'gap:6px;display:inline-flex' }, mins, 'minutes');
+          const on = h('input', { type: 'checkbox', checked: qz.totalMinutes > 0, onchange: (e) => { qz.totalMinutes = e.target.checked ? Math.max(1, Math.round(Number(mins.value) || 20)) : 0; paint(); } });
+          function paint() {
+            const t = qz.totalMinutes > 0;
+            minsWrap.style.display = t ? 'inline-flex' : 'none'; readSel.disabled = t; readNote.hidden = !t;
+            const all = Math.ceil(sumSecs() / 60);
+            hint.hidden = !t;
+            hint.textContent = t && !qz.noQuestionTimer && qz.totalMinutes * 60 >= sumSecs()
+              ? `The question timers add up to about ${all} minute${all === 1 ? '' : 's'}, so a ${qz.totalMinutes}-minute total only matters if you spend long on answers and leaderboards.`
+              : t ? `When the time runs out, the question on screen ends, its answer is shown and Next goes to the final results.` : '';
+          }
+          paint();
+          return h('div', { class: 'stack', style: 'gap:6px' },
+            h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, h('label', { class: 'check', style: 'margin:0' }, on, 'Total game time'), minsWrap),
+            hint,
+            field('Reading time before each question (players read it before answers open)', readSel), readNote);
+        })(),
+        // No timer per question (live games and self assessment). Speed scoring needs a timer, so it is off meanwhile.
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!qz.noQuestionTimer, onchange: (e) => { qz.noQuestionTimer = e.target.checked; renderEditor(); } }), 'No timer per question'),
+        qz.noQuestionTimer ? h('p', { class: 'muted small', style: 'margin:-4px 0 0 30px' }, 'Live: a question stays open until everyone has answered or you press Reveal. Self assessment: each question waits for the player\'s answer. The total time, if set, still applies. The question time limits below are kept for later.') : null,
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.speedScoring !== false, disabled: !!qz.noQuestionTimer, onchange: (e) => { qz.speedScoring = e.target.checked; } }), qz.noQuestionTimer ? 'Speed scoring: off while there is no timer per question (every correct answer gets full points)' : 'Speed scoring: faster correct answers earn more points (down to half)'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.streakBonus !== false, onchange: (e) => { qz.streakBonus = e.target.checked; } }), 'Streak bonus: +100 per answer in a row, up to +500')),
+
+      ...shared,
+      h('div', { class: 'sticky row' },
+        h('button', { class: 'ghost', 'data-back': '1', onclick: showHome }, '← Back'), ...jumpButtons(),
+        h('span', { class: 'muted small' }, `${qz.questions.length} questions`),
+        h('span', { class: 'spacer' }),
+        h('button', { onclick: () => save(false) }, 'Save'),
+        h('button', { class: 'primary', onclick: () => save(true) }, 'Save & launch ▶')));
+  }
+  const withCurrent = (list, v) => (list.includes(Number(v)) ? list : [...list, Number(v)].sort((a, b) => a - b));
+  const withCurrentPairs = (pairs, v) => (pairs.some(([x]) => x === Number(v)) ? pairs : [...pairs, [Number(v), `${v} points`]].sort((a, b) => a[0] - b[0]));
+  // ↑ Top / ↓ Bottom for the editors' pinned Save bar. Far jumps are instant.
+  const pageJump = (top) => window.scrollTo({ top, behavior: Math.abs(top - window.scrollY) > 3000 ? 'auto' : 'smooth' });
+  const jumpButtons = () => [
+    h('button', { class: 'ghost small', title: 'Go to the top of the page', onclick: () => pageJump(0) }, '↑ Top'),
+    h('button', { class: 'ghost small', title: 'Go to the bottom of the page', onclick: () => pageJump(document.documentElement.scrollHeight) }, '↓ Bottom')];
+  const scrollBottom = () => setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 0);
+
+  async function save(andLaunch) {
+    try {
+      const r = await api('PUT', `/api/quizzes/${editing.id || 'new'}`, editing);
+      editing = r.quiz;
+      editorErrors = r.errors || [];
+      if (editorErrors.length) { renderEditor(); window.scrollTo({ top: 0, behavior: 'smooth' }); QL.toast('Saved as a draft. Fix the issues listed to launch.'); return; }
+      QL.toast('Saved');
+      if (andLaunch) {
+        const g = await api('POST', '/api/games', { quizId: editing.id, meetingId });
+        store.set(`ql:host:${g.code}`, g.hostKey);
+        goLive(g.code);
+      } else renderEditor();
+    } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); }
+  }
+
+  function exportQuiz() {
+    const data = { ...editing }; delete data.id; delete data.updatedAt;
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: `${(data.title || 'quiz').replace(/[^\w-]+/g, '-')}.json` });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  // ------------------------------------------------ live control panel
+  let socket = null, hs = null, liveCode = '', liveKey = '', liveScreenKey = '', filter = '';
+  let groupsCache = [], lobbySel = null, lobbyMode = null; // groups for the lobby card; the host's picks for this game
+  let dashFrame = null; // (no longer shown in the host window; the dashboard opens in its own window)
+  let liveTab = null, liveTabState = null; // right panel: 'players' | 'settings'
+  let armedKick = null, armTimer = null;
+  const csvUrl = () => `${location.origin}/api/games/${liveCode}/results.csv?key=${liveKey}`;
+  const reportUrl = () => `${location.origin}/api/games/${liveCode}/report?key=${liveKey}`;
+
+  function goLive(code) {
+    liveCode = code;
+    dashFrame = null;
+    lobbySel = null; lobbyMode = null;
+    api('GET', '/api/groups').then((list) => { groupsCache = list; liveScreenKey = ''; if (hs) renderLive(); }).catch(() => {});
+    refreshMusicData().then(() => { if (hs) { liveScreenKey = ''; renderLive(); } });
+    liveKey = store.get(`ql:host:${code}`);
+    history.replaceState(null, '', `?room=${code}${meetingId ? `&meeting=${encodeURIComponent(meetingId)}` : ''}`);
+    if (socket) socket.disconnect();
+    socket = io();
+    socket.on('connect', () => socket.emit('host:join', { code, hostKey: liveKey, token }, (res) => {
+      if (!res || !res.ok) { store.del(`ql:host:${code}`); QL.toast((res && res.error) || 'Could not open this game'); socket.disconnect(); me ? showHome() : showLogin(); }
+    }));
+    socket.on('host', (s) => { QL.syncClock(s.serverNow); hs = s; renderLive(); });
+    mount(app, h('p', { class: 'muted' }, 'Connecting to the game…'));
+  }
+
+  const cmd = (name, extra) => socket.emit('host:cmd', { cmd: name, ...extra }, (r) => { if (!r || !r.ok) QL.toast((r && r.error) || 'Command failed'); });
+  // Every join link is /play?code=<CODE>, the same form as self assessment and question-bank links.
+  const joinUrl = () => `${location.origin}/play?code=${liveCode}`;
+  const linkLabel = () => `Join: ${(hs && hs.title) || 'Quiz'} (code ${liveCode})`;
+  const boardUrl = () => `${location.origin}/board?room=${liveCode}`;
+
+  async function shareToStage() {
+    try {
+      microsoftTeams.meeting.shareAppContentToStage((err) => {
+        if (err) QL.toast(`Could not share to stage: ${err.message || err.errorCode || err}`);
+        else QL.toast('Live dashboard is now on the meeting stage');
+      }, `${boardUrl()}&stage=1`);
+    } catch (e) { QL.toast('Sharing to stage is only available inside a Teams meeting'); }
+  }
+
+  function primaryAction() {
+    const s = hs.state;
+    const last = hs.qIndex + 1 >= hs.total;
+    if (s === 'lobby') return ['▶ Start quiz', () => cmd('start'), !hs.playerCount];
+    if (s === 'question') return ['Reveal answer now', () => cmd('reveal')];
+    // The total game time ran out: after the answer is shown, go straight to the final results.
+    if ((s === 'reveal' || s === 'leaderboard') && hs.timeUp) return ["🏁 Time's up: show final results", () => cmd('next')];
+    if (s === 'reveal') return ['Show leaderboard', () => cmd('leaderboard')];
+    if (s === 'leaderboard') return [last ? '🏁 Show final results' : 'Next question →', () => cmd('next')];
+    return null;
+  }
+
+  // Lobby: pick which groups this game uses, and whether anyone or only listed people can join.
+  function selectGroupsDialog(applyNow) {
+    if (!lobbySel) lobbySel = new Set(hs.groupIds || []);
+    if (!lobbyMode) lobbyMode = hs.joinMode || 'report';
+    const finish = () => { overlay.remove(); liveScreenKey = ''; renderLive(); };
+    const box = h('div', { class: 'card stack', style: 'max-width:520px;width:100%' },
+      h('h2', { style: 'margin:0' }, 'Select groups for this game'),
+      groupsCache.length
+        ? groupsCache.map((g) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: lobbySel.has(g.id), onchange: (e) => { if (e.target.checked) lobbySel.add(g.id); else lobbySel.delete(g.id); } }), `${g.name} (${g.count} people)`))
+        : h('p', { class: 'muted small' }, 'No groups yet. Create them on the home page.'),
+      applyNow ? h('div', null, h('label', null, 'Who can join'), h('select', { onchange: (e) => { lobbyMode = e.target.value; } },
+        h('option', { value: 'report', selected: lobbyMode !== 'enforce' }, 'Anyone can join. Warn me about people not on the list (Report)'),
+        h('option', { value: 'enforce', selected: lobbyMode === 'enforce' }, 'Only people on the list can join. Ask me about others (Enforce)'))) : null,
+      h('div', { class: 'ctl' }, applyNow
+        ? [h('button', { class: 'primary', onclick: (e) => applyGroups(e.currentTarget, finish) }, 'Apply to this game'), h('button', { onclick: finish }, 'Cancel')]
+        : h('button', { class: 'primary', onclick: finish }, 'Done')));
+    const overlay = h('div', { style: 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:50;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow:auto' }, box);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) { overlay.remove(); liveScreenKey = ''; renderLive(); } });
+    document.body.append(overlay);
+  }
+
+  // Send the picked groups and join mode to the game.
+  async function applyGroups(b, done) {
+    if (b) b.disabled = true;
+    try {
+      const emails = [];
+      for (const id of lobbySel) { const gr = await api('GET', `/api/groups/${id}`); emails.push(...gr.emails); }
+      socket.emit('host:cmd', { cmd: 'setRoster', groups: [...lobbySel], joinMode: lobbyMode, emails }, (r) => {
+        if (b) b.disabled = false;
+        if (!r || !r.ok) QL.toast(r && r.error === 'Unknown command' ? 'The server is out of date. Run Deploy to Cloudflare.bat again, then reload this page.' : (r && r.error) || 'Could not update the list');
+        else { QL.toast('Groups updated for this game'); if (done) done(); }
+      });
+    } catch (x) { if (b) b.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
+  }
+
+  function lobbyGroupsCard() {
+    if (!lobbySel) lobbySel = new Set(hs.groupIds || []);
+    if (!lobbyMode) lobbyMode = hs.joinMode || 'report';
+    const chosen = groupsCache.filter((g) => lobbySel.has(g.id)).map((g) => g.name);
+    const apply = h('button', { class: 'primary', onclick: (e) => applyGroups(e.currentTarget) }, 'Apply to this game');
+    return h('div', { class: 'card stack' },
+      h('h2', { style: 'margin:0' }, 'Groups for this game'),
+      h('p', { class: 'muted small' }, 'Choose the groups for this game and who can join. You can change this until the quiz starts.'),
+      h('div', { class: 'stack' },
+        h('div', null, h('button', { onclick: selectGroupsDialog }, '👥 Select groups')),
+        h('p', { class: 'muted small' }, chosen.length ? `Selected: ${chosen.join(', ')}` : 'No groups selected')),
+      h('div', null, h('label', null, 'Who can join'), h('select', { onchange: (e) => { lobbyMode = e.target.value; } },
+        h('option', { value: 'report', selected: lobbyMode !== 'enforce' }, 'Anyone can join. Warn me about people not on the list (Report)'),
+        h('option', { value: 'enforce', selected: lobbyMode === 'enforce' }, 'Only people on the list can join. Ask me about others (Enforce)'))),
+      h('div', { class: 'ctl' }, apply));
+  }
+
+  // Enforce mode: people who are not on the list wait here until the host allows them in.
+  function joinRequestsCard() {
+    const reqs = hs.requests || [];
+    if (!reqs.length) return null;
+    const act = (cmdName, email) => socket.emit('host:cmd', { cmd: cmdName, email }, (r) => { if (!r || !r.ok) QL.toast((r && r.error) || 'Could not update'); });
+    return h('div', { class: 'card stack' },
+      h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, `Waiting to join (${reqs.length})`), h('span', { class: 'spacer' }),
+        reqs.length > 1 ? h('button', { class: 'primary', onclick: () => socket.emit('host:cmd', { cmd: 'allowAll' }, () => {}) }, 'Allow all') : null),
+      h('p', { class: 'muted small' }, 'These people are not on the list for this quiz.'),
+      h('div', { class: 'qlist' }, reqs.map((r) => h('div', { class: 'qrow' },
+        h('span', { class: 't' }, r.name, h('span', { class: 'muted small' }, ` · ${r.email}`)),
+        h('button', { class: 'primary', onclick: () => act('allowJoin', r.email) }, 'Allow'),
+        h('button', { class: 'danger', onclick: () => act('denyJoin', r.email) }, 'Deny')))));
+  }
+
+  function setStartTime() {
+    const time = document.getElementById('start-time').value;
+    if (!time) return QL.toast('Pick a time first');
+    socket.emit('host:cmd', { cmd: 'setStart', time }, (r) => {
+      if (!r || !r.ok) QL.toast(r && r.error === 'Unknown command' ? 'The server is out of date. Run Deploy to Cloudflare.bat again, then reload this page.' : (r && r.error) || 'Could not set the time');
+      else QL.toast('Start time set');
+    });
+  }
+
+  function renderLive() {
+    const key = [hs.state, hs.qIndex, hs.paused, hs.locked, !!hs.playerCount, hs.startAt, hs.roster ? hs.roster.joined : '', (hs.groupIds || []).join(','), groupsCache.length, (hs.requests || []).length, JSON.stringify(hs.race || null), JSON.stringify(hs.music || null), hs.musicProfile || '', hs.timeUp, hs.clock ? hs.clock.ms : 0, !!hs.endedByTime, hs.savedId || '', liveTab].join('|');
+    if (key !== liveScreenKey) {
+      liveScreenKey = key;
+      buildLive();
+    }
+    updateLive();
+  }
+
+  // Music for the board screen. Each choice is saved on the server and applies right away.
+  const MUSIC_COUNT_LABELS = [['off', 'No sound'], ['tick', 'Tick'], ['random', '🎲 Random: the sounds ticked in the profile']];
+  const MUSIC_START_LABELS = [['off', 'None'], ['random', '🎲 Random: the sounds ticked in the profile']];
+  const MUSIC_TIMEUP_LABELS = [['off', 'None'], ['random', '🎲 Random: the sounds ticked in the profile']];
+  // ------------------------------------------------ music library
+  // Tracks the hosts add for the board screen. Any host can add; the person who added a track (or the admin) can rename or delete it.
+  let musicLib = [];
+  async function loadMusicLib() {
+    try { musicLib = await api('GET', '/api/music'); } catch (e) { if (e.message !== 'AUTH') musicLib = musicLib || []; }
+  }
+  const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+  // The music library: tracks and profiles. Used on its own page and inside the Edit popup on the live page.
+  let profilesCache = [];
+  let sharedCache = []; // admin's shared default profiles: every host can copy them
+  async function loadProfiles() {
+    try { profilesCache = await api('GET', '/api/music/profiles'); } catch (e) { if (e.message !== 'AUTH') profilesCache = profilesCache || []; }
+    try { sharedCache = await api('GET', '/api/music/shared-profiles'); } catch (e) { if (e.message !== 'AUTH') sharedCache = sharedCache || []; }
+  }
+  async function refreshMusicData() { await Promise.all([loadMusicLib(), loadProfiles()]); }
+  let musicRefresh = null; // redraws the open library after a change
+  const act = async (fn) => { try { await fn(); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message || 'Something went wrong'); } };
+  const BUILTIN_MUSIC = { on: true, tracks: { lobby: 'off', question: 'off', leaderboard: 'off', final: 'off' }, countdown: 'tick', startCue: 'off', timeup: 'off', soundPool: [], openPool: [], timePool: [] };
+  const trackLabel = (v) => {
+    if (v === 'off') return 'No sound';
+    if (v === 'random') return 'Random from my library';
+    const l = musicLib.find((x) => x.value === v);
+    return l ? l.name : 'Removed track';
+  };
+
+  // popup: true shows only the profiles (the Edit popup on the live page). Music files are added on the Music library page.
+  // Music library preview: play, pause and stop one library track, to check it. It plays once to the end.
+  // It runs only on the Music library page; the live quiz page has no preview controls and makes no sound.
+  function pvStop() {
+    if (pv) { pv.audio.onended = null; pv.audio.pause(); pv.audio.removeAttribute('src'); pv.audio.load(); }
+    pv = null;
+    repaintPreview();
+  }
+  function pvPlay(v) {
+    if (pv && pv.value === v) {
+      if (pv.audio.paused) pv.audio.play().catch(() => pvStop()); else pv.audio.pause();
+      repaintPreview();
+      return;
+    }
+    pvStop();
+    const audio = new Audio('/api/music/' + v.slice(4) + '/audio');
+    audio.onended = () => pvStop();
+    audio.ontimeupdate = () => repaintPreview();
+    audio.onpause = () => repaintPreview();
+    audio.onerror = () => { QL.toast('This track could not be played.'); pvStop(); };
+    pv = { value: v, audio: audio };
+    audio.play().catch(() => { QL.toast('This track could not be played.'); pvStop(); });
+    repaintPreview();
+  }
+  function pvLabel(v) {
+    if (pv && pv.value === v) return pv.audio.paused ? '▶ Resume' : '⏸ Pause';
+    return '▶ Play';
+  }
+  const pvIcon = (v) => (pv && pv.value === v && !pv.audio.paused ? '❚❚' : '▶');
+  function repaintPreview() {
+    document.querySelectorAll('[data-pv]').forEach((b) => {
+      const v = b.dataset.pv;
+      if (b.dataset.pvKind === 'play') b.textContent = b.classList.contains('ml-play') || b.classList.contains('ml-mini') ? pvIcon(v) : pvLabel(v);
+      else b.disabled = !(pv && pv.value === v);
+    });
+    document.querySelectorAll('[data-pv-row]').forEach((r) => r.classList.toggle('playing', !!(pv && pv.value === r.dataset.pvRow)));
+    document.querySelectorAll('[data-pv-bar]').forEach((i) => {
+      const on = pv && pv.value === i.dataset.pvBar && pv.audio.duration;
+      i.style.width = on ? `${Math.min(100, (100 * pv.audio.currentTime) / pv.audio.duration)}%` : '0';
+    });
+  }
+  // Stop the preview when the host leaves the page or hides the tab.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pvStop(); });
+  window.addEventListener('pagehide', pvStop);
+
+  // One list of audio. Each file can be music, a sound effect, or both.
+  // The page has two tabs: Tracks and sounds (the files), and Profiles (what plays at each stage of a game).
+  let musicTab = 'tracks';
+  function musicLibraryContent(popup) {
+    const isAdmin = me && me.role === 'admin';
+    let filter = 'all', q = '', renaming = null;
+    const tracksPane = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+    const profilesPane = h('div', { class: 'stack' });
+    const tabsBar = h('div', { class: 'qb-tabs ml-tabs', role: 'tablist' });
+
+    // ---- upload: drop files here, or click to choose. Each file is added as music, a sound effect, or both.
+    const useMusic = h('input', { type: 'checkbox', checked: true });
+    const useSfx = h('input', { type: 'checkbox' });
+    const addFiles = async (files) => {
+      if (!useMusic.checked && !useSfx.checked) return QL.toast('Choose Music, Sound effect, or both first.');
+      for (const f of files) await uploadMusic(f, { music: useMusic.checked, sfx: useSfx.checked });
+    };
+    const fileIn = h('input', { type: 'file', multiple: true, accept: '.mp3,.ogg,audio/mpeg,audio/ogg', hidden: true, onchange: (e) => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); } });
+    const drop = h('div', { class: 'ml-drop', tabindex: '0', role: 'button', 'aria-label': 'Add audio files',
+      onclick: () => fileIn.click(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } },
+      ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
+      ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); } },
+      h('div', { class: 'ml-drop-icon', 'aria-hidden': 'true' }, '⬆'),
+      h('div', null, h('b', null, 'Drop MP3 or OGG files here'), ' or ', h('u', null, 'choose files')),
+      h('div', { class: 'muted small' }, 'Music up to 5 MB each. Sound effects up to 1 MB.'));
+    const uploadCard = isAdmin ? h('div', { class: 'card stack ml-upload' },
+      h('div', { class: 'row ml-use' }, h('span', { class: 'muted small' }, 'Add new files as'),
+        h('label', { class: 'chip-check' }, useMusic, h('span', null, '♫ Music')),
+        h('label', { class: 'chip-check' }, useSfx, h('span', null, '🔊 Sound effect'))),
+      drop, fileIn) : null;
+
+    const setUses = (x, key, on) => act(async () => {
+      const next = { music: x.uses.music, sfx: x.uses.sfx, [key]: on };
+      if (!next.music && !next.sfx) return QL.toast('A file must be music, a sound effect, or both.');
+      await api('PATCH', '/api/music/' + x.id, { uses: next });
+      if (musicRefresh) musicRefresh();
+    });
+    const useChip = (x, key, label) => h('button', { type: 'button', class: 'ml-use-chip' + (x.uses[key] ? ' on' : ''), 'aria-pressed': String(!!x.uses[key]), disabled: !x.canEdit,
+      title: x.canEdit ? (x.uses[key] ? `Stop using as ${label.toLowerCase()}` : `Use as ${label.toLowerCase()}`) : 'Only the admin can change this',
+      onclick: () => setUses(x, key, !x.uses[key]) }, key === 'music' ? '♫ ' : '🔊 ', label);
+
+    const drawTracks = () => {
+      const nMusic = musicLib.filter((x) => x.uses.music).length, nSfx = musicLib.filter((x) => x.uses.sfx).length;
+      const shown = musicLib.filter((x) => (filter === 'all' || (filter === 'music' ? x.uses.music : x.uses.sfx)) && (!q || x.name.toLowerCase().includes(q)))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const fbtn = (k, label, n) => h('button', { type: 'button', class: 'chip' + (filter === k ? ' on' : ''), 'aria-pressed': String(filter === k), onclick: () => { filter = k; drawTracks(); } }, `${label} (${n})`);
+      const search = h('input', { type: 'search', class: 'ml-search', placeholder: 'Search by name', value: q, 'aria-label': 'Search tracks',
+        oninput: (e) => { q = e.target.value.trim().toLowerCase(); drawTracks(); const s = tracksPane.querySelector('.ml-search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } } });
+      const row = (x) => {
+        const playing = pv && pv.value === x.value;
+        const nameCell = renaming === x.id
+          ? h('form', { class: 'row ml-rename', onsubmit: (e) => { e.preventDefault(); const v = e.target.querySelector('input').value.trim(); if (!v) return; act(async () => { if (v !== x.name) { await api('PATCH', '/api/music/' + x.id, { name: v }); QL.toast('Renamed.'); } renaming = null; if (musicRefresh) await musicRefresh(); else drawTracks(); }); } },
+            h('input', { type: 'text', value: x.name, maxlength: 60, 'aria-label': 'New name for ' + x.name }),
+            h('button', { class: 'primary', type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => { renaming = null; drawTracks(); } }, 'Cancel'))
+          : h('div', null, h('div', { class: 'ml-name' }, x.name),
+            h('div', { class: 'muted small' }, `${fmtSize(x.size)} · added by ${x.addedBy} · ${QL.fmtIST(x.addedAt)}`));
+        return h('div', { class: 'ml-row' + (playing ? ' playing' : ''), 'data-pv-row': x.value },
+          h('button', { class: 'ml-play', 'data-pv': x.value, 'data-pv-kind': 'play', 'aria-label': 'Play or pause ' + x.name, title: 'Play or pause', onclick: () => pvPlay(x.value) }, pvIcon(x.value)),
+          h('div', { class: 'ml-main' }, nameCell, h('div', { class: 'ml-bar', 'aria-hidden': 'true' }, h('i', { 'data-pv-bar': x.value }))),
+          h('div', { class: 'ml-uses', role: 'group', 'aria-label': 'Use ' + x.name + ' as' }, useChip(x, 'music', 'Music'), useChip(x, 'sfx', 'Sound effect')),
+          h('div', { class: 'ml-acts' },
+            x.canEdit && renaming !== x.id ? h('button', { class: 'icon-btn', title: 'Rename', 'aria-label': 'Rename ' + x.name, onclick: () => { renaming = x.id; drawTracks(); const i = tracksPane.querySelector('.ml-rename input'); if (i) { i.focus(); i.select(); } } }, '✎') : null,
+            x.canEdit ? h('button', { class: 'icon-btn danger', title: 'Delete', 'aria-label': 'Delete ' + x.name, onclick: (e) => QL.armed(e.currentTarget, 'Delete?', () => act(async () => {
+              if (pv && pv.value === x.value) pvStop();
+              await api('DELETE', '/api/music/' + x.id); QL.toast(`"${x.name}" deleted. Profiles that used it play nothing there now.`); if (musicRefresh) await musicRefresh();
+            })) }, '🗑') : null));
+      };
+      tracksPane.replaceChildren(
+        uploadCard || h('p', { class: 'muted small', style: 'margin:0' }, 'The admin adds and manages these files. Play any of them here, and use them in your own profiles.'),
+        h('div', { class: 'card stack' },
+          h('div', { class: 'row ml-tools' }, fbtn('all', 'All', musicLib.length), fbtn('music', '♫ Music', nMusic), fbtn('sfx', '🔊 Sound effects', nSfx), h('span', { class: 'spacer' }), search),
+          musicLib.length
+            ? (shown.length ? h('div', { class: 'ml-list' }, shown.map(row)) : h('p', { class: 'muted', style: 'margin:0' }, 'No files match.'))
+            : h('div', { class: 'ml-empty' }, h('div', { style: 'font-size:2rem' }, '🎵'), h('b', null, 'No audio yet'), h('p', { class: 'muted small', style: 'margin:0' }, isAdmin ? 'Drop MP3 or OGG files in the box above to start your library.' : 'The admin has not added any files yet.')),
+          h('p', { class: 'muted small', style: 'margin:0' }, '♫ Music can be picked for the lobby, questions, leaderboard and final results. 🔊 Sound effects can be picked for the countdown, question open and time up.')));
+      repaintPreview();
+    };
+
+    // ---- profiles: one wide card each. The stage strip follows a game from lobby to final results; sounds are chips.
+    const soundName = (v, builtins) => { const b = (builtins || []).find(([k]) => k === v); if (b) return b[1].replace(/^🎲 Random.*/, '🎲 Random'); return '🔊 ' + trackLabel(v); };
+    const stageTile = (label, v) => h('div', { class: 'ml-stage' + (v === 'off' ? ' off' : '') },
+      h('div', { class: 'ml-stage-k' }, label),
+      h('div', { class: 'ml-stage-v' },
+        h('span', { class: 'ml-stage-name' }, v === 'random' ? '🎲 Random' : v === 'off' ? 'No music' : '♫ ' + trackLabel(v)),
+        String(v).startsWith('lib:') && musicLib.some((x) => x.value === v)
+          ? h('button', { class: 'ml-mini', 'data-pv': v, 'data-pv-kind': 'play', title: 'Play or pause', 'aria-label': 'Play or pause ' + trackLabel(v), onclick: () => pvPlay(v) }, pvLabel(v).startsWith('⏸') ? '❚❚' : '▶')
+          : null));
+    const soundChip = (icon, label, v, builtins) => h('span', { class: 'ml-sound' + (v === 'off' ? ' off' : '') }, h('span', { class: 'muted' }, `${icon} ${label}`), ' ', h('b', null, v === 'off' ? 'None' : soundName(v, builtins)));
+    const profileCard = (p, shared) => {
+      const s = p.settings || BUILTIN_MUSIC;
+      const urlBase = shared ? '/api/music/shared-profiles/' : '/api/music/profiles/';
+      return h('div', { class: 'card ml-pcard' + (p.isDefault ? ' def' : '') },
+        h('div', { class: 'ml-phead' },
+          h('div', { class: 'ml-ptitle' }, h('b', { class: 'ml-pname' }, p.name),
+            p.isDefault ? h('span', { class: 'badge own', title: shared ? 'Shared default: starts new games for hosts without their own default' : 'Starts your new games' }, '★ Default') : null),
+          h('div', { class: 'row ml-pacts' },
+            shared
+              ? h('button', { onclick: () => act(async () => { await api('POST', '/api/music/shared-profiles/' + p.id + '/copy'); QL.toast(`Copied "${p.name}" to My profiles. Edit the copy to change it.`); await refresh(); }) }, '⧉ Copy to my profiles')
+              : h('button', { class: 'primary', onclick: () => openProfileEditor(p, refresh) }, '✎ Edit'),
+            shared && isAdmin ? h('button', { onclick: () => openProfileEditor(p, refresh, 'shared') }, '✎ Edit') : null,
+            !p.isDefault && (!shared || isAdmin) ? h('button', { onclick: () => act(async () => { await api('PATCH', urlBase + p.id, { isDefault: true }); QL.toast(`"${p.name}" is now the default.`); await refresh(); }) }, '★ Make default') : null,
+            !shared && isAdmin ? h('button', { title: 'Share with all hosts as a shared default', onclick: () => act(async () => {
+              const sp = await api('POST', '/api/music/shared-profiles', { name: p.name, settings: p.settings });
+              if (p.isDefault) await api('PATCH', '/api/music/shared-profiles/' + sp.id, { isDefault: true });
+              QL.toast(`"${p.name}" is now a shared default for all hosts.`); await refresh();
+            }) }, '⇪ Share with hosts') : null,
+            !shared || isAdmin ? h('button', { class: 'icon-btn danger', title: 'Delete profile', 'aria-label': 'Delete ' + p.name, onclick: (e) => QL.armed(e.currentTarget, 'Delete?', () => act(async () => {
+              await api('DELETE', urlBase + p.id); QL.toast('Profile deleted.'); await refresh();
+            })) }, '🗑') : null)),
+        h('div', { class: 'ml-strip', 'aria-label': 'Music at each stage of a game' },
+          stageTile('1 · Lobby', s.tracks.lobby), h('span', { class: 'ml-arrow', 'aria-hidden': 'true' }, '→'),
+          stageTile('2 · Questions', s.tracks.question), h('span', { class: 'ml-arrow', 'aria-hidden': 'true' }, '→'),
+          stageTile('3 · Leaderboard', s.tracks.leaderboard), h('span', { class: 'ml-arrow', 'aria-hidden': 'true' }, '→'),
+          stageTile('4 · Final results', s.tracks.final)),
+        h('div', { class: 'ml-sounds' },
+          soundChip('⏱', 'Countdown', s.countdown, MUSIC_COUNT_LABELS),
+          soundChip('🔔', 'Question opens', s.startCue, MUSIC_START_LABELS),
+          soundChip('⏰', 'Time up', s.timeup || 'off', MUSIC_TIMEUP_LABELS)));
+    };
+    const section = (title, count, note, action, body) => h('section', { class: 'ml-sec' },
+      h('div', { class: 'ml-sec-head' }, h('div', null, h('h3', { class: 'card-h', style: 'margin:0' }, `${title} (${count})`), note ? h('div', { class: 'muted small' }, note) : null), action),
+      body);
+    const drawProfiles = () => profilesPane.replaceChildren(
+      h('p', { class: 'muted small ml-intro' }, 'ⓘ A profile picks the music for each stage of a Quiz Battle and its sounds. Your ★ default starts every new game; you can switch profile on the live page.'),
+      section('My profiles', profilesCache.length, null, h('button', { class: 'primary', onclick: () => openProfileEditor(null, refresh) }, '＋ New profile'),
+        profilesCache.length ? h('div', { class: 'ml-plist' }, profilesCache.map((p) => profileCard(p, false)))
+          : h('div', { class: 'card ml-empty' }, h('div', { style: 'font-size:2rem' }, '🎚'), h('b', null, 'No profiles yet'), h('p', { class: 'muted small', style: 'margin:0' }, 'Make one with ＋ New profile, or copy a shared default below.'))),
+      section('Shared defaults', sharedCache.length, 'Set by the admin for every host. Copy one to change it for yourself.',
+        isAdmin ? h('button', { onclick: () => openProfileEditor(null, refresh, 'shared') }, '＋ New shared default') : null,
+        sharedCache.length ? h('div', { class: 'ml-plist' }, sharedCache.map((p) => profileCard(p, true)))
+          : h('p', { class: 'muted small', style: 'margin:0' }, isAdmin ? 'None yet. Make one, or use Share with hosts on one of your profiles.' : 'None yet.')));
+
+    const drawTabs = () => {
+      tabsBar.replaceChildren(...[['tracks', `🎵 Tracks and sounds (${musicLib.length})`], ['profiles', `🎚 Profiles (${profilesCache.length + sharedCache.length})`]].map(([k, label]) =>
+        h('button', { role: 'tab', 'aria-selected': String(musicTab === k), class: musicTab === k ? 'on' : '', onclick: () => { musicTab = k; drawTabs(); } }, label)));
+      tracksPane.hidden = musicTab !== 'tracks';
+      profilesPane.hidden = musicTab !== 'profiles';
+    };
+    const refresh = async () => { await refreshMusicData(); drawTracks(); drawProfiles(); if (!popup) drawTabs(); };
+    musicRefresh = refresh;
+    refresh();
+
+    if (popup) {
+      return h('div', { class: 'stack' }, profilesPane,
+        h('p', { class: 'muted small' }, 'Want a track that is not listed? Add your MP3 or OGG file on the Music library page.'),
+        h('div', { class: 'ctl' }, h('button', { onclick: () => openLibraryPage() }, 'Go to Music library')));
+    }
+    drawTabs();
+    return h('div', { class: 'stack ml-page' }, tabsBar, tracksPane, profilesPane);
+  }
+
+  function openProfileEditor(profile, onDone, scope = 'mine') {
+    const isNew = !profile;
+    const base = scope === 'shared' ? '/api/music/shared-profiles' : '/api/music/profiles'; // the admin's shared list, or the host's own
+    const cur = profile || { name: '', isDefault: false, settings: BUILTIN_MUSIC };
+    const picks = {};
+    const tryBtn = (sel) => h('button', { type: 'button', class: 'icon-btn', title: 'Play the chosen file', 'aria-label': 'Play the chosen file', onclick: () => { const v = sel.value; if (String(v).startsWith('lib:')) pvPlay(v); else QL.toast('Pick a file from your library to play it here.'); } }, '▶');
+    const pickRow = (label, value, list, key, hint) => {
+      const sel = h('select', { 'aria-label': label }, list.map(([v, t]) => h('option', { value: v, selected: value === v }, t)));
+      picks[key] = sel;
+      return h('label', { class: 'ml-erow' }, h('span', null, label, hint ? h('span', { class: 'muted small ml-hint' }, hint) : null), h('span', { class: 'row ml-ectl' }, sel, tryBtn(sel)));
+    };
+    const soundRow = (label, key, builtins, value, hint) => {
+      const list = [...builtins, ...musicLib.filter((x) => x.uses.sfx).map((x) => [x.value, `🔊 ${x.name}`])];
+      if (String(value || '').startsWith('lib:') && !list.some(([x]) => x === value)) list.push([value, '🔊 Sound effect (removed)']);
+      return pickRow(label, value, list, key, hint);
+    };
+    const trackRowFor = (label, key, hint) => {
+      const musicTracks = musicLib.filter((x) => x.uses.music);
+      const list = [['off', 'No sound'], ...(musicTracks.length ? [['random', '🎲 Random from my library']] : []), ...musicTracks.map((x) => [x.value, `♫ ${x.name}`])];
+      const v = cur.settings.tracks[key];
+      if (String(v || '').startsWith('lib:') && !list.some(([x]) => x === v)) list.push([v, '♫ Library track (removed)']);
+      return pickRow(label, v, list, key, hint);
+    };
+    const musicTracks = musicLib.filter((x) => x.uses.music);
+    const poolBoxes = musicTracks.map((x) => h('input', { type: 'checkbox', value: x.value, checked: !(cur.settings.pool && cur.settings.pool.length) || cur.settings.pool.includes(x.value) }));
+    // One list per Random picker. Each list shows only while its picker is on Random.
+    const sfxOpts = musicLib.filter((x) => x.uses.sfx).map((x) => [x.value, `🔊 ${x.name}`]);
+    const pickList = (title, opts, boxes) => h('div', { class: 'ml-pool' }, h('div', { class: 'muted small' }, title), h('div', { class: 'ml-pool-items' }, opts.map((o, k) => h('label', { class: 'chip-check' }, boxes[k], h('span', null, o[1])))));
+    const soundGroup = (key, opts, title) => {
+      const saved = cur.settings[key] || [];
+      const boxes = opts.map(([v]) => h('input', { type: 'checkbox', value: v, checked: !saved.length || saved.includes(v) }));
+      return { boxes, node: pickList(title, opts, boxes), n: opts.length };
+    };
+    const gCount = soundGroup('soundPool', [['tick', 'Tick'], ...sfxOpts], 'Random picks from these sounds:');
+    const gOpen = soundGroup('openPool', sfxOpts, 'Random picks from these sounds:');
+    const gTime = soundGroup('timePool', sfxOpts, 'Random picks from these sounds:');
+    const qPool = musicTracks.length ? pickList('Random picks from these tracks:', musicTracks.map((x) => [x.value, '♫ ' + x.name]), poolBoxes) : null;
+    const nameIn = h('input', { type: 'text', maxlength: 40, value: cur.name, 'aria-label': 'Profile name', placeholder: 'e.g. Diwali quiz' });
+    const defIn = h('input', { type: 'checkbox', checked: cur.isDefault, disabled: cur.isDefault });
+    const close = () => { pvStop(); overlay.remove(); };
+    const save = () => act(async () => {
+      const name = nameIn.value.trim();
+      if (!name) return QL.toast('Give the profile a name.');
+      const chosen = poolBoxes.filter((b) => b.checked).map((b) => b.value);
+      if (musicTracks.length && !chosen.length) return QL.toast('Tick at least one track for the Random pool.');
+      const pickedFrom = (g) => g.boxes.filter((b) => b.checked).map((b) => b.value);
+      const cSel = pickedFrom(gCount), oSel = pickedFrom(gOpen), tSel = pickedFrom(gTime);
+      if (picks.countdown.value === 'random' && !cSel.length) return QL.toast('Tick at least one sound for the countdown Random.');
+      if (picks.startCue.value === 'random' && !oSel.length) return QL.toast('Tick at least one sound for the question-open Random.');
+      if (picks.timeup.value === 'random' && !tSel.length) return QL.toast('Tick at least one sound for the time-up Random.');
+      const allOrNone = (sel, g) => (sel.length === g.n ? [] : sel); // every box ticked = all, including sounds added later
+      const soundPool = allOrNone(cSel, gCount), openPool = allOrNone(oSel, gOpen), timePool = allOrNone(tSel, gTime);
+      const pool = chosen.length === musicTracks.length ? [] : chosen; // every track ticked = all, including tracks added later
+      const settings = { on: true, tracks: { lobby: picks.lobby.value, question: picks.question.value, leaderboard: picks.leaderboard.value, final: picks.final.value }, countdown: picks.countdown.value, startCue: picks.startCue.value, timeup: picks.timeup.value, pool, soundPool, openPool, timePool };
+      const saved = isNew
+        ? await api('POST', base, { name, settings })
+        : await api('PATCH', base + '/' + profile.id, { name, settings });
+      if (defIn.checked && !cur.isDefault) await api('PATCH', base + '/' + saved.id, { isDefault: true });
+      QL.toast('Profile saved.');
+      close();
+      if (onDone) await onDone();
+    });
+    const rows = {
+      lobby: trackRowFor('Lobby', 'lobby', 'while players join'),
+      question: trackRowFor('Questions', 'question', 'while a question is open'),
+      leaderboard: trackRowFor('Leaderboard', 'leaderboard', 'between questions'),
+      final: trackRowFor('Final results', 'final', 'podium and results'),
+      countdown: soundRow('Countdown', 'countdown', MUSIC_COUNT_LABELS, cur.settings.countdown, 'every second of a question'),
+      startCue: soundRow('Question opens', 'startCue', MUSIC_START_LABELS, cur.settings.startCue, 'once, as it appears'),
+      timeup: soundRow('Time up', 'timeup', MUSIC_TIMEUP_LABELS, cur.settings.timeup || 'off', 'once, when the timer ends'),
+    };
+    // Show each Random list only while its picker is set to Random.
+    const follow = (key, node) => { if (!node) return null; const sync = () => { node.hidden = picks[key].value !== 'random'; }; picks[key].addEventListener('change', sync); sync(); return node; };
+    const box = h('div', { class: 'modal-box ml-editor' },
+      h('div', { class: 'ctl' }, h('h2', null, isNew ? (scope === 'shared' ? 'New shared default' : 'New profile') : 'Edit profile'), h('span', { class: 'spacer' }), h('button', { onclick: close, 'aria-label': 'Close' }, '✕')),
+      h('div', { class: 'stack' },
+        h('label', { class: 'ml-erow' }, h('span', null, 'Profile name'), nameIn),
+        h('fieldset', { class: 'ml-fs' }, h('legend', null, '♫ Music by stage'),
+          rows.lobby, rows.question, follow('question', qPool), rows.leaderboard, rows.final),
+        h('fieldset', { class: 'ml-fs' }, h('legend', null, '🔊 Sounds'),
+          rows.countdown, follow('countdown', gCount.node), rows.startCue, follow('startCue', gOpen.node), rows.timeup, follow('timeup', gTime.node)),
+        h('label', { class: 'row', style: 'gap:8px' }, defIn, cur.isDefault ? '★ This is the default for new games' : 'Make this the default for new games'),
+        h('div', { class: 'ctl' }, h('button', { class: 'primary', onclick: save }, 'Save profile'), h('button', { onclick: close }, 'Cancel'))));
+    const overlay = h('div', { class: 'modal-backdrop modal-top', onclick: (e) => { if (e.target === overlay) close(); } }, box);
+    document.body.append(overlay);
+    nameIn.focus();
+  }
+
+  function openLibraryPage() {
+    document.querySelectorAll('.modal-backdrop').forEach((o) => o.remove());
+    if (hs) { liveScreenKey = ''; }
+    showMusicLib();
+  }
+
+  function showMusicLib() {
+    mount(app,
+      pageHead({ current: 'music', title: 'Music library', sub: 'The music and sounds for Quiz Battles, and the profiles that choose what plays when.' }),
+      musicLibraryContent());
+  }
+
+  // The Edit popup on the live page: music profiles only. Track files are managed on the Music library page.
+  function openMusicModal() {
+    const close = () => { overlay.remove(); if (hs) { liveScreenKey = ''; renderLive(); } };
+    const box = h('div', { class: 'modal-box' },
+      h('div', { class: 'ctl' }, h('h2', null, 'Music profiles'), h('button', { onclick: close, 'aria-label': 'Close' }, '✕ Close')),
+      musicLibraryContent(true));
+    const overlay = h('div', { class: 'modal-backdrop', onclick: (e) => { if (e.target === overlay) close(); } }, box);
+    document.body.append(overlay);
+  }
+
+  // Upload an audio file. uses = { music, sfx }: a sound effect must be 1 MB or smaller; music up to 5 MB.
+  async function uploadMusic(file, uses = { music: true, sfx: false }) {
+    const isOgg = /\.ogg$/i.test(file.name) || file.type === 'audio/ogg';
+    const isMp3 = /\.mp3$/i.test(file.name) || file.type === 'audio/mpeg';
+    if (!isOgg && !isMp3) return QL.toast('Please choose an MP3 or OGG file.');
+    if (uses.sfx && file.size > 1024 * 1024) return QL.toast('A sound effect must be 1 MB or smaller. Untick Sound effect, or use a shorter clip.');
+    if (!uses.sfx && file.size > 5 * 1024 * 1024) return QL.toast('That file is larger than 5 MB. Choose a smaller file.');
+    const name = file.name.replace(/\.(mp3|ogg)$/i, '');
+    const usesHeader = [uses.music && 'music', uses.sfx && 'sfx'].filter(Boolean).join(',');
+    QL.toast('Adding…');
+    try {
+      const r = await fetch('/api/music', {
+        method: 'POST',
+        headers: { 'Content-Type': isOgg ? 'audio/ogg' : 'audio/mpeg', 'x-host-token': token, 'X-Music-Name': encodeURIComponent(name), 'X-Music-Uses': usesHeader },
+        body: file,
+      });
+      if (r.status === 401) { signedOut(); return; }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Could not add the file');
+      QL.toast('Added to your library.');
+      if (musicRefresh) musicRefresh();
+    } catch (x) { QL.toast(x.message || 'Could not add the file'); }
+  }
+
+  // Race track for the board screen. Off keeps the podium; on shows the track during the leaderboard.
+  const RACE_THEME_LABELS = [['cars', '🏎️ Cars'], ['horses', '🐎 Horses'], ['runners', '🏃 Runners'], ['rockets', '🚀 Rockets'],['random','🎲 Random']];
+  function raceCard() {
+    const r = (hs && hs.race) || { on: false, theme: 'cars' };
+    const save = (next) => socket.emit('host:cmd', { cmd: 'race', on: next.on, theme: next.theme }, (res) => { if (!res || !res.ok) QL.toast((res && res.error) || 'Could not save the race track'); });
+    return h('div', { class: 'card stack race-card-host' },
+      h('h3', { class: 'card-h' }, '🏁 Race track'),
+      h('p', { class: 'muted small' }, 'Off: the board shows the podium. On: the board shows the race track with the top 10 racers.'),
+      h('label', { class: 'practice-switch music-switch', title: 'Show the race track on the board screen for this game' },
+        h('input', { type: 'checkbox', role: 'switch', checked: !!r.on, 'aria-label': 'Race track on for this game',
+          onchange: (e) => save({ on: e.target.checked, theme: r.theme }) }),
+        h('span', { class: 'track' }, h('i')),
+        h('span', { class: 'lbl' }, r.on ? 'Race track on for this game' : 'Race track off (podium shown)')),
+      h('div', { class: 'race-themes', role: 'radiogroup', 'aria-label': 'Race theme' },
+        RACE_THEME_LABELS.map(([id, label]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(r.theme === id), class: r.theme === id ? 'chip on' : 'chip', onclick: () => save({ on: !!r.on, theme: id }) }, label))));
+  }
+
+  function musicCard() {
+    const m = (hs && hs.music) || BUILTIN_MUSIC;
+    const save = (next, profileId) => socket.emit('host:cmd', { cmd: 'music', settings: next, profileId: profileId || null }, (r) => { if (!r || !r.ok) QL.toast((r && r.error) || 'Could not save music'); });
+    const profileSel = h('select', { 'aria-label': 'Music profile for this game', onchange: (e) => {
+      const v = e.target.value;
+      if (!v) return save(BUILTIN_MUSIC, null);
+      const p = profilesCache.find((x) => x.id === v) || sharedCache.find((x) => x.id === v);
+      if (p) save(p.settings, p.id);
+    } },
+      h('option', { value: '', selected: !hs.musicProfile }, 'Built-in music'),
+      profilesCache.map((p) => h('option', { value: p.id, selected: hs.musicProfile === p.id }, (p.isDefault ? '★ ' : '') + p.name)),
+      sharedCache.length ? h('optgroup', { label: 'Shared defaults (admin)' }, sharedCache.map((p) => h('option', { value: p.id, selected: hs.musicProfile === p.id }, (p.isDefault ? '★ ' : '') + p.name))) : null);
+    return h('div', { class: 'card stack music-card' },
+      h('h3', { class: 'card-h' }, '♪ Music'),
+      h('p', { class: 'muted small' }, 'Music plays on the board screen (the Dashboard).'),
+      h('label', { class: 'practice-switch music-switch', title: 'Play music on the board screen for this game' },
+        h('input', { type: 'checkbox', role: 'switch', checked: m.on, 'aria-label': 'Music on for this game',
+          onchange: (e) => save({ ...((hs && hs.music) || BUILTIN_MUSIC), on: e.target.checked }, hs.musicProfile) }),
+        h('span', { class: 'track' }, h('i')),
+        h('span', { class: 'lbl' }, m.on ? 'Music on for this game' : 'Music off for this game')),
+      h('label', { class: 'music-row' }, h('span', null, 'Profile for this game'), profileSel),
+      h('div', { class: 'ctl' }, h('button', { onclick: openMusicModal }, '✎ Edit music library')));
+  }
+
+  // The host's own live screen (not the meeting's dashboard): a control bar that stays at the top, a large area with what
+  // is happening now (host-only details such as answer counts, the correct answer and the explanation), and a side panel
+  // with three tabs: Players, Settings and Share. The dashboard for the meeting opens in its own window.
+  function buildLive() {
+    const inMeeting = ctx && ctx.meeting && ctx.meeting.id && ctx.page && ctx.page.frameContext === 'sidePanel';
+    const pa = primaryAction();
+    const s = hs.state;
+    const q = hs.hostQuestion;
+    app.classList.add('live-mode');
+    // Settings open in the lobby (groups, time); Players once the quiz runs. A tab the host picks stays picked.
+    const phase = s === 'lobby' ? 'lobby' : s === 'ended' ? 'ended' : 'game';
+    if (liveTabState !== phase) { liveTabState = phase; liveTab = phase === 'lobby' ? 'settings' : 'players'; }
+
+    // ---- the control bar
+    const stateLabel = s === 'lobby' ? 'Lobby' : s === 'ended' ? 'Finished' : `Question ${hs.qIndex + 1} of ${hs.total}`;
+    const sub = s === 'question' ? (hs.paused ? 'paused' : 'answering') : s === 'reveal' ? 'answer shown' : s === 'leaderboard' ? 'leaderboard' : '';
+    const actions = [
+      pa ? h('button', { class: 'primary big', disabled: pa[2], onclick: pa[1] }, pa[0]) : null,
+      s === 'question' ? h('button', { onclick: () => cmd(hs.paused ? 'resume' : 'pause') }, hs.paused ? '▶ Resume' : '⏸ Pause') : null,
+      s === 'question' ? h('button', { onclick: () => cmd('addTime') }, '+10s') : null,
+      s === 'question' ? h('button', { onclick: (e) => QL.armed(e.currentTarget, 'Skip, no points?', () => cmd('skip')) }, '⏭ Skip') : null,
+      s === 'reveal' && !hs.timeUp ? h('button', { onclick: () => cmd('next') }, hs.qIndex + 1 >= hs.total ? 'Finish' : 'Skip leaderboard →') : null,
+      ...quickToggles(),
+      h('button', { onclick: async () => QL.toast((await QL.copyLink(joinUrl(), linkLabel())) ? 'Join link copied. Paste it in the meeting chat.' : joinUrl()), title: joinUrl() }, '🔗 Copy join link'),
+      inMeeting ? h('button', { onclick: shareToStage }, '📺 Share to stage') : null,
+      h('button', { onclick: () => QL.openExternal(boardUrl()), title: 'The screen for the meeting or projector (with music), in its own window' }, '📊 Open dashboard'),
+      s === 'ended' ? h('button', { onclick: () => QL.openExternal(reportUrl()) }, '📄 Report (PDF)') : null,
+      s === 'ended' ? h('button', { onclick: () => QL.openExternal(csvUrl()) }, '⬇ Results CSV') : null,
+      h('span', { class: 'spacer' }),
+      s !== 'ended' ? h('button', { onclick: () => cmd('lock') }, hs.locked ? '🔓 Unlock joining' : '🔒 Lock joining') : null,
+      s !== 'ended' ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'End the quiz now?', () => cmd('end')) }, 'End quiz') : null,
+    ].filter(Boolean);
+    const bar = h('header', { class: 'lv-bar' },
+      h('div', { class: 'lv-top' },
+        h('span', { class: `phase phase-${s}` }, stateLabel), sub ? h('span', { class: 'muted small' }, sub) : null,
+        h('h1', { class: 'lv-title', title: hs.title }, hs.title),
+        h('span', { class: 'spacer' }),
+        hs.clock && s !== 'lobby' && s !== 'ended' ? h('span', { class: 'tclock', id: 'h-clock', title: 'Total game time left' }) : null,
+        s === 'question' ? h('span', { class: 'lv-stat' }, h('b', { id: 'h-answered' }, ''), ' answered') : null,
+        h('span', { class: 'lv-stat' }, 'Code ', h('b', { class: 'lv-code' }, liveCode)),
+        hs.locked ? h('span', { class: 'pill bad' }, 'Joining locked') : null,
+        h('button', { class: 'ghost', onclick: () => { if (socket) socket.disconnect(); socket = null; liveScreenKey = ''; liveTabState = null; app.classList.remove('live-mode'); me ? showHome() : showLogin(); } }, '← Quizzes')),
+      h('div', { class: 'lv-actions' }, ...actions));
+
+    // ---- the main area: what is going on now
+    let main;
+    if (s === 'lobby') {
+      main = h('div', { class: 'stack' },
+        joinRequestsCard(),
+        h('div', { class: 'card stack' },
+          h('h2', { style: 'margin:0' }, h('span', { id: 'h-count' }, hs.playerCount), ' players joined'),
+          h('p', { class: 'lobby-facts', style: 'margin:0' }, '📋 ' + QL.quizFacts({ count: hs.total, totalMinutes: hs.clock ? Math.round(hs.clock.ms / 60000) : 0 })),
+          hs.startAt ? h('p', { class: 'muted', style: 'margin:0' }, 'Start time ', h('b', null, QL.clockIST(hs.startAt)), ' · ', h('span', { id: 'h-startcount' }, QL.countdownText(hs.startAt))) : null,
+          hs.roster ? h('p', { style: 'margin:0' }, h('strong', null, `${hs.roster.joined} of ${hs.roster.total} on the list have joined`), hs.roster.mode === 'enforce' ? ' · only listed people can join' : ' · anyone can join (report mode)') : null,
+          h('div', { class: 'lv-chips', id: 'h-chips' }),
+          hs.rosterDetail && hs.rosterDetail.missing.length ? h('p', { class: 'muted small', style: 'margin:0' }, `Still to join: ${hs.rosterDetail.missing.slice(0, 40).map((m) => m.name || m.email).join(', ')}${hs.rosterDetail.missing.length > 40 ? ' …' : ''}`) : null,
+          hs.rosterDetail && hs.rosterDetail.unlisted.length && hs.roster.mode !== 'enforce' ? h('p', { class: 'err small', style: 'margin:0' }, `Not on the list: ${hs.rosterDetail.unlisted.join(', ')}`) : null));
+    } else if (s === 'ended') {
+      main = h('div', { class: 'stack' },
+        h('div', { class: 'card stack' },
+          h('h2', { style: 'margin:0' }, '🏁 The quiz is over'),
+          hs.endedByTime ? h('p', { class: 'tclock red', style: 'animation:none;margin:0' }, `⏱ Ended by the total game time after ${hs.endedByTime.after} of ${hs.endedByTime.of} questions`) : null,
+          h('p', { class: 'muted', style: 'margin:0' }, '✓ Results saved automatically. Find them under Results. The report and CSV are in the bar above.'),
+          hs.savedId && (!me || me.role === 'admin') ? addToSeriesCard(hs.savedId) : null),
+        standingsCard('Final standings', 10));
+    } else {
+      const revealed = s !== 'question';
+      const typeName = { mcq: q.correct && q.correct.length > 1 ? 'Multiple choice (several correct)' : 'Multiple choice (one correct)', tf: 'True / False', text: 'Type answer', match: 'Match the answers', pic: 'Click the picture' }[q.type];
+      const hist = (hs.history || [])[hs.qIndex] || null;
+      const pct = hist && hist.answered ? hist.pct : null;
+      main = h('div', { class: 'stack' },
+        h('div', { class: 'card stack lv-q' },
+          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, h('span', { class: 'pill' }, typeName), h('span', { class: 'spacer' }),
+            s === 'question' ? h('span', { class: 'muted small' }, revealed ? '' : '🔒 The correct answer shows here after Reveal') : null),
+          h('h2', { class: 'bigq', style: 'margin:0' }, q.text),
+          q.image && q.type !== 'pic' ? h('img', { class: 'qimg', src: q.image, alt: '' }) : null,
+          s === 'question' ? h('div', { class: 'meter' }, h('div', { class: 'timer', id: 'h-timer' }, h('i')), h('b', { id: 'h-left' }, '')) : null,
+          s === 'question' ? h('div', { class: 'ansmeter', 'aria-hidden': 'true' }, h('i', { id: 'h-ansbar' })) : null,
+          hostOptions(q, revealed)),
+        revealed ? h('div', { class: `card stack lv-result ${pct !== null && pct < 50 ? 'low' : ''}` },
+          h('div', { class: 'keyans' }, '✓ Correct answer: ', keyText(q)),
+          hist && hist.answered ? h('p', { style: 'margin:0' }, h('b', null, `${pct}% got it right`), ` · ${hist.correct} of ${hist.answered} who answered${hist.avgMs ? ` · ${(hist.avgMs / 1000).toFixed(1)} s on average` : ''}`) : h('p', { class: 'muted', style: 'margin:0' }, 'Nobody answered this question.'),
+          q.rationale ? h('div', { class: 'lv-why' },
+            h('div', { class: 'lv-why-h' }, pct !== null && pct < 50 ? '🗣 Most players got this wrong: read the explanation out' : '💡 Explanation'),
+            h('p', null, q.rationale)) : (pct !== null && pct < 50 ? h('p', { class: 'muted small', style: 'margin:0' }, 'Most players got this wrong. Add an explanation to this question in the editor to have one to read out next time.') : null)) : null,
+        s === 'leaderboard' ? standingsCard('Standings', 10) : null,
+        hs.next && s !== 'question' ? h('p', { class: 'muted small', style: 'margin:0' }, 'Up next: ', hs.next.text) : null);
+    }
+
+    // ---- the side panel with tabs
+    const tab = (id, label) => h('button', { role: 'tab', 'aria-selected': String(liveTab === id), class: liveTab === id ? 'on' : '', onclick: () => { liveTab = id; renderLive(); } }, label);
+    let tabBody;
+    if (liveTab === 'players') {
+      const search = h('input', { type: 'search', placeholder: 'Find a player', value: filter, oninput: (e) => { filter = e.target.value.toLowerCase(); updateLive(); } });
+      tabBody = h('div', { class: 'stack', style: 'gap:8px' }, h('div', { class: 'row' }, h('span', { class: 'muted small', id: 'h-online' })), search, h('div', { class: 'players', id: 'h-players' }));
+    } else {
+      tabBody = h('div', { class: 'stack' },
+        s === 'lobby' ? lobbyGroupsCard() : null,
+        s === 'lobby' ? (() => {
+          const mins = h('input', { type: 'number', min: 1, max: 600, step: 1, id: 'h-total', value: hs.clock ? Math.round(hs.clock.ms / 60000) : '', placeholder: 'none', style: 'max-width:110px' });
+          return h('div', { class: 'card stack' }, h('h3', { class: 'card-h' }, '⏱ Total game time'),
+            h('div', { class: 'ctl' }, mins, h('span', null, 'minutes'),
+              h('button', { onclick: () => socket.emit('host:cmd', { cmd: 'setTotal', minutes: Number(mins.value) || 0 }, (r) => QL.toast(r && r.ok ? (Number(mins.value) > 0 ? `Total game time: ${Math.round(Number(mins.value))} minutes.` : 'No total game time.') : (r && r.error) || 'Could not set the time')) }, 'Set'),
+              hs.clock ? h('button', { onclick: () => socket.emit('host:cmd', { cmd: 'setTotal', minutes: 0 }, () => {}) }, 'Remove') : null),
+            h('p', { class: 'muted small', style: 'margin:0' }, 'Optional. Players see the clock (amber at 30% left, red for the last 10%). No reading time while it is set; Pause stops it.'));
+        })() : null,
+        s === 'lobby' ? h('div', { class: 'card stack' }, h('h3', { class: 'card-h' }, '🕒 Start time (optional)'),
+          h('div', { class: 'ctl' },
+            h('input', { type: 'time', id: 'start-time', value: hs.startAt ? QL.hhmmIST(hs.startAt) : '', 'aria-label': 'Quiz start time (India time)' }),
+            h('button', { onclick: setStartTime }, hs.startAt ? 'Change' : 'Set'),
+            hs.startAt ? h('button', { onclick: () => cmd('clearStart') }, 'Clear') : null),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'India time. Players see a countdown; nothing starts by itself.')) : null,
+        musicCard(), raceCard(),
+        s !== 'lobby' ? h('p', { class: 'muted small' }, 'Groups, total time and start time are set in the lobby, before the quiz starts.') : null);
+    }
+    const side = h('aside', { class: 'lv-side' },
+      h('div', { class: 'lv-tabs', role: 'tablist', 'aria-label': 'Side panel' }, tab('players', h('span', null, '👥 Players (', h('span', { id: 'h-tabcount' }, hs.playerCount), ')')), tab('settings', '⚙ Settings')),
+      h('div', { class: 'lv-tabbody' }, tabBody));
+
+    mount(app, bar, h('div', { class: 'lv-grid' }, h('section', { class: 'lv-main' }, main), side));
+  }
+
+  // Quick switches in the control bar: groups (lobby only), music and race track on/off. Editing stays in Settings.
+  function quickToggles() {
+    const m = (hs && hs.music) || BUILTIN_MUSIC;
+    const r = (hs && hs.race) || { on: false, theme: 'cars' };
+    const sw = (on, label, title, onchange) => h('label', { class: `practice-switch music-switch lv-sw ${on ? 'on' : ''}`, title },
+      h('input', { type: 'checkbox', role: 'switch', checked: !!on, 'aria-label': title, onchange }),
+      h('span', { class: 'track' }, h('i')), h('span', { class: 'lbl' }, label));
+    const nGroups = (hs.groupIds || []).length;
+    return [
+      hs.state === 'lobby' ? h('button', { onclick: () => selectGroupsDialog(true), title: 'Choose the groups for this game and who can join' }, nGroups ? `👥 Groups (${nGroups})` : '👥 Select groups') : null,
+      hs.state !== 'ended' ? sw(m.on, m.on ? '♪ Music on' : '♪ Music off', 'Music on the dashboard for this game',
+        (e) => socket.emit('host:cmd', { cmd: 'music', settings: { ...m, on: e.target.checked }, profileId: hs.musicProfile || null }, (x) => { if (!x || !x.ok) QL.toast((x && x.error) || 'Could not save music'); })) : null,
+      hs.state !== 'ended' ? sw(r.on, r.on ? '🏁 Race track on' : '🏁 Race track off', 'Race track on the dashboard for this game',
+        (e) => socket.emit('host:cmd', { cmd: 'race', on: e.target.checked, theme: r.theme }, (x) => { if (!x || !x.ok) QL.toast((x && x.error) || 'Could not save the race track'); })) : null,
+    ].filter(Boolean);
+  }
+
+  // The top players: rank, name, score (host's view, no race track).
+  function standingsCard(title, n) {
+    const top = (hs.players || []).slice().sort((a, b) => (a.rank || 0) - (b.rank || 0)).slice(0, n);
+    return h('div', { class: 'card stack' }, h('h3', { class: 'card-h' }, `${title}${hs.players && hs.players.length > n ? ` · top ${n} of ${hs.players.length}` : ''}`),
+      top.length ? h('ol', { class: 'lv-stand' }, ...top.map((p) => h('li', null, h('span', { class: 'r' }, p.rank), h('span', { class: 'nm' }, p.name), h('span', { class: 'muted small' }, `${p.correct || 0} right`), h('b', null, QL.fmtNum(p.score)))))
+        : h('p', { class: 'muted', style: 'margin:0' }, 'No players.'));
+  }
+
+  // What the question looks like to the host. Correct options are highlighted only after Reveal.
+  function hostOptions(q, revealed) {
+    // Each option shows how many players picked it so far (host only).
+    const cnt = (i) => h('span', { class: 'hcnt', id: `h-cnt-${i}`, title: 'Players who picked this' }, '0');
+    if (q.type === 'mcq') return h('div', { class: 'opts' }, q.options.map((o, i) => h('div', { class: `btn opt o${i}${revealed && q.correct.includes(i) ? ' good' : ''}${revealed && !q.correct.includes(i) ? ' dim' : ''}` }, h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o), cnt(i))));
+    if (q.type === 'tf') { const [yes, no] = QL.tfLabels(q); return h('div', { class: 'opts' }, h('div', { class: `btn opt o1${revealed && q.correct === true ? ' good' : ''}${revealed && q.correct !== true ? ' dim' : ''}` }, h('span', null, `✔ ${yes}`), cnt(0)), h('div', { class: `btn opt o0${revealed && q.correct === false ? ' good' : ''}${revealed && q.correct !== false ? ' dim' : ''}` }, h('span', null, `✖ ${no}`), cnt(1))); }
+    if (q.type === 'match') {
+      // While the question is open the Matches column is rotated, so the rows do not show the answers. Once revealed, pairs line up.
+      const rights = revealed ? q.pairs : q.pairs.map((_, i) => q.pairs[(i + 1) % q.pairs.length]);
+      const item = (text, image) => h('span', { class: 'mitem' }, image ? h('img', { class: 'mthumb', src: image, alt: '' }) : null, text ? h('span', null, text) : null);
+      return h('div', { class: 'matchgrid' },
+        h('div', { class: 'mcol' }, h('div', { class: 'mhead' }, 'Items'), q.pairs.map((p) => h('div', { class: 'mitemcard' }, item(p.left, p.leftImage)))),
+        h('div', { class: 'mcol' }, h('div', { class: 'mhead' }, 'Matches'), rights.map((p) => h('div', { class: 'mitemcard' }, item(p.right, p.rightImage)))));
+    }
+    if (q.type === 'pic') return h('p', { class: 'muted' }, 'Players tap the right spot on the picture on their device.');
+    return h('p', { class: 'muted' }, q.open ? 'Any answer counts' : 'Players type their answer');
+  }
+
+  function keyText(q) {
+    if (q.type === 'mcq') return q.correct.map((i) => `${QL.shapes[i]} ${q.options[i]}`).join('  •  ');
+    if (q.type === 'match') return q.pairs.map((p) => `${p.left || '🖼 picture'} → ${p.right || '🖼 picture'}`).join('  •  ');
+    if (q.type === 'pic') return 'the marked box on the picture';
+    if (q.type === 'tf') return QL.tfLabels(q)[q.correct ? 0 : 1];
+    return q.open ? 'Any answer counts' : q.accepted.join(' / ');
+  }
+
+  // A steady colour for each player's avatar.
+  function avatarHue(id) { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
+
+  function updateLive() {
+    if (!hs) return;
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('h-count', hs.playerCount);
+    set('h-online', `${hs.online} online · ${hs.playerCount} total`);
+    set('h-answered', `${hs.answered} / ${hs.online}`);
+    const ansBar = document.getElementById('h-ansbar');
+    if (ansBar) ansBar.style.width = `${hs.online ? Math.min(100, Math.round((hs.answered / hs.online) * 100)) : 0}%`;
+
+    if (hs.live && hs.live.counts) hs.live.counts.forEach((n, i) => set(`h-cnt-${i}`, n));
+    set('h-tabcount', hs.playerCount);
+    const chips = document.getElementById('h-chips');
+    if (chips) chips.replaceChildren(...hs.players.slice(0, 120).map((p) => h('span', { class: `lv-chip ${p.online ? '' : 'off'}` }, p.name)), ...(hs.players.length > 120 ? [h('span', { class: 'muted small' }, `+${hs.players.length - 120} more`)] : []));
+    const bars = document.getElementById('h-bars');
+    const q = hs.hostQuestion;
+    if (bars && q && hs.live) {
+      let rows = [];
+      if (q.type === 'mcq') {
+        const m = Math.max(1, ...hs.live.counts);
+        rows = q.options.map((o, i) => [`${QL.shapes[i]} ${o}`, hs.live.counts[i], m, q.correct.includes(i), `var(--o${i})`]);
+      } else if (q.type === 'tf') {
+        const m = Math.max(1, ...hs.live.counts);
+        rows = [[`✔ ${QL.tfLabels(q)[0]}`, hs.live.counts[0], m, q.correct === true, 'var(--brand-navy)'], [`✖ ${QL.tfLabels(q)[1]}`, hs.live.counts[1], m, q.correct === false, 'var(--brand-navy)']];
+      } else {
+        const t = hs.live.top || [];
+        const m = Math.max(1, ...t.map((x) => x.count));
+        rows = t.map((x) => [x.text, x.count, m, x.correct, x.correct ? 'var(--good)' : 'var(--muted)']);
+      }
+      bars.replaceChildren(...rows.map(([l, n, m, ok, c]) => h('div', { class: `bar ${ok ? 'correct' : ''}` },
+        h('span', { class: 'lbl', title: l }, l),
+        h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${(n / m) * 100}%;--c:${c}` })),
+        h('span', { class: 'n' }, n))));
+    }
+
+    const list = document.getElementById('h-players');
+    if (list) {
+      const showAnswered = hs.state === 'question';
+      const matches = hs.players.filter((p) => !filter || p.name.toLowerCase().includes(filter));
+      const shown = matches.slice(0, 200);
+      list.replaceChildren(...[
+        ...shown.map((p) => h('div', { class: 'prow' },
+          h('span', { class: 'nm', title: p.name }, h('span', { class: 'av', style: `--hue:${avatarHue(p.id)}`, 'aria-hidden': 'true' }, p.avatar || p.name.charAt(0).toUpperCase()), h('span', { class: 'pname' }, p.name), h('span', { class: `dot ${p.online ? 'on' : ''}` }), p.away ? h('span', { class: 'away-flag', title: `Left the quiz page ${p.away} time${p.away === 1 ? '' : 's'} during questions (Q${p.awayQs.join(', Q')})${p.panel ? `, ${p.panel} with a browser side panel (Copilot, Gemini) open` : ''}` }, `⚠ ${p.away}${p.panel ? ' · panel' : ''}`) : null),
+          h('span', { class: `st ${showAnswered ? (p.answered ? 'done' : 'wait') : (p.online ? 'on' : 'off')}`, title: p.online ? 'Online' : 'Offline' }, showAnswered ? (p.answered ? 'Answered' : 'Waiting') : (p.online ? 'Online' : 'Offline')),
+          h('button', {
+            class: `icon-btn danger ${armedKick === p.id ? 'armed' : ''}`,
+            title: armedKick === p.id ? `Click again to remove ${p.name}` : `Remove ${p.name}`,
+            onclick: () => {
+              if (armedKick === p.id) { armedKick = null; cmd('kick', { playerId: p.id }); QL.toast(`Removed ${p.name}`); }
+              else { armedKick = p.id; clearTimeout(armTimer); armTimer = setTimeout(() => { armedKick = null; updateLive(); }, 3500); QL.toast(`Click ✕ again to remove ${p.name}`); }
+              updateLive();
+            },
+          }, '✕'))),
+        matches.length > shown.length ? h('p', { class: 'muted small' }, `…and ${matches.length - shown.length} more. Search to find someone.`) : null,
+        !hs.players.length ? h('p', { class: 'muted' }, 'Nobody has joined yet.') : null,
+      ].filter(Boolean));
+    }
+  }
+
+  setInterval(() => {
+    if (hs && hs.state === 'lobby' && hs.startAt) { const sc = document.getElementById('h-startcount'); if (sc) sc.textContent = QL.countdownText(hs.startAt); }
+    if (hs && hs.clock) QL.paintClock(document.getElementById('h-clock'), QL.gameClockLeft(hs), hs.clock.ms, hs.paused);
+    if (!hs || hs.state !== 'question') return;
+    const bar = document.getElementById('h-timer');
+    if (!bar) return;
+    const total = hs.endsAt - hs.readyUntil;
+    const now = QL.now();
+    const left = hs.paused ? hs.remainingMs : Math.max(0, Math.min(total, hs.endsAt - now));
+    if (hs.noTimer) { bar.style.display = 'none'; const lt0 = document.getElementById('h-left'); if (lt0) lt0.textContent = 'No time limit · reveal when ready'; return; }
+    bar.firstChild.style.width = `${(left / total) * 100}%`;
+    bar.classList.toggle('low', left < 5000);
+    const lt = document.getElementById('h-left');
+    if (lt) lt.textContent = now < hs.readyUntil && !hs.paused ? 'get ready' : `${Math.ceil(left / 1000)}s`;
+  }, 150);
+
+  // ------------------------------------------------ question-bank tests (opened from the menu; same shell as the other pages)
+  const qapi = (path, opt = {}) => api(opt.method || 'GET', path, opt.body);
+  const QB_HTML = `
+  <!-- Question banks: the list. Each bank has its own row of buttons. -->
+  <div id="qb-list-view">
+    <div class="card qb-create">
+      <div>
+        <h3 class="card-h">New question bank</h3>
+        <p class="muted small qb-lede">A bank holds the questions for one topic. Each player's test draws from its bank.</p>
+      </div>
+      <div class="qb-create-row">
+        <input type="text" id="bank-new" maxlength="60" placeholder="e.g. Excel, Safety, Onboarding" aria-label="New bank name">
+        <button id="bank-add" class="primary">Create bank</button>
+      </div>
+      <span id="bank-msg" class="qb-err"></span>
+    </div>
+    <div class="card stack">
+      <h3 class="card-h">Your banks</h3>
+      <div id="bank-list" class="qlist"></div>
+    </div>
+  </div>
+
+  <!-- Edit questions: the Live quiz editor, pointed at one bank -->
+  <div id="qb-edit-view" hidden>
+    <div class="card qb-bankbar">
+      <button id="edit-back">← Question banks</button>
+      <b id="edit-name" class="qb-edit-name"></b>
+      <span class="spacer"></span>
+      <button id="edit-rename">Rename</button>
+      <button id="edit-export">⬇ Export</button>
+      <button id="edit-xl-tpl">⬇ Excel template</button>
+      <button id="edit-xl-up">⬆ Upload Excel</button>
+      <button id="edit-del" class="danger">Delete bank</button>
+    </div>
+    <datalist id="cat-list"></datalist>
+    <div id="bank-editor"></div>
+  </div>
+
+  <!-- Launch: the settings for conducting this bank's test -->
+  <div id="qb-launch-view" hidden>
+    <div class="card qb-hero">
+      <div class="row">
+        <button id="launch-back" class="ghost">← Question banks</button>
+        <span class="spacer"></span>
+        <span class="qb-hero-kicker">Launch</span>
+      </div>
+      <h2 class="qb-hero-title" id="launch-name"></h2>
+      <p class="muted small qb-lede" style="margin:0">Set how this bank's test runs. Players start it from the link you copy. Tick Accepting attempts to let people start it.</p>
+    </div>
+    <div class="qb-launch-grid">
+      <div class="card stack qb-panel">
+        <h3 class="card-h" id="t-form-h">Launch</h3>
+        <label>Title <input type="text" id="t-title" maxlength="120" placeholder="Excel test: week 3"></label>
+        <div class="qb-two">
+          <div class="stack" style="gap:6px"><label>Seconds per question <input id="t-sec" type="number" min="5" max="240" value="30"></label>
+            <label class="qb-switch"><input type="checkbox" id="t-untimed"> No time limit per question</label>
+            <label class="qb-switch"><input type="checkbox" id="t-total-on"> Total time for the whole test</label>
+            <label id="t-total-row" hidden>Total minutes <input id="t-total" type="number" min="1" max="600" step="1" value="20" style="max-width:120px"></label></div>
+          <div class="qb-accept-box">
+            <label class="qb-switch"><input type="checkbox" id="t-open"> Accepting attempts</label>
+          </div>
+        </div>
+        <div class="qb-two">
+          <label>Opens (India time, optional) <input id="t-open-at" type="datetime-local"></label>
+          <label>Closes (India time, optional) <input id="t-close-at" type="datetime-local"></label>
+        </div>
+        <p class="muted small" style="margin:0">Leave both empty to keep the test open whenever it is accepting attempts. Players can start only inside the window. A player who has started can finish.</p>
+      </div>
+      <div class="card stack qb-panel">
+        <h3 class="card-h">Who can take it</h3>
+        <p class="muted small" style="margin:0">Leave all unticked for anyone with the link (they must use a work email).</p>
+        <div id="t-groups" class="muted small">Loading groups…</div>
+      </div>
+      <div class="card stack qb-panel qb-span">
+        <h3 class="card-h">Questions drawn for every player</h3>
+        <div class="qb-draw-head"><span>Category</span><span>Difficulty</span><span>Questions</span><span></span></div>
+        <div id="draw-rows"></div>
+        <div><button id="draw-add">+ Add row</button></div>
+      </div>
+    </div>
+    <div class="card qb-actions">
+      <span id="t-msg" class="qb-err"></span>
+      <span class="spacer"></span>
+      <button id="launch-back2" class="ghost">← Back</button>
+      <button id="t-copy">🔗 Copy link</button>
+      <button id="t-create" class="primary">Create test and get link</button>
+    </div>
+  </div>`;
+
+  function showQbank() {
+    app.classList.remove('live-mode');
+    history.replaceState(null, '', location.pathname);
+    mount(app, pageHead({ current: 'qbank', title: 'Knowledge Tests', sub: 'Question banks by topic. Each question has a category and a difficulty; a Knowledge Test draws from a bank for each player.' }));
+    app.insertAdjacentHTML('beforeend', '<div class="qb-screen">' + QB_HTML + '</div>');
+    qbInit();
+  }
+
+  // ------------------------------------------------ question banks
+  // Edit questions uses the Live quiz editor (renderEditor), pointed at the bank: the same cards, types, pictures,
+  // matching pairs, move, shuffle, duplicate and delete. A bank question also has a category and a difficulty.
+  // Launch sets up the bank's test (one per bank on this screen). Copy link copies the player link only.
+  let editorTarget = 'live';        // 'live' = a quiz; 'bank' = the questions of the open bank
+  let bankEdit = { questions: [] };
+  let bankSaved = '[]';             // the bank as last saved, to tell whether there are unsaved changes
+  let banks = [], bankId = null, tests = [], groups = [], launchTest = null;
+  let moveLiveFor = null, liveQuizzes = [];   // the bank question whose "Move to live quiz" panel is open
+  const LEVEL_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+  const bankDirty = () => JSON.stringify(bankEdit.questions) !== bankSaved;
+  const bankMsg = (t, ok) => { const m = document.getElementById('bank-msg'); if (!m) return; m.className = ok ? 'qb-ok' : 'qb-err'; m.textContent = t; };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const toMs = (v) => (v ? new Date(v + ':00+05:30').getTime() : null);
+  const toLocal = (ms) => (ms ? new Date(ms + 330 * 60000).toISOString().slice(0, 16) : '');
+  const findBank = (id) => banks.find((b) => b.id === id) || null;
+  const testForBank = (id) => tests.find((t) => t.bankId === id) || null;
+  const linkFor = (t) => `${location.origin}/play?code=${t.code}`;
+  const downloadJson = (name, data) => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: `${String(name || 'export').replace(/[^\w-]+/g, '-')}.json` });
+    document.body.append(a); a.click(); a.remove();
+  };
+  function setView(v) {
+    document.getElementById('qb-list-view').hidden = v !== 'list';
+    document.getElementById('qb-edit-view').hidden = v !== 'edit';
+    document.getElementById('qb-launch-view').hidden = v !== 'launch';
+    window.scrollTo({ top: 0 });
+  }
+
+  // ---- the list of banks
+  function renderBankList() {
+    const box = document.getElementById('bank-list');
+    if (!banks.length) { box.innerHTML = '<p class="muted small">No question bank yet. Type a name above and press Create bank.</p>'; return; }
+    box.innerHTML = banks.map((b) => {
+      const t = testForBank(b.id);
+      const state = !t ? 'No test yet' : (t.open ? 'Accepting attempts' : 'Not accepting attempts');
+      const pill = !t ? 'none' : (t.open ? 'on' : 'off');
+      const canEdit = b.level === 'edit';
+      const who = b.mine ? (b.assignedTo && b.assignedTo.length ? `<span class="badge own">Yours</span>` : '')
+        : `<span class="badge assigned">${canEdit ? 'Owner' : 'Shared with you · owner'}: ${esc(b.owner)}</span>`;
+      return `<div class="qb-test">
+        <div class="t">
+          <b>${esc(b.name)}</b> ${who}
+          <div class="muted small">${b.questions} question${b.questions === 1 ? '' : 's'}${t ? ' · ' + esc(t.title) : ''}${canEdit && b.assignedTo && b.assignedTo.length ? ' · shared with ' + esc(b.assignedTo.join(', ')) : ''}</div>
+        </div>
+        <span class="qb-pill ${pill}">${state}</span>
+        <div class="qb-rowbtns">
+          ${canEdit ? `<button data-act="edit" data-id="${esc(b.id)}">Edit questions</button>` : ''}
+          <button class="cta" data-act="launch" data-id="${esc(b.id)}">Launch</button>
+          <button data-act="link" data-id="${esc(b.id)}" ${t ? '' : 'disabled title="Launch this bank first to get its link"'}>Copy link</button>
+          ${canEdit ? `<button data-act="assign" data-id="${esc(b.id)}" title="Let other hosts run this bank's Knowledge Test">🤝 Assign</button>` : ''}
+          <button class="ghost" data-act="export" data-id="${esc(b.id)}">Export</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  async function refreshBankList() {
+    try { [banks, tests] = await Promise.all([qapi('/api/qbank/banks'), qapi('/api/qbank/tests')]); }
+    catch (e) { bankMsg(e.message, false); banks = []; tests = []; }
+    renderBankList();
+  }
+  async function addBank() {
+    const input = document.getElementById('bank-new');
+    const name = input.value.trim();
+    if (!name) return bankMsg('Type a name for the new bank, for example Excel.', false);
+    try {
+      const bk = await qapi('/api/qbank/banks', { method: 'POST', body: { name } });
+      input.value = '';
+      await openBank(bk.id);
+    } catch (e) { bankMsg(e.message, false); }
+  }
+
+  // ---- Edit questions
+  async function openBank(id) {
+    bankId = id; moveLiveFor = null;
+    document.getElementById('edit-name').textContent = (findBank(id) || {}).name || '';
+    setView('edit');
+    await loadBankQuestions();
+  }
+  async function loadBankQuestions() {
+    bankEdit = { questions: [] };
+    if (bankId) {
+      try { bankEdit.questions = (await qapi('/api/qbank/bank?bank=' + encodeURIComponent(bankId))).questions; }
+      catch (e) { QL.toast(e.message); }
+    }
+    editorErrors = [];
+    renderEditor();
+    bankSaved = JSON.stringify(bankEdit.questions); // after rendering: the editor fills in defaults as it draws
+  }
+  function leaveBankOk() {
+    return !bankDirty() || confirm('This bank has unsaved questions. Leave without saving?');
+  }
+  function closeBankEdit() {
+    if (!leaveBankOk()) return;
+    bankEdit = { questions: [] }; bankSaved = '[]'; moveLiveFor = null;
+    setView('list'); refreshBankList();
+  }
+  async function saveBankQuestions() {
+    if (!bankId) return;
+    try {
+      const r = await qapi('/api/qbank/bank/save', { method: 'POST', body: { bank: bankId, questions: bankEdit.questions } });
+      bankEdit = { questions: r.questions };
+      editorErrors = [];
+      renderEditor();
+      bankSaved = JSON.stringify(bankEdit.questions);
+      QL.toast('Bank saved.');
+    } catch (e) {
+      editorErrors = (e.data && e.data.errors) || [e.message || 'Could not save the bank.'];
+      renderEditor();
+    }
+  }
+  async function renameBank() {
+    const cur = findBank(bankId); if (!cur) return;
+    const name = (prompt('New name for this bank', cur.name) || '').trim();
+    if (!name || name === cur.name) return;
+    try {
+      await qapi(`/api/qbank/banks/${encodeURIComponent(bankId)}/rename`, { method: 'POST', body: { name } });
+      document.getElementById('edit-name').textContent = name;
+      QL.toast('Renamed.');
+      await refreshBankList();
+    } catch (e) { QL.toast(e.message); }
+  }
+  async function deleteBank() {
+    const cur = findBank(bankId); if (!cur) return;
+    if (!confirm(`Delete the bank "${cur.name}" and all its questions? This cannot be undone.`)) return;
+    try {
+      await qapi(`/api/qbank/banks/${encodeURIComponent(bankId)}`, { method: 'DELETE' });
+      bankId = null; bankEdit = { questions: [] }; bankSaved = '[]';
+      QL.toast('Bank deleted.');
+      setView('list'); await refreshBankList();
+    } catch (e) { QL.toast(e.message); }
+  }
+
+  // Copy the saved bank's questions out, as a file the Live quiz import can read.
+  async function exportBank(id) {
+    const b = findBank(id); if (!b) return;
+    try {
+      if (id === bankId && bankDirty()) QL.toast('Export uses the saved questions. Save the bank first to include your changes.');
+      const cur = await qapi('/api/qbank/bank?bank=' + encodeURIComponent(id));
+      downloadJson(b.name, { kind: 'question-bank', title: b.name, questions: cur.questions });
+    } catch (e) { QL.toast(e.message); }
+  }
+
+  // Move one bank question into a live quiz: the quiz is saved first, then the question leaves the bank.
+  async function openMoveLive(q) {
+    if (bankDirty()) { editorErrors = ['Save the bank before moving a question to a quiz.']; return renderEditor(); }
+    try { liveQuizzes = await qapi('/api/quizzes'); } catch (e) { liveQuizzes = []; QL.toast(e.message); }
+    moveLiveFor = q.id; editorErrors = []; renderEditor();
+  }
+  async function moveToLive(q, quizId) {
+    if (!quizId) return;
+    try {
+      const quiz = await qapi(`/api/quizzes/${quizId}`);
+      const copy = JSON.parse(JSON.stringify(q));
+      delete copy.category; delete copy.difficulty;
+      copy.id = blankQ().id; copy.time = 20; copy.points = 1000;
+      quiz.questions = [...(quiz.questions || []), copy];
+      await qapi(`/api/quizzes/${quizId}`, { method: 'PUT', body: quiz });
+      bankEdit.questions = bankEdit.questions.filter((x) => x.id !== q.id);
+      const r = await qapi('/api/qbank/bank/save', { method: 'POST', body: { bank: bankId, questions: bankEdit.questions } });
+      bankEdit = { questions: r.questions };
+      moveLiveFor = null; editorErrors = [];
+      renderEditor();
+      bankSaved = JSON.stringify(bankEdit.questions);
+      QL.toast('Moved to ' + ((liveQuizzes.find((z) => z.id === quizId) || {}).title || 'the quiz') + '.');
+      refreshBankList();
+    } catch (e) {
+      moveLiveFor = null;
+      editorErrors = [e.message || 'Could not move the question.'];
+      renderEditor();
+    }
+  }
+
+  // Copy a live quiz's questions into a bank: category = quiz title, difficulty = Medium (both can be changed later).
+  async function copyQuizToBank() {
+    const qs = editing.questions || [];
+    if (!qs.length) return QL.toast('Add a question to the quiz first.');
+    const quizTitle = (editing.title || '').trim() || 'Quiz';
+    let list;
+    try { list = await qapi('/api/qbank/banks'); } catch (e) { return QL.toast(e.message); }
+    const ov = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Copy to a question bank' });
+    const sel = h('select', { 'aria-label': 'Question bank' },
+      list.filter((b) => b.level === 'edit').map((b) => h('option', { value: b.id }, `${b.name}${b.mine ? '' : ` · ${b.owner}`} (${b.questions} questions)`)),
+      h('option', { value: '' }, `New bank named "${quizTitle}"`));
+    const msg = h('p', { class: 'err small', role: 'alert' }, '');
+    const close = () => ov.remove();
+    const go = h('button', { class: 'primary' }, 'Copy questions');
+    go.onclick = async () => {
+      go.disabled = true; msg.textContent = '';
+      try {
+        let id = sel.value;
+        if (!id) id = (await qapi('/api/qbank/banks', { method: 'POST', body: { name: quizTitle } })).id;
+        const cur = await qapi('/api/qbank/bank?bank=' + encodeURIComponent(id));
+        const copies = qs.map((q) => ({ ...JSON.parse(JSON.stringify(q)), id: blankQ().id, category: quizTitle, difficulty: 'medium' }));
+        await qapi('/api/qbank/bank/save', { method: 'POST', body: { bank: id, questions: [...cur.questions, ...copies] } });
+        close(); QL.toast(`Copied ${copies.length} questions to the bank. Each is Medium; change the difficulty in the bank.`);
+      } catch (e) {
+        msg.textContent = (e.data && e.data.errors) ? e.data.errors.join(' · ') : (e.message || 'Could not copy.');
+        go.disabled = false;
+      }
+    };
+    ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    ov.append(h('div', { class: 'card stack qb-modal-box' },
+      h('h3', { class: 'card-h' }, 'Copy to a question bank'),
+      h('p', { class: 'muted small', style: 'margin:0' }, `Each question is copied with the category "${quizTitle}" and the difficulty Medium.`),
+      h('label', null, 'Question bank', sel),
+      msg,
+      h('div', { class: 'row' }, h('button', { onclick: close }, 'Cancel'), go)));
+    document.body.append(ov);
+  }
+
+  // ---- Launch: the settings for this bank's test
+  function drawRow(category = '', count = 5, difficulty = 'medium') {
+    const d = document.createElement('div');
+    d.className = 'qrow';
+    d.innerHTML = `<input type="text" class="d-cat" list="cat-list" placeholder="Category" value="${esc(category)}">
+      <select class="d-lvl"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select>
+      <input class="d-count" type="number" min="1" max="100" value="${count}" aria-label="Number of questions">
+      <button class="d-x">Remove</button>`;
+    d.querySelector('.d-lvl').value = ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium';
+    d.querySelector('.d-x').onclick = () => d.remove();
+    return d;
+  }
+  function resetDraw(rows = [{}]) {
+    const box = document.getElementById('draw-rows'); box.innerHTML = '';
+    rows.forEach((r) => box.append(drawRow(r.category || '', r.count || 5, r.difficulty)));
+  }
+  async function loadGroups(selected = []) {
+    try { groups = await qapi('/api/groups'); } catch (e) { groups = []; }
+    const box = document.getElementById('t-groups');
+    box.innerHTML = groups.length
+      ? groups.map((g) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:4px 14px 4px 0"><input type="checkbox" class="t-grp" value="${esc(g.id)}" ${selected.includes(g.id) ? 'checked' : ''}> ${esc(g.name)} <span class="muted small">(${g.count})</span></label>`).join('')
+      : 'No groups yet. Create one on the Groups page, or leave this empty for anyone.';
+  }
+  function openLaunch(id) {
+    const b = findBank(id); if (!b) return;
+    bankId = id;
+    launchTest = testForBank(id);
+    document.getElementById('launch-name').textContent = b.name;
+    document.getElementById('t-form-h').textContent = launchTest ? 'Launch settings' : 'Launch this bank';
+    document.getElementById('t-create').textContent = launchTest ? 'Save settings' : 'Create test and get link';
+    document.getElementById('t-title').value = launchTest ? launchTest.title : b.name;
+    const untimed = !!launchTest && launchTest.seconds === 0;
+    document.getElementById('t-sec').value = launchTest && !untimed ? launchTest.seconds : 30;
+    document.getElementById('t-untimed').checked = untimed;
+    document.getElementById('t-sec').disabled = untimed;
+    document.getElementById('t-untimed').onchange = (e) => { document.getElementById('t-sec').disabled = e.target.checked; };
+    const tm = launchTest ? launchTest.totalMinutes || 0 : 0;
+    document.getElementById('t-total-on').checked = tm > 0;
+    document.getElementById('t-total').value = tm > 0 ? tm : 20;
+    document.getElementById('t-total-row').hidden = !(tm > 0);
+    document.getElementById('t-total-on').onchange = (e) => { document.getElementById('t-total-row').hidden = !e.target.checked; };
+    document.getElementById('t-open-at').value = launchTest ? toLocal(launchTest.opensAt) : '';
+    document.getElementById('t-close-at').value = launchTest ? toLocal(launchTest.closesAt) : '';
+    document.getElementById('t-open').checked = launchTest ? !!launchTest.open : true;
+    resetDraw(launchTest ? launchTest.draw : [{}]);
+    document.getElementById('t-msg').textContent = '';
+    document.getElementById('t-copy').disabled = !launchTest;
+    setView('launch');
+    loadGroups(launchTest ? launchTest.groupIds || [] : []);
+  }
+  async function saveLaunch() {
+    const msg = document.getElementById('t-msg');
+    msg.className = 'qb-err'; msg.textContent = '';
+    if (!bankId) { msg.textContent = 'Open a question bank first.'; return; }
+    const draw = [...document.querySelectorAll('#draw-rows .qrow')].map((r) => ({
+      category: r.querySelector('.d-cat').value.trim(), difficulty: r.querySelector('.d-lvl').value, count: Number(r.querySelector('.d-count').value),
+    }));
+    const wantOpen = document.getElementById('t-open').checked;
+    const body = {
+      title: document.getElementById('t-title').value.trim(), seconds: document.getElementById('t-untimed').checked ? 0 : Number(document.getElementById('t-sec').value), draw,
+      totalMinutes: document.getElementById('t-total-on').checked ? Math.max(1, Math.round(Number(document.getElementById('t-total').value) || 0)) : 0,
+      opensAt: toMs(document.getElementById('t-open-at').value), closesAt: toMs(document.getElementById('t-close-at').value),
+      groupIds: [...document.querySelectorAll('.t-grp:checked')].map((x) => x.value),
+    };
+    try {
+      const wasNew = !launchTest;
+      if (launchTest) await qapi(`/api/qbank/tests/${launchTest.id}/update`, { method: 'POST', body });
+      else await qapi('/api/qbank/tests', { method: 'POST', body: { ...body, bank: bankId } });
+      await refreshBankList();
+      launchTest = testForBank(bankId);
+      if (launchTest && launchTest.open !== wantOpen) {
+        await qapi(`/api/qbank/tests/${launchTest.id}/open`, { method: 'POST', body: { open: wantOpen } });
+        await refreshBankList();
+        launchTest = testForBank(bankId);
+      }
+      document.getElementById('t-form-h').textContent = 'Launch settings';
+      document.getElementById('t-create').textContent = 'Save settings';
+      document.getElementById('t-copy').disabled = !launchTest;
+      msg.className = 'qb-ok'; msg.textContent = wasNew ? 'Test created. Copy the link to share it.' : 'Saved.';
+    } catch (e) { msg.textContent = e.message; }
+  }
+  async function copyLinkFor(id) {
+    const t = testForBank(id);
+    if (!t) return QL.toast('Launch this bank first to get its link.');
+    const link = linkFor(t);
+    // The same labelled link as a live game: Join: <title> (code <CODE>), pasted as a clickable link.
+    const ok = await QL.copyLink(link, `Join: ${t.title || 'Test'} (code ${t.code})`);
+    QL.toast(ok ? 'Link copied.' : link);
+  }
+
+  function qbInit() {
+    editorTarget = 'bank'; editorErrors = []; shuffleDraft = null; moveLiveFor = null;
+    setView('list');
+    document.getElementById('bank-add').onclick = addBank;
+    document.getElementById('bank-new').onkeydown = (e) => { if (e.key === 'Enter') addBank(); };
+    document.getElementById('bank-list').onclick = (e) => {
+      const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
+      const id = b.dataset.id;
+      if (b.dataset.act === 'edit') openBank(id);
+      else if (b.dataset.act === 'launch') openLaunch(id);
+      else if (b.dataset.act === 'link') copyLinkFor(id);
+      else if (b.dataset.act === 'export') exportBank(id);
+      else if (b.dataset.act === 'assign') { const bk = findBank(id); if (bk) assignDialog({ what: `the bank "${bk.name}"`, owner: bk.owner, current: bk.assignedTo || [],
+        note: 'Ticked hosts can launch this bank’s Knowledge Test, change its test settings, copy its link and see its results. Only the owner and the admin can edit the questions or delete results.',
+        save: (hosts) => qapi(`/api/qbank/banks/${encodeURIComponent(id)}/assign`, { method: 'POST', body: { hosts } }), done: refreshBankList }); }
+    };
+    document.getElementById('edit-back').onclick = closeBankEdit;
+    document.getElementById('edit-rename').onclick = renameBank;
+    document.getElementById('edit-export').onclick = () => exportBank(bankId);
+    document.getElementById('edit-xl-tpl').onclick = () => QXlsx.downloadTemplate('bank');
+    document.getElementById('edit-xl-up').onclick = () => { sheetKind = 'bank'; sheetInput.click(); };
+    document.getElementById('edit-del').onclick = deleteBank;
+    document.getElementById('launch-back').onclick = () => { setView('list'); refreshBankList(); };
+    document.getElementById('launch-back2').onclick = () => { setView('list'); refreshBankList(); };
+    document.getElementById('draw-add').onclick = () => document.getElementById('draw-rows').append(drawRow('', 5));
+    document.getElementById('t-create').onclick = saveLaunch;
+    document.getElementById('t-copy').onclick = () => copyLinkFor(bankId);
+    loadGroups([]);
+    refreshBankList();
+  }
+
+ // ------------------------------------------------ start
+  (async () => {
+    ctx = await QL.teams;
+    if (!meetingId && ctx && ctx.meeting && ctx.meeting.id) meetingId = ctx.meeting.id;
+    try {
+      const r = await fetch('/api/auth/me');
+      if (r.ok) me = await r.json();
+    } catch {}
+    if (!me) return showLogin();
+    const room = (param('room') || '').toUpperCase();
+    if (room && store.get(`ql:host:${room}`)) return goLive(room);
+    const view = param('view');
+    if (view === 'qbank') showQbank();
+    else if (view === 'contests') showContests();
+    else if (view === 'dashboard') showDashboard();
+    else showHome();
+  })();
+})();

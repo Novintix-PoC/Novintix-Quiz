@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Join the Quiz</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .ai-fb { text-align: left; color: #1d2a33; }
+    .ai-fb:empty { display: none; }
+    .play { max-width: 620px; margin: 0 auto; padding: 16px 16px 40px; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; font-weight: 600; }
+    .qtext { font-size: 1.3rem; font-weight: 700; margin: 10px 0 14px; }
+    .hero { text-align: center; padding: 36px 18px; }
+    .hero .emoji { font-size: 3.2rem; line-height: 1; }
+    .hero h2 { font-size: 1.6rem; margin-top: 12px; }
+    .count { font-size: 3.5rem; font-weight: 800; color: var(--accent); }
+    .result.good { background: var(--good-soft); border-color: var(--good); }
+    .result.bad { background: var(--bad-soft); border-color: var(--bad); }
+    .pts { font-size: 2rem; font-weight: 800; }
+    .tf { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .tf .opt { justify-content: center; font-size: 1.3rem; min-height: 110px; }
+    .codein { text-transform: uppercase; letter-spacing: .25em; font-weight: 700; text-align: center; font-size: 1.3rem; }
+    .opt.picked { outline-width: 4px; outline-offset: 3px; } /* colours and the ✓ come from styles.css */
+    /* .opt .tick (the round or square mark with a ✓) is styled in styles.css */
+
+    /* answer screen: phones stack (scrolling is fine there); laptops and desktops split and fit one screen */
+    .qsplit { display: grid; gap: 12px; }
+    .qleft, .qright { min-width: 0; margin: 0; }
+    .qright > .stack { gap: 12px; }
+    .qsplit .opts { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .qsplit .opt { min-height: 64px; padding: 10px 12px; font-size: 1rem; }
+    @media (min-width: 900px) {
+      main.play:has(.qsplit) { max-width: 1200px; padding-bottom: 16px; }
+      main.play:has(.lobby-wrap) { max-width: 1100px; }
+      .qsplit { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); height: calc(100dvh - 150px); min-height: 440px; }
+      .qsplit > .card { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+      .qright > .stack { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .qright .opts { flex: 1; grid-auto-rows: minmax(64px, 1fr); }
+      .qright .opt { min-height: 0; }
+      .qright .matchrow { flex-wrap: wrap; }
+      .qleft .qimg { max-height: calc(100dvh - 330px); width: auto; max-width: 100%; object-fit: contain; margin: 0 0 12px; }
+      .qright .picture { max-height: calc(100dvh - 250px); max-width: 100%; width: auto; margin: 0 auto; }
+      .qleft .qtext { font-size: 1.35rem; }
+    }
+
+    /* Player screens: a softer, card-based look. Scoped to body.player so the host and board pages are unchanged. */
+    @keyframes p-pulse { 0% { box-shadow: 0 0 0 0 rgba(19,161,14,.55); } 70% { box-shadow: 0 0 0 10px rgba(19,161,14,0); } 100% { box-shadow: 0 0 0 0 rgba(19,161,14,0); } }
+    body.player { min-height: 100dvh; background: radial-gradient(900px 380px at 50% -160px, var(--accent-soft), transparent 70%), var(--bg); }
+    body.player .play { padding: 18px 16px 48px; }
+    .play.wide { max-width: 1600px; }
+    body.player .brand { box-shadow: 0 2px 12px rgba(3,60,89,.08); }
+    body.player .card { border-radius: 18px; border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(20,20,40,.05), 0 12px 32px rgba(3,60,89,.08); }
+    body.player .top { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; box-shadow: var(--shadow); margin-bottom: 16px; }
+    body.player .top > span:first-child { font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+
+    /* Join and practice sign-in */
+    body.player form.card { border-top: 5px solid var(--accent); padding: 26px 22px; }
+    body.player h1.center { font-size: 1.7rem; margin-bottom: 4px; }
+    body.player .codein { font-size: 1.9rem; padding: 14px; letter-spacing: .32em; border-radius: 14px; }
+
+    /* Waiting lobby */
+    body.player .lobby-status { background: linear-gradient(180deg, var(--accent-soft), var(--surface)); padding: 18px 16px; }
+    body.player .lobby-status .lobby-hi { display: inline-flex; align-items: center; gap: 8px; font-size: 1.2rem; }
+    body.player .lobby-status .lobby-hi::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--good); animation: p-pulse 1.8s infinite; }
+    body.player .lobby-count { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    body.player .lobby-count .muted { color: var(--accent-ink); opacity: .85; }
+    body.player .lobby-count .bigcount { color: var(--accent-ink); }
+    body.player .lobby-demos, body.player .lobby-text, body.player .lobby-rules { border-radius: 18px; }
+    body.player .sect { font-size: 1rem; letter-spacing: .01em; }
+
+    /* Question screen */
+    body.player .qtext { font-size: 1.4rem; line-height: 1.3; font-weight: 700; }
+    body.player .timer { height: 14px; background: var(--surface-2); }
+    body.player .opts { gap: 12px; }
+    body.player .opt { border-radius: 16px; min-height: 80px; font-weight: 600; box-shadow: 0 5px 0 rgba(0,0,0,.14); transition: transform .08s ease, box-shadow .08s ease, filter .15s; }
+    body.player .opt:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 1px 0 rgba(0,0,0,.14); }
+    body.player .opt .shape { width: 2.3rem; height: 2.3rem; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+    body.player .tf .opt { min-height: 130px; }
+    body.player .qsplit .opt { min-height: 68px; }
+
+    /* Desktop question: question centred in its panel, answer tiles kept to a sensible height */
+    @media (min-width: 900px) {
+      body.player .qsplit { align-items: start; height: auto; min-height: 0; }
+      body.player .qsplit > .card { height: auto; }
+      body.player .qright .opts { flex: 0 0 auto; grid-auto-rows: minmax(70px, 96px); align-content: start; }
+    }
+    /* Answer feedback and reveal */
+    body.player .result { border-radius: 18px; padding: 22px; text-align: center; }
+    body.player .result.good { background: var(--good-soft); }
+    body.player .result.bad { background: var(--bad-soft); }
+    body.player .pts { font-size: 2.2rem; }
+    body.player .bar .track { height: 30px; border-radius: 10px; }
+    body.player .bar .fill { border-radius: 10px; }
+
+    /* Leaderboard */
+    body.player .lb li { border-radius: 14px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); }
+    body.player .lb li.me { background: var(--accent-soft); border-color: var(--accent); outline: 0; }
+    body.player .lb .rk { width: 34px; height: 34px; border-radius: 50%; background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center; justify-self: center; }
+    body.player .lb .rk[data-r="1"] { background: #fff1c2; color: #2A2A2A; }
+    body.player .lb .rk[data-r="2"] { background: #e8ecf2; color: #2A2A2A; }
+    body.player .lb .rk[data-r="3"] { background: #f6e0cc; color: #2A2A2A; }
+    body.player .hero .emoji { font-size: 3.6rem; }
+    body.player .hero h2 { font-size: 1.7rem; }
+    body.player .count { font-size: 4rem; }
+
+    /* Answer emoji: animated by result. Off for people who ask for reduced motion. */
+    @keyframes r-pop { 0% { transform: scale(.3) rotate(-12deg); opacity: 0; } 60% { transform: scale(1.22) rotate(6deg); opacity: 1; } 100% { transform: scale(1) rotate(0); } }
+    @keyframes r-bounce { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-14px) scale(1.06); } 55% { transform: translateY(0); } 75% { transform: translateY(-5px); } }
+    @keyframes r-wobble { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(-14deg); } 30% { transform: rotate(12deg); } 45% { transform: rotate(-9deg); } 60% { transform: rotate(6deg); } 75% { transform: rotate(-3deg); } }
+    @keyframes r-sway { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+    body.player .emoji.react { display: inline-block; transform-origin: 50% 80%; }
+    body.player .react-right { animation: r-pop .5s ease-out both, r-bounce 1.6s .5s ease-in-out 2; }
+    body.player .react-part { animation: r-pop .45s ease-out both; }
+    body.player .react-wrong { animation: r-pop .35s ease-out both, r-wobble 1s .35s ease-in-out 1; }
+    body.player .react-none { animation: r-sway 2.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) { body.player .emoji.react { animation: none !important; } }
+      /* Avatar picker in the waiting lobby */
+    body.player .avatar-card { display: grid; gap: 12px; }
+    body.player .avatar-head { display: grid; gap: 2px; }
+    body.player .av-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 8px; }
+    body.player .av-opt { aspect-ratio: 1; font-size: 1.9rem; line-height: 1; display: grid; place-items: center; border-radius: 14px; border: 2px solid var(--line); background: var(--surface); cursor: pointer; transition: transform .15s ease, border-color .15s ease, background .15s ease; padding: 0; }
+    body.player .av-opt:hover { transform: translateY(-2px); }
+    body.player .av-opt:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    body.player .av-opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent) inset; }
+    @media (prefers-reduced-motion: reduce) { body.player .av-opt { transition: none; } }
+    /* Avatar pop-up */
+    body.player .avatar-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    body.player .avatar-now { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-size: 2rem; background: var(--accent-soft); border: 2px solid var(--line); }
+    body.player .av-scrim { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); display: grid; place-items: center; padding: 16px; z-index: 100; }
+    body.player .av-dialog { background: var(--surface); border-radius: 18px; padding: 18px; width: min(560px, 100%); max-height: 90vh; overflow: auto; box-shadow: var(--shadow); display: grid; gap: 14px; }
+    body.player .av-dhead { display: flex; align-items: center; justify-content: space-between; }
+    body.player .av-dhead h3 { margin: 0; font-size: 1.15rem; }
+    body.player .av-x { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 1rem; line-height: 1; cursor: pointer; }
+    body.player .av-x:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    body.player .av-dfoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    body.player .av-dfoot button:disabled { opacity: .5; cursor: not-allowed; }
+    /* Question-bank test screens (qbank-play.js) */
+    .qt-bare { background: none; border: 0; padding: 0; }
+    .qt-lobby-status { border: 1px solid var(--line); border-radius: 18px; padding: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(20,20,40,.05), 0 12px 32px rgba(3,60,89,.08); }
+    .qt-panel { margin-top: 14px; border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; background: var(--surface); }
+    .qt-howto { padding: 10px 0; border-top: 1px solid var(--line); }
+    .qt-howto:first-of-type { border-top: 0; }
+    .qt-muted { color: var(--muted); }
+    .qt-err { color: var(--bad); min-height: 1.2em; }
+</style>
+</head>
+<body class="player">
+  <header class="brand"><img src="/brand/novintix-logo.png" alt="Novintix" height="34"></header>
+  <main class="play" id="app"></main>
+  <script src="/rt.js"></script>
+  <script src="/common.js"></script>
+  <script src="/qbank-play.js"></script>
+  <script src="/contest-play.js"></script>
+  <script src="/race.js"></script>
+  <script src="/play.js"></script>
+</body>
+</html>
