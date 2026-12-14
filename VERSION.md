@@ -4,15 +4,28 @@ Every deployed build gets an entry here. The live version is shown in the corner
 (from `public/version.json`), so you can check what is running.
 
 ## How to check what is live
-- Open any page of the site and read the bottom-right corner: "Live build <version>".
+- Open `/host` and read the bottom-right footer: "Live build <version>".
 - Compare it with the newest entry below. If they differ, the newest build is not deployed yet.
 
 ## How to record a new build
 1. Update `public/version.json` (version = date-time IST, built = the same time in words, summary).
 2. Add an entry below with the same version, the changes, and the checks you ran.
-3. Build the zip and deploy it with `Deploy to Cloudflare.bat`. Then check the corner label on the live site.
+3. Commit and push to `main` so GitHub Actions deploys the build to Azure App Service, then verify the version label on the live site.
 
 ---
+
+## 2026.12.14-1717 — current benchmark (live on Azure App Service)
+
+Migrated from Cloudflare Workers / Durable Objects to **Azure App Service (Node.js 24 LTS)** with **Microsoft Entra ID** authentication and **MongoDB Atlas** storage
+- **Hosting & Real-Time Engine (`server.js`, `src/worker.js`):** Ported the Durable Object `Hub` to an Express + `ws` server on Azure App Service with `trust proxy`, HSTS/CSP security headers (allowing Microsoft Teams stage embedding), and WebSocket origin verification.
+- **Microsoft Entra ID SSO (`src/auth.js`, `public/host.js`, `public/play.js`, `public/index.html`):** Replaced static `HOST_PIN` and password accounts with single-tenant Entra ID Authorization Code + PKCE sign-in. Verifies the organization's `tid` claim, blocks external B2B guests (`#EXT#`), regenerates sessions on login, and enforces verified organizational name and email server-side across all live games, Knowledge Tests, Self Assessments, and Crossroads checks.
+- **Role Management (`server.js`, `public/host.js`):** Admin users grant or revoke `admin` and `host` roles by organizational email in **Manage hosts** (synced to MongoDB `roles` and checked live on every API and WebSocket call).
+- **MongoDB Atlas & Persistent Media (`src/db.js`, `src/mongo-store.js`):** Replaced Durable Object SQLite storage with a prefix-routed MongoDB adapter storing flattened documents in dedicated collections (`quizzes`, `results`, `attempts`, `groups`, `questionBanks`, `crossroads`, `dashboards`, `roles`, `sessions`, `kv_store`) under the `quiz_live` database. Uploaded images and audio tracks persist on App Service disk (`/home/uploads`).
+- **AI Insights & Feedback:** Uses built-in rule-based report generation automatically when no external AI binding is configured.
+- **CI/CD (`.github/workflows/main_quiz-live.yml`):** GitHub Actions runs `npm ci --omit=dev`, bundles production dependencies into `release.zip`, and deploys to Azure App Service on pushes to `main`.
+
+Checks
+- Local and Azure App Service verification: `/api/health` returns `200 ok`, unauthenticated requests redirect to Microsoft Entra ID login, legacy password endpoints return `410 Gone`, live WebSocket quiz gameplay syncs across host/player/board screens, and completed game results save into `quiz_live.results` in MongoDB Atlas.
 
 ## 2026.11.30-1830 — current benchmark (built locally, not deployed)
 
