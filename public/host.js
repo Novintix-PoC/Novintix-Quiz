@@ -181,7 +181,8 @@ let shuffleDraft = null;
       admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
       admin ? menuItem(current, 'notify', 'Teams alerts', '🔔', showNotify) : null,
       h('div', { class: 'menu-sec' }, 'Account'),
-      menuItem(current, 'myrequests', me && me.limited ? 'My access and requests' : 'Request to host', admin ? '📝' : '🙋', () => showMyRequests()),
+      // Only for hosts whose access is for a time (to ask for more time). The admin and hosts with full access do not need it.
+      me && me.limited && !admin ? menuItem(current, 'myrequests', 'My access and requests', '🙋', () => showMyRequests()) : null,
       me && me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
       out('Sign out')];
   }
@@ -249,7 +250,12 @@ let shuffleDraft = null;
   // Requests to host a contest, and time-limited access (their screens are in host-requests.js).
   let hostReqUi = null;
   const getHostReq = () => (hostReqUi = hostReqUi || window.QLHostReq.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, getMe: () => me, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
-  async function showMyRequests(open) { try { if (!me) me = await api('GET', '/api/auth/me'); } catch { return; } getHostReq().mine({ open }); }
+  async function showMyRequests(open) {
+    try { if (!me) me = await api('GET', '/api/auth/me'); } catch { return; }
+    // The admin and hosts with full access already host: the request form is for people without access, or with access for a time.
+    if (me.role === 'admin' || (me.role === 'host' && !me.limited)) { QL.toast('You already have hosting access.'); history.replaceState(null, '', '/host'); return showHome(); }
+    getHostReq().mine({ open });
+  }
   function showHostRequests() { getHostReq().admin(); }
   // L&D courses (their screens are in ld.js).
   let ldUi = null;
@@ -364,7 +370,7 @@ let shuffleDraft = null;
       h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, tEmail, tName, h('button', { type: 'submit' }, 'Sign in as this person'))) : null;
     const requesting = purpose === 'request' || wantsRequest();
     // Soft shapes behind the sign-in page (removed once signed in).
-    if (!document.querySelector('body > .v2-shapes')) document.body.prepend(h('div', { class: 'v2-shapes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')));
+    if (!document.querySelector('body > .v2-shapes')) document.body.prepend(h('div', { class: 'v2-shapes', 'aria-hidden': 'true' }, ...Array.from({ length: 12 }, () => h('i'))));
     const intro = h('div', { class: 'login-intro' },
       h('span', { class: 'kicker' }, 'Novintix · Quiz Live'),
       h('h1', null, setup ? 'Set up Quiz Live' : requesting ? 'Host a contest for your team' : 'Welcome back'),

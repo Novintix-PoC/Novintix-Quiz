@@ -346,12 +346,12 @@ window.QL.demo = function (type) {
     return c.toDataURL('image/png');
   }
   function mount() {
-    // Soft shapes drifting slowly behind every page (the big-screen board draws its own).
+    // Shapes drifting behind every page (the big-screen board draws its own).
     if (!document.querySelector('body > .v2-shapes') && !document.querySelector('body > .board')) {
       const shapes = document.createElement('div');
       shapes.className = 'v2-shapes';
       shapes.setAttribute('aria-hidden', 'true');
-      shapes.innerHTML = '<i></i><i></i><i></i><i></i>';
+      shapes.innerHTML = '<i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>';
       document.body.prepend(shapes);
     }
     const wm = document.createElement('div');

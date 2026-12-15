@@ -14,7 +14,52 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.15-2045 — current benchmark (built locally, not deployed)
+## 2026.12.15-2340 — current benchmark (built locally, not deployed)
+
+Background: rounded triangles and bigger shapes
+- **Two rounded triangles added**, one soft yellow and one soft blue, so there are now 12 shapes.
+  - Their colour follows the light or dark theme, like the other shapes.
+- **The shapes added in 2026.12.15-2330 are bigger:**
+  - rings 160 and 200 px (were 96 and 150)
+  - dots 60 and 42 px (were 26 and 18)
+  - rounded square 120 px (was 64)
+  - pill 260 by 76 px (was 170 by 48)
+- **Phones show 7 shapes,** with the ring and one triangle smaller.
+- **Same speed as 2026.12.15-2330.** "Reduce motion" still stops them.
+- **Includes everything in 2026.12.15-2330.**
+
+Checks
+- **All checks pass again:** 31, 30, 13, 24, 8, 10 and 7.
+- **In a browser:** 12 shapes on the home page and the host sign-in page. No sideways scrolling on a phone, text stays readable, and there are no page errors.
+
+## 2026.12.15-2330 — built locally, not deployed (replaced by the build above before deploying)
+
+A livelier background
+- **The floating shapes behind the pages went from 4 to 10.** There are soft blocks, two rings, small dots (one in brand orange) and a pill shape.
+- **They move in about 4 to 14 seconds instead of 18 to 30.** Their paths are longer and they turn as they go, so the movement can actually be seen. Each starts at a different point, so they never move together.
+- **Phones show 6 of them** so small screens stay calm.
+- **Anyone who has "reduce motion" turned on** in Windows, Mac or their phone still sees them standing still.
+- **Includes everything in 2026.12.15-2315.**
+
+Checks
+- **All checks pass again:** 31, 30, 13, 24, 8, 10 and 7.
+- **In a browser:** 10 shapes on the home page and the host sign-in page, measured moving within 1.5 seconds. Text stays readable, and there are no page errors.
+
+## 2026.12.15-2315 — built locally, not deployed (replaced by the build above before deploying)
+
+Request to host only for the people who need it
+- **The admin and hosts with full access no longer see "Request to host"** in the menu. Opening the /request link takes them to their quizzes with "You already have hosting access."
+- **People who still see it:**
+  - Hosts whose access is for a time see "My access and requests", to ask for more time.
+  - People signed in without hosting access see "My requests".
+  - Visitors who are not signed in still get the public request page.
+- **Includes everything in 2026.12.15-2045:** Tell people in Teams, My results, Teams alerts, and the data import removed.
+
+Checks
+- **All checks pass:** sign-in and roles 31, My results and alerts 30, browser 13, Teams messages 24, pictures 8, requests and L&D 10, alert cards 7.
+- **In a browser:** the admin and a full host have no request item, and /request sends them home. A member gets the form.
+
+## 2026.12.15-2045 — built locally, not deployed (replaced by the build above before deploying)
 
 Tell people in Teams when a quiz opens
 - **"📣 Tell people in Teams"** button. It is in the battle lobby bar, next to "Copy self-assessment link" on a quiz with Self Assessment on, and as "📣 Teams" on a launched Knowledge Test.
