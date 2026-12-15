@@ -7,7 +7,10 @@
   // 10 characters: a question-bank test (CODE). 8 characters: a self assessment quiz (lowercase link code).
   // Both are self-paced: the attempt runs in qbank-play.js, and the waiting lobby is this page's own lobby (QLSoloLobby below).
   // 7 characters: a contest (contest-play.js draws all its screens).
-  const soloEntry = entryCode.length === 10 ? { key: entryCode.toUpperCase(), mode: 'test' }
+  // ?ld=<32 characters>: a try of an L&D course's module quiz or final test (the person is already known).
+  const ldKey = (QL.param('ld') || '').trim().toLowerCase();
+  const soloEntry = /^[a-f0-9]{32}$/.test(ldKey) ? { key: ldKey, mode: 'course' }
+    : entryCode.length === 10 ? { key: entryCode.toUpperCase(), mode: 'test' }
     : entryCode.length === 8 ? { key: entryCode.toLowerCase(), mode: 'self' }
     : entryCode.length === 7 ? { key: entryCode.toUpperCase(), mode: 'contest' } : null;
   const socket = io({ autoConnect: false });
@@ -36,7 +39,17 @@
   let screenKey = '';
   let kicked = false;
   let email = store.get('ql:email') || '';
-  let authUser = null; // verified Microsoft Entra ID user from /api/me
+  // Signed in with Microsoft: the name and email come from the sign-in and cannot be changed here.
+  let verified = null;
+  const lockIdentity = () => {
+    if (!verified) return;
+    for (const [id, v] of [['name', name], ['email', email]]) { const el = document.getElementById(id); if (el) { el.value = v; el.readOnly = true; el.setAttribute('aria-readonly', 'true'); el.title = 'From your Microsoft sign-in'; } }
+    const em = document.getElementById('email');
+    if (em && !document.getElementById('ms-note')) em.parentNode.after(QL.h('p', { id: 'ms-note', class: 'muted small center', style: 'margin:0' }, `Signed in with Microsoft as ${verified.email}`));
+  };
+  fetch('/api/me', { cache: 'no-store' }).then((r) => r.json()).then((d) => {
+    if (d && d.authenticated && d.user) { verified = d.user; name = String(d.user.name || '').slice(0, 24); email = d.user.email; lockIdentity(); }
+  }).catch(() => {});
   const pidKey = () => `ql:pid:${code}`;
   function join() {
     if (!code) return;
@@ -176,49 +189,8 @@
   // The Join the quiz page. A live game asks for the game code. A self-paced quiz or test (solo) has its code in the link,
   // so the same page shows the code filled in and locked, and onSubmit gets the name and email.
   function joinScreen(solo) {
-    if (authUser) {
-      email = authUser.email;
-      if (!name) name = authUser.name;
-    }
-
-    const returnTo = encodeURIComponent(location.pathname + location.search);
-    const loginUrl = `/auth/login?returnTo=${returnTo}`;
-
-    // Employees who are not signed in yet
-    if (!authUser) {
-      const codeInput = solo
-        ? h('input', { type: 'text', id: 'code', class: 'codein', value: solo.code, readonly: true, 'aria-readonly': 'true' })
-        : h('input', { type: 'text', id: 'code', class: 'codein', maxlength: 6, value: code, placeholder: 'CODE', autocomplete: 'off', oninput: (e) => { code = e.target.value.toUpperCase().trim(); } });
-
-      const goMicrosoft = () => {
-        const target = !solo && code ? `/play?code=${encodeURIComponent(code)}` : (location.pathname + location.search);
-        location.href = `/auth/login?returnTo=${encodeURIComponent(target)}`;
-      };
-
-      const extNameIn = h('input', { type: 'text', maxlength: 24, value: name, placeholder: 'Your name', oninput: (e) => (name = e.target.value) });
-      const extEmailIn = h('input', { type: 'email', maxlength: 120, value: email, placeholder: 'your.email@example.com', inputmode: 'email', oninput: (e) => (email = e.target.value) });
-
-      return h('div', { style: 'padding-top:6vh' },
-        h('div', { class: 'card stack' },
-          h('h1', { class: 'center' }, kicked && !solo ? 'You were removed' : 'Join the quiz'),
-          kicked && !solo ? h('p', { class: 'muted center' }, 'The host removed you from this game.') : null,
-          h('div', null, h('label', { for: 'code' }, 'Game code'), codeInput),
-          solo && solo.note ? h('p', { class: 'muted small center' }, solo.note) : null,
-          h('p', { class: 'muted small center', style: 'margin:0' }, 'Sign in with your Novintix Microsoft account to verify your identity.'),
-          h('button', { type: 'button', class: 'primary big full', onclick: goMicrosoft }, 'Sign in with Microsoft'),
-          // Keep external candidate access available for group-restricted solo tests
-          solo ? h('details', { style: 'margin-top:8px' },
-            h('summary', { class: 'muted small', style: 'cursor:pointer;text-align:center' }, 'External candidate without a Novintix account?'),
-            h('form', { class: 'stack', style: 'margin-top:12px', onsubmit: (e) => { e.preventDefault(); solo.onSubmit(name.trim(), email.trim()); } },
-              h('div', null, h('label', null, 'Your name'), extNameIn),
-              h('div', null, h('label', null, 'Invited email'), extEmailIn),
-              solo.error ? h('p', { class: 'err' }, solo.error) : null,
-              h('button', { class: 'big full', type: 'submit', disabled: !!solo.busy }, solo.busy ? 'Joining…' : 'Continue as guest'))) : null));
-    }
-
-    // Signed in with Microsoft Entra ID: verified email is locked, one-click join
-    const nameIn = h('input', { type: 'text', id: 'name', maxlength: 24, value: authUser.name, readonly: true, 'aria-readonly': 'true', style: 'opacity:.8;background:var(--surface-2)' });
-    const emailIn = h('input', { type: 'email', id: 'email', maxlength: 120, value: authUser.email, readonly: true, 'aria-readonly': 'true', style: 'opacity:.8;background:var(--surface-2)' });
+    const nameIn = h('input', { type: 'text', id: 'name', maxlength: 24, value: name, placeholder: 'Your name', autocomplete: 'nickname', oninput: (e) => (name = e.target.value) });
+    const emailIn = h('input', { type: 'email', id: 'email', maxlength: 120, value: email, placeholder: 'name@novintix.com', autocomplete: 'email', inputmode: 'email', oninput: (e) => (email = e.target.value) });
     const codeIn = solo
       ? h('input', { type: 'text', id: 'code', class: 'codein', value: solo.code, readonly: true, 'aria-readonly': 'true' })
       : h('input', { type: 'text', id: 'code', class: 'codein', maxlength: 6, value: code, placeholder: 'CODE', autocomplete: 'off', oninput: (e) => (code = e.target.value.toUpperCase().trim()) });
@@ -227,14 +199,13 @@
     const form = h('form', { class: 'card stack', onsubmit: (e) => { e.preventDefault(); if (solo) solo.onSubmit(name.trim(), email.trim()); else join(); } },
       h('h1', { class: 'center' }, kicked && !solo ? 'You were removed' : 'Join the quiz'),
       kicked && !solo ? h('p', { class: 'muted center' }, 'The host removed you from this game.') : null,
-      h('p', { class: 'muted small center', style: 'margin:0' }, `✓ Verified via Microsoft · `, h('a', { href: '/auth/logout' }, 'Switch account')),
       h('div', null, h('label', { for: 'code' }, 'Game code'), codeIn),
-      h('div', null, h('label', { for: 'name' }, 'Display name'), nameIn),
-      h('div', null, h('label', { for: 'email' }, 'Work email (verified)'), emailIn),
+      h('div', null, h('label', { for: 'name' }, 'Your name'), nameIn),
+      h('div', null, h('label', { for: 'email' }, 'Your work email'), emailIn),
       solo && solo.note ? h('p', { class: 'muted small center' }, solo.note) : null,
       error ? h('p', { class: 'err' }, error) : null,
       h('button', { class: 'primary big full', type: 'submit', disabled: busy }, busy ? 'Joining…' : 'Join'));
-    setTimeout(() => (solo || code ? nameIn : codeIn).focus(), 0);
+    setTimeout(() => { lockIdentity(); if (!verified) (solo || code ? nameIn : codeIn).focus(); }, 0);
     return h('div', { style: 'padding-top:6vh' }, form);
   }
   // The self-paced player (qbank-play.js) shows the Join the quiz page through this, so it looks the same as a live game.
@@ -836,25 +807,12 @@
   setInterval(() => render(), 150);
 
   // ------------------------------------------------ start
-  // ------------------------------------------------ start
   (async () => {
-    try {
-      const r = await fetch('/api/me');
-      const d = await r.json().catch(() => ({}));
-      if (d && d.authenticated && d.user) {
-        authUser = d.user;
-        email = authUser.email;
-        if (!name) name = authUser.name;
-        store.set('ql:email', email);
-        store.set('ql:name', name);
-      }
-    } catch {}
-
     if (soloEntry && soloEntry.mode === 'contest') { window.contestRun(soloEntry.key); return; }
     if (soloEntry) { window.qbankRun(soloEntry.key, soloEntry.mode); return; }
     const ctx = await QL.teams;
-    if (ctx && !param('name') && !store.get('ql:name') && !name) name = QL.teamsName(ctx);
+    if (ctx && !param('name') && !store.get('ql:name')) name = QL.teamsName(ctx);
     render(true);
-    if (authUser && code && name && email && (param('name') || store.get(pidKey()))) join();
+    if (code && name && email && (param('name') || store.get(pidKey()))) join();
   })();
 })();

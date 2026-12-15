@@ -1,0 +1,59 @@
+/* Quiz Live — shared look for every printable page: player reports, the host's quiz report, Crossroads reports,
+   team insights, dashboards and certificates. Loaded after each page's own styles, so it sets the brand fonts,
+   the header band and the finishing touches. Prints in colour (A4). */
+@font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url(/fonts/inter-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url(/fonts/inter-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600; font-display: swap; src: url(/fonts/inter-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 700; font-display: swap; src: url(/fonts/inter-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "Space Grotesk"; font-weight: 500; font-display: swap; src: url(/fonts/space-grotesk-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Space Grotesk"; font-weight: 600; font-display: swap; src: url(/fonts/space-grotesk-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Space Grotesk"; font-weight: 700; font-display: swap; src: url(/fonts/space-grotesk-latin-700-normal.woff2) format("woff2"); }
+
+:root { --rp-navy: #022F46; --rp-blue: #2A7DA8; --rp-amber: #F5A302; --rp-ink: #16242C; --rp-muted: #5A6B75; --rp-line: #DDE6EC; --rp-soft: #EEF3F6; --rp-bg: #F4F7F9; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: "Inter", "Segoe UI", system-ui, -apple-system, Arial, sans-serif !important; color: var(--rp-ink); -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-family: "Space Grotesk", "Inter", "Segoe UI", system-ui, sans-serif !important; letter-spacing: -.01em; }
+h1 { letter-spacing: -.02em; }
+
+/* The header band used by the insight and dashboard pages: deep navy with a soft blue glow. */
+body > header { background: radial-gradient(600px 220px at 92% -40%, rgba(42, 125, 168, .55), transparent 70%), linear-gradient(120deg, #011B29, var(--rp-navy) 55%, #06496b) !important; }
+.stripe, body > header + .bar { height: 4px !important; background: linear-gradient(90deg, var(--rp-amber), #FFD27A 40%, var(--rp-blue)) !important; }
+.kpi { border-radius: 14px !important; border-left-width: 0 !important; position: relative; overflow: hidden; }
+.kpi::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: linear-gradient(180deg, var(--rp-amber), #FFC94D); }
+.card { border-radius: 16px !important; }
+table th { font-family: "Inter", sans-serif; }
+
+/* ---------------------------------------------------------------- Pages built on the shared layout (.rp) */
+.rp { max-width: 760px; margin: 0 auto; padding: 18px 16px 30px; }
+.rp.wide { max-width: 1000px; }
+.rp-tools { display: flex; justify-content: flex-end; gap: 10px; align-items: center; margin-bottom: 12px; }
+.rp-tools button { font: 600 14px/1 "Inter", sans-serif; padding: 10px 16px; border-radius: 10px; border: 0; background: var(--rp-navy); color: #fff; cursor: pointer; box-shadow: 0 6px 16px -8px var(--rp-navy); }
+.rp-tools .hint { color: var(--rp-muted); font-size: 13px; }
+.rp-sheet { background: #fff; border: 1px solid var(--rp-line); border-radius: 18px; overflow: hidden; box-shadow: 0 1px 2px rgba(2, 47, 70, .05), 0 14px 36px -14px rgba(2, 47, 70, .22); }
+.rp-band { position: relative; color: #fff; padding: 22px 26px 20px; background: radial-gradient(520px 200px at 95% -40%, rgba(42, 125, 168, .6), transparent 70%), linear-gradient(120deg, #011B29, var(--rp-navy) 55%, #06496b); }
+.rp-band::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: linear-gradient(90deg, var(--rp-amber), #FFD27A 40%, var(--rp-blue)); }
+.rp-band .rp-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.rp-band img { height: 26px; background: #fff; border-radius: 8px; padding: 4px 9px; display: block; }
+.rp-band .rp-k { font: 700 11px/1 "Inter", sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--rp-amber); }
+.rp-band h1 { margin: 14px 0 4px; font-size: 24px; line-height: 1.2; color: #fff; }
+.rp-band p { margin: 0; color: #C9D9E3; font-size: 14px; }
+.rp-body { padding: 22px 26px 26px; font-size: 14px; line-height: 1.55; }
+.rp-body h3 { color: var(--rp-navy) !important; font-size: 16px; margin: 24px 0 10px !important; }
+.rp-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: center; padding: 16px 18px; border-radius: 16px; background: linear-gradient(135deg, var(--rp-soft), #fff 80%); border: 1px solid var(--rp-line); margin: 6px 0 14px; }
+.rp-ring { --p: 0; width: 92px; height: 92px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--rp-c, var(--rp-navy)) calc(var(--p) * 1%), #E3EBF0 0); }
+.rp-ring span { width: 72px; height: 72px; border-radius: 50%; background: #fff; display: grid; place-items: center; font: 700 22px/1 "Space Grotesk", sans-serif; color: var(--rp-navy); }
+.rp-hero b.big { display: block; font: 700 20px/1.25 "Space Grotesk", sans-serif; color: var(--rp-navy); }
+.rp-hero .rp-meta { color: var(--rp-muted); font-size: 13px; margin-top: 4px; }
+.rp-tag { display: inline-block; font: 700 11px/1 "Inter", sans-serif; letter-spacing: .08em; text-transform: uppercase; padding: 5px 10px; border-radius: 99px; background: #E3EDF3; color: var(--rp-navy); margin-bottom: 6px; }
+.rp-body table { border-radius: 12px; overflow: hidden; }
+.rp-body table tr:first-child { background: var(--rp-soft) !important; }
+.rp-foot { color: #7A8A94 !important; font-size: 12px; margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--rp-line); }
+@media (max-width: 560px) { .rp-hero { grid-template-columns: 1fr; justify-items: start; } .rp-band, .rp-body { padding-left: 18px; padding-right: 18px; } }
+@media print {
+  @page { size: A4; margin: 12mm; }
+  body { background: #fff !important; }
+  .rp-tools, .tools, .toolbar, .bar-tools { display: none !important; }
+  .rp { padding: 0; max-width: none; }
+  .rp-sheet { box-shadow: none; border: 0; }
+  .card, .kpi, table, tr, .rp-hero { break-inside: avoid; }
+}

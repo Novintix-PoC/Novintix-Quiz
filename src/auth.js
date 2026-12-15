@@ -1,262 +1,159 @@
+/**
+ * Microsoft sign-in (Entra ID, Authorization Code + PKCE) for everyone: players, hosts, L&D and admins.
+ *   /auth/login?next=/path   → Microsoft → /auth/redirect → back to /path, signed in (a cookie session)
+ *   /auth/logout             → signs out here and at Microsoft
+ *   /auth/token              → the app's sign-in token for the person in the cookie session (the host page uses it)
+ * Only members of the company tenant get in; external guests (#EXT#) are refused.
+ * What someone may do (host, admin, L&D) is not decided here: the app looks up their account by email (Menu → Manage hosts).
+ */
 import crypto from 'node:crypto';
 import express from 'express';
 import { ConfidentialClientApplication, CryptoProvider } from '@azure/msal-node';
-import { getDB } from './db.js';
 
 const SCOPES = ['openid', 'profile', 'email', 'User.Read'];
 const cryptoProvider = new CryptoProvider();
-
 let msalClient = null;
+
+export const entraConfigured = () => !!(process.env.ENTRA_TENANT_ID && process.env.ENTRA_CLIENT_ID && process.env.ENTRA_CLIENT_SECRET);
 
 function getMsalClient() {
   if (msalClient) return msalClient;
-
   const { ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET } = process.env;
-  if (!ENTRA_TENANT_ID || !ENTRA_CLIENT_ID || !ENTRA_CLIENT_SECRET) {
-    throw new Error(
-      'Missing Entra ID config. Check ENTRA_TENANT_ID, ENTRA_CLIENT_ID, and ENTRA_CLIENT_SECRET in .env.'
-    );
-  }
-
+  if (!entraConfigured()) throw new Error('Missing Entra ID config: ENTRA_TENANT_ID, ENTRA_CLIENT_ID and ENTRA_CLIENT_SECRET.');
   msalClient = new ConfidentialClientApplication({
-    auth: {
-      clientId: ENTRA_CLIENT_ID,
-      authority: `https://login.microsoftonline.com/${ENTRA_TENANT_ID}`,
-      clientSecret: ENTRA_CLIENT_SECRET,
-    },
+    auth: { clientId: ENTRA_CLIENT_ID, authority: `https://login.microsoftonline.com/${ENTRA_TENANT_ID}`, clientSecret: ENTRA_CLIENT_SECRET },
   });
-
   return msalClient;
 }
 
-function sanitizeReturnTo(raw) {
-  if (typeof raw !== 'string') return '/';
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return trimmed;
-  }
-  return '/';
+// Only paths on this site.
+export function sanitizeReturnTo(raw) {
+  const t = typeof raw === 'string' ? raw.trim() : '';
+  return t.startsWith('/') && !t.startsWith('//') && !t.startsWith('/\\') ? t : '/';
 }
 
-export async function resolveUserRole(email) {
-  const db = getDB();
-  const rolesCol = db.collection('roles');
-  const normalizedEmail = String(email || '').trim().toLowerCase();
-  if (!normalizedEmail) return 'player';
+const page = (title, text) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/styles.css"></head>
+<body><main class="wrap" style="max-width:520px;padding:48px 16px"><div class="card stack"><h1 style="margin:0">${title}</h1><p>${text}</p><p><a class="button primary" href="/">Back to the home page</a></p></div></main></body></html>`;
 
-  const initialAdmin = (process.env.INITIAL_ADMIN_EMAIL || '').trim().toLowerCase();
-  if (initialAdmin && normalizedEmail === initialAdmin) {
-    await rolesCol.updateOne(
-      { email: normalizedEmail },
-      {
-        $setOnInsert: {
-          email: normalizedEmail,
-          role: 'admin',
-          isActive: true,
-          createdAt: new Date(),
-        },
-      },
-      { upsert: true }
-    );
-  }
-
-  const record = await rolesCol.findOne({ email: normalizedEmail, isActive: { $ne: false } });
-  return record?.role || 'player';
-}
-
-export function createAuthRouter() {
+/**
+ * hub: the app (src/hub.js). After Microsoft says who someone is, the app gives them a sign-in token
+ * (hub.personSession), and the browser keeps it for this tab, exactly as the app expects (hub.entra.done).
+ */
+export function createAuthRouter(hub, { testSignin = false } = {}) {
   const router = express.Router();
 
-  // 1. Start Microsoft Sign-In
+  // Signed in: a token for this cookie session (made again if it expired or the person signed out in the app).
+  async function tokenFor(req) {
+    const u = req.session && req.session.user;
+    if (!u) return null;
+    const t = req.session.hubToken;
+    if (t && (await hub.userFromToken(t))) return t;
+    req.session.hubToken = await hub.personSession({ email: u.email, name: u.name, oid: u.oid || '' }, u.via || 'entra');
+    await new Promise((res) => req.session.save(() => res()));
+    return req.session.hubToken;
+  }
+  router.tokenFor = tokenFor;
+
+  // Hands the token to the page (kept for this tab), then goes on to `next`.
+  async function finish(req, res, next) {
+    const token = await tokenFor(req);
+    const r = hub.entra.done(token, next);
+    res.status(r.status);
+    r.headers.forEach((v, k) => res.setHeader(k, v));
+    res.send(Buffer.from(await r.arrayBuffer()));
+  }
+
   router.get('/auth/login', async (req, res) => {
+    const next = sanitizeReturnTo(req.query.next || req.query.returnTo);
     try {
+      // Already signed in on this browser: no need to go to Microsoft again.
+      if (req.session.user) return await finish(req, res, next);
+      if (!entraConfigured()) return res.status(503).send(page('Microsoft sign-in is not set up', 'Ask IT to add the Entra ID settings to the app. The admin can still use the backup sign-in on the host page.'));
       const client = getMsalClient();
       const { verifier, challenge } = await cryptoProvider.generatePkceCodes();
       const state = crypto.randomBytes(16).toString('hex');
-      const returnTo = sanitizeReturnTo(req.query.returnTo);
-
-      req.session.authFlow = {
-        verifier,
-        state,
-        returnTo,
-        createdAt: Date.now(),
-      };
-
-      const authCodeUrl = await client.getAuthCodeUrl({
-        scopes: SCOPES,
-        redirectUri: process.env.ENTRA_REDIRECT_URI,
-        codeChallenge: challenge,
-        codeChallengeMethod: 'S256',
-        state,
-        prompt: 'select_account',
-      });
-
-      req.session.save((err) => {
-        if (err) {
-          console.error('[Auth] Session save failed before redirect:', err);
-          return res.status(500).send('Failed to initialize login session.');
-        }
-        return res.redirect(authCodeUrl);
-      });
+      req.session.authFlow = { verifier, state, returnTo: next, createdAt: Date.now() };
+      const url = await client.getAuthCodeUrl({ scopes: SCOPES, redirectUri: process.env.ENTRA_REDIRECT_URI, codeChallenge: challenge, codeChallengeMethod: 'S256', state, prompt: 'select_account' });
+      req.session.save((err) => (err ? res.status(500).send(page('Sign-in could not start', 'Please try again.')) : res.redirect(url)));
     } catch (err) {
-      console.error('[Auth] Login initiation error:', err);
-      res.status(500).send('Authentication configuration error.');
+      console.error('[Auth] Login start error:', err);
+      res.status(500).send(page('Sign-in could not start', 'Please try again in a moment.'));
     }
   });
 
-  // 2. Microsoft Entra ID Callback
   router.get('/auth/redirect', async (req, res) => {
     try {
-      if (req.query.error) {
-        return res.status(401).send('Microsoft sign-in was cancelled or denied.');
-      }
-
+      if (req.query.error) return res.status(401).send(page('Sign-in was cancelled', 'Microsoft sign-in was cancelled or refused.'));
       const flow = req.session.authFlow;
-      if (!flow || !req.query.code || !req.query.state) {
-        return res.status(400).send('Invalid or expired login state. Please try signing in again.');
-      }
-
-      if (Date.now() - (flow.createdAt || 0) > 10 * 60 * 1000) {
-        return res.status(400).send('Login request timed out. Please try signing in again.');
-      }
-
-      if (req.query.state !== flow.state) {
-        return res.status(403).send('State mismatch detected. Please restart sign-in.');
-      }
-
-      const client = getMsalClient();
-      const tokenResponse = await client.acquireTokenByCode({
-        code: String(req.query.code),
-        scopes: SCOPES,
-        redirectUri: process.env.ENTRA_REDIRECT_URI,
-        codeVerifier: flow.verifier,
-      });
-
-      const claims = tokenResponse.idTokenClaims || {};
-
-      // Enforce exact Entra ID tenant match from the signed Microsoft ID token
-      const expectedTenant = String(process.env.ENTRA_TENANT_ID || '').trim().toLowerCase();
-      const tokenTenant = String(claims.tid || '').trim().toLowerCase();
-      if (!expectedTenant || tokenTenant !== expectedTenant) {
-        return res.status(403).send('Access denied: account does not belong to this organization.');
-      }
-
-      const upn = String(
-        tokenResponse.account?.username || claims.preferred_username || claims.email || ''
-      )
-        .trim()
-        .toLowerCase();
-
-      // Block external B2B guest users added to the tenant
-      if (!upn || upn.includes('#ext#') || claims.acct === 1) {
-        return res.status(403).send('Access denied: only internal organization members are permitted.');
-      }
-
-      const name = (tokenResponse.account?.name || claims.name || upn.split('@')[0]).trim();
-      const oid = claims.oid || tokenResponse.account?.localAccountId || '';
-      const role = await resolveUserRole(upn);
-      const returnTo = flow.returnTo || '/';
-
-      const authenticatedUser = {
-        oid,
-        name,
-        email: upn,
-        role,
-        signedInAt: new Date().toISOString(),
-      };
-
-      // Regenerate session ID to prevent session fixation
-      req.session.regenerate((regenErr) => {
-        if (regenErr) {
-          console.error('[Auth] Session regeneration failed:', regenErr);
-          return res.status(500).send('Failed to initialize authenticated session.');
-        }
-
-        req.session.user = authenticatedUser;
-        req.session.save((saveErr) => {
-          if (saveErr) {
-            console.error('[Auth] Session save failed after callback:', saveErr);
-            return res.status(500).send('Failed to save authenticated session.');
-          }
-          return res.redirect(returnTo);
-        });
+      if (!flow || !req.query.code || !req.query.state) return res.status(400).send(page('Please sign in again', 'The sign-in request expired.'));
+      if (Date.now() - (flow.createdAt || 0) > 10 * 60 * 1000) return res.status(400).send(page('Please sign in again', 'The sign-in request timed out.'));
+      if (req.query.state !== flow.state) return res.status(403).send(page('Please sign in again', 'The sign-in request did not match.'));
+      const tr = await getMsalClient().acquireTokenByCode({ code: String(req.query.code), scopes: SCOPES, redirectUri: process.env.ENTRA_REDIRECT_URI, codeVerifier: flow.verifier });
+      const claims = tr.idTokenClaims || {};
+      // Only the company tenant, checked in the signed ID token.
+      const expected = String(process.env.ENTRA_TENANT_ID || '').trim().toLowerCase();
+      if (!expected || String(claims.tid || '').trim().toLowerCase() !== expected) return res.status(403).send(page('Access denied', 'This account does not belong to the organization.'));
+      const upn = String(tr.account?.username || claims.preferred_username || claims.email || '').trim().toLowerCase();
+      // No external guests.
+      if (!upn || upn.includes('#ext#') || claims.acct === 1) return res.status(403).send(page('Access denied', 'Only members of the organization can sign in.'));
+      const user = { oid: claims.oid || tr.account?.localAccountId || '', name: (tr.account?.name || claims.name || upn.split('@')[0]).trim(), email: upn, via: 'entra', signedInAt: new Date().toISOString() };
+      const next = flow.returnTo || '/';
+      // A new session id after sign-in (no session fixation).
+      req.session.regenerate(async (err) => {
+        if (err) return res.status(500).send(page('Sign-in could not finish', 'Please try again.'));
+        req.session.user = user;
+        try { await finish(req, res, next); } catch (e) { console.error('[Auth] finish', e); res.status(500).send(page('Sign-in could not finish', 'Please try again.')); }
       });
     } catch (err) {
       console.error('[Auth] Token exchange error:', err);
-      res.status(500).send('Sign-in verification failed. Please try again.');
+      res.status(500).send(page('Sign-in could not finish', 'Please try again.'));
     }
   });
 
-  // 3. Sign Out
+  // Local tests only (TEST_SIGNIN=1 and opened as localhost): sign in as any email without Microsoft.
+  if (testSignin) {
+    router.get('/auth/test-login', (req, res, nxt) => {
+      if (!['localhost', '127.0.0.1'].includes(req.hostname)) return nxt();
+      const email = String(req.query.email || '').trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).send('email?');
+      req.session.regenerate(async () => {
+        req.session.user = { oid: '', name: String(req.query.name || email.split('@')[0]).slice(0, 80), email, via: 'test' };
+        await finish(req, res, sanitizeReturnTo(req.query.next));
+      });
+    });
+  }
+
+  router.get('/auth/token', async (req, res) => {
+    const token = await tokenFor(req);
+    if (!token) return res.status(401).json({ error: 'Not signed in.' });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ token, user: await hub.userFromToken(token) });
+  });
+
   router.get('/auth/logout', (req, res) => {
-    const tenantId = process.env.ENTRA_TENANT_ID;
-    const postLogoutUri = encodeURIComponent(process.env.BASE_URL || 'http://localhost:3000');
-
-    req.session.destroy((err) => {
-      if (err) console.error('[Auth] Session destroy error:', err);
+    const tenant = process.env.ENTRA_TENANT_ID;
+    const back = encodeURIComponent(process.env.BASE_URL || `${req.protocol}://${req.get('host')}`);
+    const t = req.session && req.session.hubToken;
+    req.session.destroy(async () => {
+      if (t) await hub.ctx.storage.delete('session:' + t).catch(() => {});
       res.clearCookie('quiz.sid');
-
-      if (tenantId) {
-        return res.redirect(
-          `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/logout?post_logout_redirect_uri=${postLogoutUri}`
-        );
-      }
-      return res.redirect('/');
+      res.redirect(tenant && entraConfigured() ? `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/logout?post_logout_redirect_uri=${back}` : '/');
     });
   });
 
-  // 4. Current User Identity Endpoint (always reflects live role from DB)
-  router.get('/api/me', async (req, res) => {
-    if (!req.session?.user) {
-      return res.json({ authenticated: false, user: null });
-    }
-    try {
-      const liveRole = await resolveUserRole(req.session.user.email);
-      req.session.user.role = liveRole;
-      return res.json({ authenticated: true, user: req.session.user });
-    } catch {
-      return res.json({ authenticated: true, user: req.session.user });
-    }
+  // Who is signed in (the player pages fill in the name and email from here).
+  router.get('/api/me', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const u = req.session && req.session.user;
+    return res.json(u ? { authenticated: true, user: { email: u.email, name: u.name } } : { authenticated: false, user: null });
   });
 
   return router;
 }
 
+// Pages that need someone signed in with Microsoft.
 export function requireAuth(req, res, next) {
   if (req.session?.user) return next();
-
-  if (req.path.startsWith('/api/')) {
-    return res.status(401).json({ error: 'Microsoft sign-in is required.' });
-  }
-  const returnTo = encodeURIComponent(req.originalUrl || '/');
-  return res.redirect(`/auth/login?returnTo=${returnTo}`);
-}
-
-export function requireRole(...allowedRoles) {
-  return async (req, res, next) => {
-    const user = req.session?.user;
-    if (!user) {
-      if (req.path.startsWith('/api/')) {
-        return res.status(401).json({ error: 'Microsoft sign-in is required.' });
-      }
-      const returnTo = encodeURIComponent(req.originalUrl || '/');
-      return res.redirect(`/auth/login?returnTo=${returnTo}`);
-    }
-
-    try {
-      user.role = await resolveUserRole(user.email);
-    } catch (err) {
-      console.error('[Auth] Live role check failed:', err.message);
-      return res.status(500).json({ error: 'Could not verify permissions.' });
-    }
-
-    if (!allowedRoles.includes(user.role)) {
-      if (req.path.startsWith('/api/')) {
-        return res.status(403).json({ error: 'Forbidden: insufficient permissions.' });
-      }
-      return res.status(403).send('Access denied: you do not have permission to view this page.');
-    }
-
-    return next();
-  };
+  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Microsoft sign-in is required.' });
+  return res.redirect(`/auth/login?next=${encodeURIComponent(req.originalUrl || '/')}`);
 }

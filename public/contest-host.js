@@ -720,7 +720,7 @@
     }
 
     // ------------------------------------------------------------------ AI insights (whole launch)
-    // Workers AI writes strengths, focus areas, scenarios to discuss, department notes and next steps from the dashboard
+    // AI writes strengths, focus areas, scenarios to discuss, department notes and next steps from the dashboard
     // figures. People's written reasons are not used; every department is included. A page to circulate (PDF) combines
     // the figures and the report.
     const ESC = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -757,7 +757,7 @@
           r.discuss.length ? h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, '💬 Scenarios to discuss'), list(r.discuss, 'focus', (x) => h('div', null, h('b', null, x.scenario), h('p', null, x.point)))) : null,
           r.departments.length ? h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, '🏢 By department'), h('div', { class: 'ci-depts' }, r.departments.map((x) => h('div', null, h('b', null, x.dept), h('p', null, x.note))))) : null,
           h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, '🚀 Next steps'), h('ol', { class: 'ti-steps' }, r.nextSteps.map((x) => h('li', null, x))), r.closing ? h('p', { class: 'ti-close' }, r.closing) : null),
-          h('p', { class: 'muted small', style: 'margin:0' }, rec.source === 'ai' ? `Written by AI (Cloudflare Workers AI) on ${istDay(rec.at)}${rec.edited ? `, edited ${istDay(rec.editedAt)}` : ''}. Check the wording before circulating.` : `Written from the dashboard on ${istDay(rec.at)} without AI${rec.note ? ` (AI not available: ${rec.note.replace(/[.\s]+$/, '')})` : ''}.`));
+          h('p', { class: 'muted small', style: 'margin:0' }, rec.source === 'ai' ? `Written by AI (Azure OpenAI) on ${istDay(rec.at)}${rec.edited ? `, edited ${istDay(rec.editedAt)}` : ''}. Check the wording before circulating.` : `Written from the dashboard on ${istDay(rec.at)} without AI${rec.note ? ` (AI not available: ${rec.note.replace(/[.\s]+$/, '')})` : ''}.`));
       }
       function edit() {
         const r = rec.report;
@@ -803,7 +803,7 @@ table{width:100%;border-collapse:separate;border-spacing:3px;font-size:.88rem}th
 ol{margin:0;padding-left:20px}ol li{margin:4px 0}.close{margin:10px 0 0;font-weight:600;color:#022F46}.depts{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}.depts div{background:#F7F9FA;border-radius:10px;padding:10px 12px}.depts p{margin:2px 0 0;color:#3B4A55}
 footer{max-width:1000px;margin:0 auto;padding:0 40px 30px;color:#7A8790;font-size:.8rem;display:flex;justify-content:space-between;gap:20px}
 .tools{position:fixed;right:18px;top:18px}.tools button{font:inherit;border:0;border-radius:8px;padding:8px 14px;background:#F5A302;color:#1E2A33;font-weight:700;cursor:pointer}
-@media print{.tools{display:none}body{background:#fff}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}@media(max-width:760px){.kpis,.two{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}.pr{grid-template-columns:1fr}main,header{padding-left:16px;padding-right:16px}}</style></head><body>
+@media print{.tools{display:none}body{background:#fff}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}@media(max-width:760px){.kpis,.two{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}.pr{grid-template-columns:1fr}main,header{padding-left:16px;padding-right:16px}}</style><link rel="stylesheet" href="${location.origin}/report.css"></head><body>
 <div class="tools"><button onclick="window.print()">Print or save as PDF</button></div>
 <header><div class="top"><img src="${logo}" alt="Novintix"><span class="k">${ESC(d.title)} · ${ESC(d.launchName || '')} · Insights</span></div><h1>${ESC(r.headline)}</h1><p>${ESC(r.summary)}</p></header><div class="stripe"></div>
 <main><div class="kpis"><div class="kpi"><b>${d.participation.submitted} of ${d.participation.invited}</b><span>took part${f.participationPct !== null ? ` · ${f.participationPct}%` : ''}</span></div><div class="kpi"><b>${lv(d.overall.avg)}</b><span>overall level</span></div><div class="kpi"><b>${f.overall.upperPct}%</b><span>in the upper levels</span></div><div class="kpi"><b>${d.previous ? `${d.overall.avg - d.previous.overall >= 0 ? '▲' : '▼'} ${Math.abs(Math.round((d.overall.avg - d.previous.overall) * 10) / 10).toFixed(1)}` : '—'}</b><span>${d.previous ? `vs ${ESC(d.previous.name)}` : 'first launch'}</span></div></div>

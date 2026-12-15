@@ -186,20 +186,37 @@ export class MongoStore {
     }
   }
 
-  async list({ prefix = '' } = {}) {
-    let filter = {};
+  // Keys in order, like Durable Object storage: { prefix, start, end, reverse, limit }.
+  // Without a prefix (the data export), every collection is read and merged in key order.
+  async list({ prefix = '', start, end, reverse = false, limit } = {}) {
+    const range = {};
     if (prefix) {
       const lastCode = prefix.charCodeAt(prefix.length - 1);
-      const end = prefix.slice(0, -1) + String.fromCharCode(lastCode + 1);
-      filter = { _id: { $gte: prefix, $lt: end } };
+      range.$gte = prefix;
+      range.$lt = prefix.slice(0, -1) + String.fromCharCode(lastCode + 1);
     }
-
-    const { col, dedicated } = this._route(prefix);
-    const docs = await col.find(filter).sort({ _id: 1 }).toArray();
-    const result = new Map();
-    for (const doc of docs) {
-      result.set(doc._id, this._unwrap(doc, dedicated));
+    if (start !== undefined && (range.$gte === undefined || start > range.$gte)) range.$gte = start;
+    if (end !== undefined && (range.$lt === undefined || end < range.$lt)) range.$lt = end;
+    const filter = Object.keys(range).length ? { _id: range } : {};
+    const n = Number.isFinite(limit) && limit > 0 ? limit : 0;
+    const read = async (name, col, dedicated) => {
+      let cur = col.find(filter).sort({ _id: reverse ? -1 : 1 });
+      if (n) cur = cur.limit(n);
+      return (await cur.toArray()).map((doc) => [doc._id, this._unwrap(doc, dedicated)]);
+    };
+    let rows;
+    const routed = prefix ? this._route(prefix) : null;
+    // A prefix inside one collection's range (or the general store) reads just that collection.
+    if (routed && (routed.dedicated || !COLLECTION_ROUTES.some((r) => r.prefix.startsWith(prefix)))) {
+      rows = await read(routed.name, routed.col, routed.dedicated);
+    } else {
+      const names = new Map([['kv_store', false], ...COLLECTION_ROUTES.map((r) => [r.collection, true])]);
+      rows = [];
+      for (const [name, dedicated] of names) rows.push(...(await read(name, this.db.collection(name), dedicated)));
+      rows.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0) * (reverse ? -1 : 1));
+      if (n) rows = rows.slice(0, n);
     }
-    return result;
+    // Pictures and music kept on disk are listed by name only; get() reads them.
+    return new Map(rows);
   }
 }

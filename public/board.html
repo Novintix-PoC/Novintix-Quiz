@@ -122,6 +122,32 @@
     .music-btn:hover:not(:disabled) { background: rgba(15,23,42,.92); color: #fff; }
     .music-btn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
     @media print { .music-btn { display: none; } }
+    /* ================================================================ Design v2: the big screen */
+    body { background: radial-gradient(60vw 40vh at 85% -10vh, var(--accent-soft), transparent 70%), radial-gradient(50vw 40vh at -10% 110%, var(--brand-orange-soft), transparent 70%), var(--bg); }
+    body::before { content: ''; position: fixed; z-index: -1; width: 46vmin; height: 46vmin; right: -10vmin; bottom: -12vmin; border-radius: 22%; background: var(--shape-1); opacity: .55; animation: v2-float 24s ease-in-out infinite alternate; pointer-events: none; }
+    .card { border-top: 1px solid var(--line); border-radius: 1.2rem; position: relative; overflow: hidden; box-shadow: var(--shadow); }
+    .card::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg, var(--accent), #2A7DA8 60%, var(--brand-orange)); }
+    .strip { padding: .2rem .1rem; }
+    .stat { border-radius: 1rem; background: var(--surface-glass); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: var(--shadow); }
+    .strip h1 { font-family: var(--font-head); letter-spacing: -.01em; }
+    .joincode { font-family: var(--font-head); letter-spacing: .08em; background: linear-gradient(90deg, var(--accent), #2A7DA8); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    :root[data-theme="dark"] .joincode { background: linear-gradient(90deg, #F5A302, #FFD27A); -webkit-background-clip: text; background-clip: text; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .joincode { background: linear-gradient(90deg, #F5A302, #FFD27A); -webkit-background-clip: text; background-clip: text; } }
+    .qr { box-shadow: 0 10px 30px -10px rgba(2, 47, 70, .35); }
+    .chips span { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 2px 6px -3px rgba(2, 47, 70, .2); }
+    .bq { font-family: var(--font-head); letter-spacing: -.02em; }
+    .board .opts .opt { border-radius: 1rem; box-shadow: 0 .35rem 0 rgba(0, 0, 0, .14); animation: v2-rise .45s var(--ease) both; }
+    .board .opts .opt:nth-child(2) { animation-delay: .06s; } .board .opts .opt:nth-child(3) { animation-delay: .12s; } .board .opts .opt:nth-child(4) { animation-delay: .18s; }
+    .board .opts .opt:nth-child(5) { animation-delay: .24s; } .board .opts .opt:nth-child(6) { animation-delay: .3s; }
+    .ring .fg { filter: drop-shadow(0 0 6px rgba(245, 163, 2, .35)); }
+    /* The question and the results use the whole screen height. */
+    .main { display: flex; flex-direction: column; }
+    .main > .lobby { flex: 1 1 auto; }
+    .main > .card:has(> .opts) { flex: 1 1 auto; display: flex; flex-direction: column; }
+    .main > .card > .opts { flex: 1; grid-auto-rows: 1fr; align-content: stretch; }
+    .main > .card > .opts .opt { min-height: clamp(4rem, 11vh, 10rem); font-size: clamp(1.2rem, 2vw, 2.6rem); padding: .8rem 1.4rem; gap: 1rem; }
+    .main > .card > .opts .opt .shape { width: 3rem; height: 3rem; font-size: 1.4rem; }
+    @media (prefers-reduced-motion: reduce) { body::before, .board .opts .opt { animation: none !important; } }
   </style>
 </head>
 <body>

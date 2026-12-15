@@ -1,37 +1,36 @@
 /**
- * Quiz Live on Cloudflare Workers.
- * - Static pages are served from ./public by Workers Static Assets.
- * - /api/* and /ws go to one Durable Object ("Hub") that runs live games in memory
- *   and keeps the quiz library in its built-in storage.
- */
+ * Quiz Live: the app itself (all API routes, live games, storage use).
+ * server.js runs it on Azure App Service (Node.js): Express in front, MongoDB Atlas behind (src/mongo-store.js).
+ * It needs `ctx.storage` (get / put / list by prefix / delete; src/mongo-store.js provides it) and `env`
+ * (ALLOWED_EMAIL_DOMAIN, ENTRA_* to know Microsoft sign-in is on, PLAYER_SIGNIN, AI). */
 import { createQbank } from './qbank.js';
 import { createContest } from './contest.js';
 import { createPanel } from './panel.js'; // ONE-OFF panel (Envisioning Quality 2030)
 import { createInsights, INSIGHTS_MODEL } from './insights.js';
 import { createPersonalFeedback } from './personal-feedback.js';
+import { encodeValue, decodeValue } from './storage-codec.js';
+import { createEntra } from './entra.js';
+import { createHandover } from './handover.js';
+import { createHostRequests, accessState } from './host-requests.js';
+import { createCourses } from './courses.js';
 
 const EMIT_THROTTLE_MS = 200; // batch live updates when many players answer at once
 const MAX_PLAYERS = 1000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-// export default {
-//   async fetch(request, env) {
-//     const url = new URL(request.url);
-//     if (url.pathname === '/ws' || url.pathname.startsWith('/api/') || url.pathname === '/healthz') {
-//       const stub = env.HUB.get(env.HUB.idFromName('main'));
-//       return stub.fetch(request);
-//     }
-//     // Join link: /<quiz-title>/<ROOM CODE>. The code decides the game; the title is only for reading.
-//     const join = url.pathname.match(/^\/([a-z0-9-]{1,60})\/([A-Za-z0-9]{6})\/?$/i);
-//     if (join && request.method === 'GET' && !['api', 'brand'].includes(join[1].toLowerCase())) {
-//       const u = new URL(request.url);
-//       u.pathname = '/play';
-//       u.search = '?code=' + join[2].toUpperCase();
-//       return env.ASSETS.fetch(new Request(u, request));
-//     }
-//     return env.ASSETS.fetch(request);
-//   },
-// };
+// Join link: /<quiz-title>/<ROOM CODE> opens the player page for that code. Returns the rewritten URL, or null.
+export function joinRewrite(url, method) {
+  // /request: the short link to ask to host a contest (the host page opens the request form).
+  if (method === 'GET' && /^\/request\/?$/.test(url.pathname)) { const r = new URL(url.toString()); r.pathname = '/host'; r.search = ''; return r; }
+  const join = url.pathname.match(/^\/([a-z0-9-]{1,60})\/([A-Za-z0-9]{6})\/?$/i);
+  if (!join || method !== 'GET' || ['api', 'brand'].includes(join[1].toLowerCase())) return null;
+  const u = new URL(url.toString());
+  u.pathname = '/play';
+  u.search = '?code=' + join[2].toUpperCase();
+  return u;
+}
+// Requests that go to the app (everything else is a static file).
+export const isAppPath = (pathname) => pathname === '/ws' || pathname.startsWith('/api/') || pathname === '/healthz';
 
 // ---------------------------------------------------------------- helpers
 const str = (v, max) => String(v ?? '').trim().slice(0, max);
@@ -42,7 +41,7 @@ const avatarOf = (v) => (AVATARS.includes(v) ? v : null);
 // Background music settings for the board screen. The host picks a track per phase; the board plays them.
 const MUSIC_COUNTDOWN = ['off', 'tick', 'random']; // built-in sounds: Tick only; the rest are uploaded clips
 const MUSIC_TIMEUP = ['off', 'random'];
-// Music library: the host's own MP3/OGG files. Each file is kept in pieces under the Durable Object.
+// Music library: the host's own MP3/OGG files. Each file is kept in pieces (on the App Service disk).
 const MUSIC_MAX_BYTES = 5 * 1024 * 1024; // per file
 const MUSIC_CHUNK = 1500000;             // a stored value must stay under 2 MB
 const MUSIC_LIB_LIMIT = 100;
@@ -141,24 +140,24 @@ const REPORT_CSS = `
   @page { size: A4; margin: 14mm; }
   * { box-sizing: border-box; }
   body { font-family: system-ui, Arial, sans-serif; color: #0f172a; font-size: 12px; line-height: 1.45; margin: 0; padding: 20px; background: #fff; }
-  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 22px 0 8px; border-bottom: 2px solid #0f766e; padding-bottom: 4px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 22px 0 8px; border-bottom: 2px solid #F5A302; padding-bottom: 4px; color: #022F46; }
   h3 { font-size: 13px; margin: 0 0 4px; }
   .muted { color: #64748b; } .small { font-size: 11px; }
   .cards { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
-  .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; min-width: 120px; }
-  .card b { display: block; font-size: 18px; }
+  .card { border: 1px solid #DDE6EC; border-radius: 12px; padding: 10px 14px; min-width: 120px; background: linear-gradient(160deg, #EEF3F6, #fff 70%); border-top: 3px solid #F5A302; }
+  .card b { display: block; font-size: 20px; color: #022F46; font-family: 'Space Grotesk', sans-serif; }
   table { width: 100%; border-collapse: collapse; margin: 6px 0; }
   th, td { border-bottom: 1px solid #e2e8f0; padding: 4px 6px; text-align: left; vertical-align: top; }
-  th { background: #f1f5f9; }
+  th { background: #EEF3F6; color: #022F46; }
   .low { color: #b91c1c; font-weight: 700; }
   .q { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; margin: 12px 0; break-inside: avoid; }
   .q.hard { border-color: #dc2626; }
   .fix { background: #fff7ed; border-left: 4px solid #ea580c; padding: 6px 10px; margin: 8px 0; }
-  .bar { background: #e2e8f0; height: 8px; border-radius: 4px; width: 100%; } .bar i { display: block; height: 8px; background: #0f766e; border-radius: 4px; }
+  .bar { background: #e2e8f0; height: 8px; border-radius: 4px; width: 100%; } .bar i { display: block; height: 8px; background: linear-gradient(90deg, #022F46, #2A7DA8); border-radius: 4px; }
   tr.ok td { background: #ecfdf5; }
   .names { font-size: 11px; color: #334155; margin: 6px 0; }
   .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
-  .toolbar button { font-size: 14px; padding: 8px 14px; border-radius: 8px; border: 1px solid #0f766e; background: #0f766e; color: #fff; cursor: pointer; }
+  .toolbar button { font-size: 14px; font-weight: 600; padding: 9px 16px; border-radius: 10px; border: 0; background: #022F46; color: #fff; cursor: pointer; }
   @media print { .toolbar { display: none; } body { padding: 0; } }
 `;
 function reportHtml(rec) {
@@ -259,10 +258,10 @@ function reportHtml(rec) {
   const needHelp = players.filter((p) => { const a = (p.results || []).filter(Boolean).length; return a && pct(p.correctCount, a) < 50; }).length;
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(rec.title)} · Report</title><style>${REPORT_CSS}</style></head><body>
+<title>${esc(rec.title)} · Report</title><style>${REPORT_CSS}</style><link rel="stylesheet" href="/report.css"></head><body>
 <div class="toolbar"><button onclick="window.print()">Print or save as PDF</button><span class="muted">In the print window, choose "Save as PDF" as the destination.</span></div>
-<h1>Quiz report: ${esc(rec.title)}</h1>
-<p class="muted">Game code ${esc(rec.code)} · ${esc(istWhen(rec.startedAt, rec.endedAt))} · ${rec.finished ? 'Finished' : 'Not finished when this report was made'}</p>
+<div class="rp-band" style="border-radius:16px;margin-bottom:14px"><div class="rp-top"><span class="rp-k">Quiz Battle · Host report</span><img src="/brand/novintix-logo.png" alt="Novintix"></div>
+<h1>${esc(rec.title)}</h1><p>Game code ${esc(rec.code)} · ${esc(istWhen(rec.startedAt, rec.endedAt))} · ${rec.finished ? 'Finished' : 'Not finished when this report was made'}</p></div>
 <div class="cards">
   <div class="card"><b>${players.length}</b>Players</div>
   <div class="card"><b>${qs.length}</b>Questions</div>
@@ -477,16 +476,10 @@ const SAMPLE = {
   ],
 };
 
-function hostIdFromEmail(email) {
-  const local = String(email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '');
-  const clean = local.replace(/^[^a-z0-9]+/, '').slice(0, 30);
-  return clean.length >= 3 ? clean : (clean + 'usr').slice(0, 30);
-}
-
-// ---------------------------------------------------------------- the Durable Object
-export class Hub {
+// ---------------------------------------------------------------- the app (one instance per server)
+export class HubCore {
   constructor(ctx, env) {
-    this.ctx = ctx;
+    this.ctx = ctx; // { storage }
     this.env = env;
     this.games = new Map(); // code -> game
     this.meetingIndex = new Map();
@@ -498,6 +491,10 @@ export class Hub {
     this.pn = createPanel({ str, json, randHex }); // ONE-OFF panel
     this.ins = createInsights({ str }); // Team insights for Dashboard series
     this.pfb = createPersonalFeedback({ str }); // personal AI feedback on a player's quiz
+    this.entra = createEntra({ randHex }); // Sign in with Microsoft
+    this.handover = createHandover({ randHex }); // moving content between accounts
+    this.ld = createCourses({ str, json, randHex, qb: this.qb }); // L&D courses
+    this.hreq = createHostRequests({ str, json, randHex, normId, handover: this.handover }); // requests to host, time-limited access
     this.cleanupTimer = setInterval(() => this.cleanup(), 5 * 60000);
   }
 
@@ -506,13 +503,7 @@ export class Hub {
   // ------------------------------------------------ HTTP
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === '/ws') {
-      if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected WebSocket', { status: 426 });
-      const pair = new WebSocketPair();
-      const [client, server] = Object.values(pair);
-      this.accept(server);
-      return new Response(null, { status: 101, webSocket: client });
-    }
+    if (url.pathname === '/ws') return new Response('Expected WebSocket', { status: 426 }); // server.js handles /ws
     try {
       return await this.route(request, url);
     } catch (e) {
@@ -523,12 +514,12 @@ export class Hub {
   // ------------------------------------------------ accounts and sessions
   // Too many wrong passwords or setup codes from one address: wait a few minutes.
   limit(request, scope) {
-    const f = this.pinFails.get(scope + ':' + (request.headers.get('x-forwarded-for') || request.headers.get('CF-Connecting-IP') || 'local'));
+    const f = this.pinFails.get(scope + ':' + (request.headers.get('CF-Connecting-IP') || 'local'));
     if (f && f.until > Date.now()) return json({ error: 'Too many wrong attempts. Try again in a few minutes.' }, 429);
     return null;
   }
   fail(request, scope) {
-    const key = scope + ':' + (request.headers.get('x-forwarded-for') || request.headers.get('CF-Connecting-IP') || 'local');
+    const key = scope + ':' + (request.headers.get('CF-Connecting-IP') || 'local');
     const f = this.pinFails.get(key);
     const rec = f && f.until > Date.now() - 600000 ? f : { count: 0, until: 0 };
     rec.count += 1;
@@ -545,25 +536,46 @@ export class Hub {
     const s = await this.ctx.storage.get('session:' + token);
     if (!s) return null;
     if (Date.now() - s.created > SESSION_MS) { await this.ctx.storage.delete('session:' + token); return null; }
-    const u = await this.getUser(s.userId);
-    return u ? { id: u.id, role: u.role } : null;
+    // A password session names the account; a Microsoft (or test) session names the person, whose account is found
+    // by email each time (so access given after they signed in works at once).
+    let u = s.userId ? await this.getUser(s.userId) : null;
+    if (s.userId && !u) return null;
+    if (!u && s.email) { const id = await this.ctx.storage.get('uemail:' + s.email); u = id ? await this.getUser(id) : null; }
+    if (!u) return { id: null, role: 'member', email: s.email || '', name: s.name || '', via: s.via || 'entra' };
+    if (u.access && !u.access.ended && Date.now() >= u.access.until) u = await this.hreq.expire(this.ctx.storage, u);
+    const st = accessState(u);
+    const base = { id: u.id, email: u.email || s.email || '', name: u.name || s.name || '', via: s.via || 'password' };
+    // Before the window starts and after it ends, a time-limited host can only see their requests.
+    if (st === 'upcoming' || st === 'ended') return { ...base, role: 'member', hostAccess: st };
+    return { ...base, role: u.role, limited: st === 'active' };
   }
-  // currentUser(request) { return this.userFromToken(request.headers.get('x-host-token')); }
-  async currentUser(request) {
-    const raw = request.headers.get('x-internal-user');
-    if (!raw) return null;
-    try {
-      const u = JSON.parse(raw);
-      if (u && u.email && (u.role === 'admin' || u.role === 'host')) {
-        return { id: hostIdFromEmail(u.email), role: u.role, email: u.email, name: u.name };
-      }
-    } catch {}
-    return null;
+  currentUser(request) { return this.userFromToken(request.headers.get('x-host-token')); }
+  // A session for a person signed in with Microsoft (or the local test sign-in). Their account, if any, notes it.
+  async personSession({ email, name, oid }, via) {
+    const id = await this.ctx.storage.get('uemail:' + email);
+    const u = id ? await this.getUser(id) : null;
+    if (u) await this.ctx.storage.put('user:' + u.id, { ...u, name: u.name || name, entraOid: oid || u.entraOid || '', lastSignIn: Date.now() });
+    return this.newSession(null, { email, name, oid: oid || '', via });
   }
-  async newSession(userId) {
+  // A one-time link to choose a password: works once, for 7 days; a new one replaces any older one.
+  async makeSetPw(userId) {
+    for (const [k, v] of await this.ctx.storage.list({ prefix: 'setpw:' })) if (!v || v.userId === userId || v.exp < Date.now()) await this.ctx.storage.delete(k);
+    const t = randHex(16);
+    await this.ctx.storage.put('setpw:' + t, { userId, exp: Date.now() + 7 * 86400e3 });
+    return `/host?setpw=${t}`;
+  }
+  testSignin(url) { return String(this.env.TEST_SIGNIN || '') === '1' && ['localhost', '127.0.0.1'].includes(url.hostname); }
+  async newSession(userId, person) {
     const token = randHex(24);
-    await this.ctx.storage.put('session:' + token, { userId, created: Date.now() });
+    await this.ctx.storage.put('session:' + token, userId ? { userId, created: Date.now(), via: 'password' } : { ...person, created: Date.now() });
     return token;
+  }
+  // The admin's backup password sign-in: at most 5 wrong tries, then a 15-minute pause; every try is recorded.
+  async adminLog(request, id, ok, note) {
+    const at = Date.now();
+    await this.ctx.storage.put(`adminlog:${String(at).padStart(15, '0')}:${randHex(3)}`, { at, id, ok, note: note || '', ip: request.headers.get('CF-Connecting-IP') || request.headers.get('x-forwarded-for') || '' });
+    const old = [...(await this.ctx.storage.list({ prefix: 'adminlog:' })).keys()];
+    for (const k of old.slice(0, Math.max(0, old.length - 200))) await this.ctx.storage.delete(k);
   }
   async hashPassword(password, saltHex) {
     const salt = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
@@ -657,6 +669,29 @@ export class Hub {
 
     // ONE-OFF panel: panel members score presentations with the link (no sign-in).
     if (p.startsWith('/api/panel/j/')) { const r = await this.pn.publicRoute({ store: this.ctx.storage, p, m, body }); if (r) return r; }
+    // Asking to host without signing in, and the requester's private status link.
+    if (p.startsWith('/api/host-requests/public')) {
+      const r = await this.hreq.publicRoute({ store: this.ctx.storage, p, m, body, url, domain: String(this.env.ALLOWED_EMAIL_DOMAIN || '').toLowerCase() });
+      if (r) return r;
+    }
+    // Choosing a password from a one-time link (new hosts, or a reset the admin sent).
+    if (p === '/api/auth/set-password') {
+      const sb = m === 'POST' ? await body() : {};
+      const t = String((m === 'GET' ? url.searchParams.get('t') : sb.token) || '');
+      const rec = /^[a-f0-9]{32}$/.test(t) ? await this.ctx.storage.get('setpw:' + t) : null;
+      const u = rec && rec.exp > Date.now() ? await this.getUser(rec.userId) : null;
+      if (!u) return json({ error: 'This link has expired or was already used. Ask the admin for a new one.' }, 404);
+      if (m === 'GET') return json({ ok: true, name: u.name || u.id, email: u.email || '', id: u.id });
+      const pw = String(sb.password || '');
+      const min = u.role === 'admin' ? 12 : 8;
+      if (pw.length < min) return json({ error: `Use a password of at least ${min} characters.` }, 400);
+      await this.ctx.storage.put('user:' + u.id, { ...u, ...(await this.hashPassword(pw)) });
+      await this.ctx.storage.delete('setpw:' + t);
+      const token = await this.newSession(u.id);
+      return json({ token, user: await this.userFromToken(token) });
+    }
+    // An L&D course try (the player page) and its certificate.
+    if (p.startsWith('/api/ld/run/') || p.startsWith('/api/ld/cert/')) { const r = await this.ld.publicRoute({ store: this.ctx.storage, p, m }); if (r) return r; }
 
     // Contests (public part): players join with their work email, save drafts and submit. Principles and points stay here.
     if (p.startsWith('/api/contest/')) {
@@ -741,10 +776,28 @@ export class Hub {
     }
 
     // Sign-in (public). The first ever setup needs the host PIN chosen at deploy time.
-    if (p === '/api/auth/status' && m === 'GET') return json({ setupNeeded: !(await this.hasAdmin()), configured: !!this.pin, emailDomain: String(this.env.ALLOWED_EMAIL_DOMAIN || '').toLowerCase() });
+    if (p === '/api/auth/status' && m === 'GET') return json({ setupNeeded: !(await this.hasAdmin()), configured: !!this.pin, emailDomain: String(this.env.ALLOWED_EMAIL_DOMAIN || '').toLowerCase(),
+      entra: this.entra.configured(this.env), testSignin: this.testSignin(url), playerSignin: String(this.env.PLAYER_SIGNIN || '') === '1' });
+    // Sign in with Microsoft: off to Microsoft, and back.
+    if (p === '/api/auth/entra/start' && m === 'GET') return this.entra.start({ env: this.env, url, store: this.ctx.storage });
+    if (p === '/api/auth/entra/callback' && m === 'GET') {
+      const r = await this.entra.callback({ env: this.env, url, store: this.ctx.storage });
+      if (r instanceof Response) return r;
+      return this.entra.done(await this.personSession(r, 'entra'), r.next);
+    }
+    // Test sign-in: only on a local test server (TEST_SIGNIN=1 and localhost). Never on the live site.
+    if (p === '/api/auth/test' && m === 'POST') {
+      if (!this.testSignin(url)) return json({ error: 'Not found' }, 404);
+      const b = await body();
+      const email = str(b.email, 120).toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'Type an email' }, 400);
+      const token = await this.personSession({ email, name: str(b.name, 80) || email.split('@')[0], oid: '' }, 'test');
+      const me = await this.userFromToken(token);
+      return json({ token, user: me });
+    }
     if (p === '/api/auth/setup' && m === 'POST') {
       if (await this.hasAdmin()) return json({ error: 'Setup is already done. Sign in instead.' }, 409);
-      if (!this.pin) return json({ error: 'The host PIN is not set yet. Run "Deploy to Cloudflare" again.' }, 503);
+      if (!this.pin) return json({ error: 'First-time setup is done with Microsoft sign-in: the admin in INITIAL_ADMIN_EMAIL signs in.' }, 503);
       const limited = this.limit(request, 'setup'); if (limited) return limited;
       const b = await body();
       if (!safeEqual(b.setupCode, this.pin)) { this.fail(request, 'setup'); return json({ error: 'The setup code is wrong. Use the host PIN you chose when you deployed.' }, 401); }
@@ -761,9 +814,32 @@ export class Hub {
     if (p === '/api/auth/login' && m === 'POST') {
       const limited = this.limit(request, 'login'); if (limited) return limited;
       const b = await body();
-      const user = await this.getUser(normId(b.id));
-      if (!user || !(await this.checkPassword(user, b.password))) { this.fail(request, 'login'); return json({ error: 'Wrong ID or password' }, 401); }
-      return json({ token: await this.newSession(user.id), user: { id: user.id, role: user.role } });
+      // Sign in with the work email (or, as before, the account ID).
+      const login = String(b.id || '').trim().toLowerCase();
+      const byEmail = login.includes('@') ? await this.ctx.storage.get('uemail:' + login) : null;
+      const user = await this.getUser(byEmail || normId(login));
+      const entraOn = this.entra.configured(this.env);
+      // With Microsoft sign-in on, only the admin can use a password (the backup for when Microsoft is down).
+      if (user && entraOn && user.role !== 'admin') return json({ error: 'Hosts sign in with Microsoft now. Use "Sign in with Microsoft".' }, 403);
+      if (user && user.role === 'admin') {
+        const lock = (await this.ctx.storage.get('lock:' + user.id)) || { fails: 0, until: 0 };
+        if (lock.until > Date.now()) { await this.adminLog(request, user.id, false, 'paused'); return json({ error: `Too many wrong passwords. Try again after ${new Date(lock.until).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })}.` }, 429); }
+        const ok = await this.checkPassword(user, b.password);
+        if (!ok) {
+          const fails = lock.fails + 1;
+          await this.ctx.storage.put('lock:' + user.id, fails >= 5 ? { fails: 0, until: Date.now() + 15 * 60000 } : { fails, until: 0 });
+          await this.adminLog(request, user.id, false, fails >= 5 ? 'wrong password, paused 15 min' : 'wrong password');
+          this.fail(request, 'login');
+          return json({ error: fails >= 5 ? 'Too many wrong passwords. Sign-in is paused for 15 minutes.' : 'Wrong ID or password' }, 401);
+        }
+        await this.ctx.storage.delete('lock:' + user.id);
+        await this.adminLog(request, user.id, true, 'signed in with password');
+        return json({ token: await this.newSession(user.id), user: { id: user.id, role: user.role } });
+      }
+      if (!user || !user.hash || !(await this.checkPassword(user, b.password))) { this.fail(request, 'login'); return json({ error: 'Wrong ID or password' }, 401); }
+      const tok = await this.newSession(user.id);
+      const who = await this.userFromToken(tok);
+      return json({ token: tok, user: who });
     }
     if (p === '/api/auth/logout' && m === 'POST') {
       const t = request.headers.get('x-host-token');
@@ -775,8 +851,58 @@ export class Hub {
     const me = await this.currentUser(request);
     if (!me) return json({ error: 'Please sign in' }, 401);
     const forbidden = () => json({ error: 'Only the admin can do that' }, 403);
-    // Ids of every host account (not the admin): the people a bank or a challenge can be assigned to.
-    const hostIds = async () => [...(await this.ctx.storage.list({ prefix: 'user:' })).values()].filter((u) => u.role === 'host').map((u) => u.id);
+    // Ids of the hosts content can be assigned to: hosts with no time limit (time-limited hosts see only their own).
+    const hostIds = async () => [...(await this.ctx.storage.list({ prefix: 'user:' })).values()].filter((u) => u.role === 'host' && !u.access).map((u) => u.id);
+    if (p.startsWith('/api/host-requests') || p.startsWith('/api/host-access')) {
+      const r = await this.hreq.route({ store: this.ctx.storage, me, p, m, body, hostIds, makeSetPw: this.entra.configured(this.env) ? null : (uid) => this.makeSetPw(uid) });
+      if (r) return r;
+    }
+    // L&D: courses. Coordinators and the L&D lead work only on courses.
+    if (p.startsWith('/api/ld/')) { const r = await this.ld.route({ store: this.ctx.storage, me, p, m, body }); if (r) return r; }
+    if ((me.role === 'ld' || me.role === 'ldlead') && !(p === '/api/auth/me' || p === '/api/me/password')) return json({ error: 'L&D accounts work on courses only.' }, 403);
+    // People signed in with Microsoft who are not hosts (or whose access has not started or has ended): only their requests.
+    if (me.role === 'member') {
+      if (p === '/api/auth/me' && m === 'GET') return json(me);
+      return json({ error: me.hostAccess === 'ended' ? 'Your hosting access has ended. You can ask for more time.' : me.hostAccess === 'upcoming' ? 'Your hosting access has not started yet.' : 'You do not have host access. Ask to host a contest.', member: true }, 403);
+    }
+    // Data export (admin): every stored record as one JSON line each ({ k, v }), binary data as base64. Used to move
+    // the data to another server (Azure) and as a backup. Sessions are left out (everyone signs in again).
+    if (p === '/api/admin/export' && m === 'GET') {
+      if (me.role !== 'admin') return json({ error: 'Only the admin can export the data' }, 403);
+      const lines = [];
+      let start, n = 0;
+      for (;;) {
+        const page = await this.ctx.storage.list({ start, limit: 500 });
+        let last = null;
+        for (const [k, v] of page) { last = k; if (k.startsWith('session:')) continue; lines.push(JSON.stringify({ k, v: encodeValue(v) })); n++; }
+        if (page.size < 500 || last === null) break;
+        start = last + '\u0000';
+      }
+      lines.unshift(JSON.stringify({ quizLiveExport: 1, at: new Date().toISOString(), records: n }));
+      return new Response(lines.join('\n') + '\n', { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Content-Disposition': `attachment; filename="quiz-live-export-${new Date().toISOString().slice(0, 10)}.ndjson"`, 'Cache-Control': 'no-store' } });
+    }
+    // Data import (admin): only on a server started with ALLOW_IMPORT=1 (never on the live site). Adds or replaces the
+    // records in the file; with ?replace=1 it first removes everything except sign-in sessions.
+    if (p === '/api/admin/import' && m === 'POST') {
+      if (String(this.env.ALLOW_IMPORT || '') !== '1') return json({ error: 'Import is switched off on this server.' }, 403);
+      if (me.role !== 'admin') return json({ error: 'Only the admin can import data' }, 403);
+      const text = await request.text();
+      const rows = text.split('\n').filter((l) => l.trim());
+      const head = (() => { try { return JSON.parse(rows[0]); } catch { return null; } })();
+      if (!head || head.quizLiveExport !== 1) return json({ error: 'This is not a Quiz Live export file.' }, 400);
+      if (url.searchParams.get('replace') === '1') {
+        let all = [...(await this.ctx.storage.list()).keys()].filter((k) => !k.startsWith('session:'));
+        for (let i = 0; i < all.length; i += 128) await this.ctx.storage.delete(all.slice(i, i + 128));
+      }
+      let n = 0, batch = {};
+      for (const l of rows.slice(1)) {
+        const r = JSON.parse(l);
+        batch[r.k] = decodeValue(r.v); n++;
+        if (Object.keys(batch).length >= 64) { await this.ctx.storage.put(batch); batch = {}; }
+      }
+      if (Object.keys(batch).length) await this.ctx.storage.put(batch);
+      return json({ ok: true, imported: n, expected: head.records });
+    }
     if (p.startsWith('/api/panel/admin')) { const r = await this.pn.hostRoute({ store: this.ctx.storage, me, p, m, body }); if (r) return r; } // ONE-OFF panel
     if (p.startsWith('/api/qbank')) {
       const r = await this.qb.hostRoute({ store: this.ctx.storage, me, request, url, p, m, body, hostIds });
@@ -789,45 +915,98 @@ export class Hub {
 
     if (p === '/api/auth/me' && m === 'GET') {
       // Hosts see the Dashboard menu only when the admin has shared a series with them.
-      if (me.role === 'admin') return json(me);
+      const u = await this.getUser(me.id);
+      const extra = { hasPassword: !!(u && u.hash), access: u && u.access ? { from: u.access.from, until: u.access.until } : null, master: me.role === 'admin', entra: this.entra.configured(this.env) };
+      if (me.role === 'admin') return json({ ...me, ...extra });
       const shared = [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter((x) => (x.sharedWith || []).includes(me.id)).length;
-      return json({ ...me, dashShared: shared });
+      return json({ ...me, ...extra, dashShared: shared });
     }
     if (p === '/api/me/password' && m === 'POST') {
       const b = await body();
       const user = await this.getUser(me.id);
+      if (!user || !user.hash) return json({ error: 'You sign in with Microsoft, so there is no password to change.' }, 400);
       if (!(await this.checkPassword(user, b.current))) return json({ error: 'Your current password is wrong' }, 401);
-      if (String(b.next || '').length < 8) return json({ error: 'Use a password of at least 8 characters.' }, 400);
+      const min = user.role === 'admin' ? 12 : 8;
+      if (String(b.next || '').length < min) return json({ error: `Use a password of at least ${min} characters.` }, 400);
       const { salt, hash } = await this.hashPassword(b.next);
       await this.ctx.storage.put('user:' + me.id, { ...user, salt, hash });
       return json({ ok: true });
     }
     if (p === '/api/hosts' && m === 'GET') {
       const users = [...(await this.ctx.storage.list({ prefix: 'user:' })).values()];
-      return json(users.filter((u) => u.role === 'host').map((u) => ({ id: u.id })).sort((a, b) => a.id.localeCompare(b.id)));
+      return json(users.filter((u) => u.role === 'host' && !u.access).map((u) => ({ id: u.id, name: u.name || '' })).sort((a, b) => a.id.localeCompare(b.id)));
     }
     if (p === '/api/users' && m === 'GET') {
       if (me.role !== 'admin') return forbidden();
       const users = [...(await this.ctx.storage.list({ prefix: 'user:' })).values()];
-      return json(users.map((u) => ({ id: u.id, role: u.role, createdAt: u.createdAt })).sort((a, b) => a.id.localeCompare(b.id)));
+      await this.hreq.sweep(this.ctx.storage);
+      return json(users.map((u) => ({ id: u.id, role: u.role, createdAt: u.createdAt, email: u.email || '', name: u.name || '', hasPassword: !!u.hash, lastSignIn: u.lastSignIn || 0,
+        access: u.access ? { from: u.access.from, until: u.access.until, state: accessState(u) } : null })).sort((a, b) => (a.role === 'admin' ? -1 : b.role === 'admin' ? 1 : a.id.localeCompare(b.id))));
     }
     if (p === '/api/users' && m === 'POST') {
       if (me.role !== 'admin') return forbidden();
       const b = await body();
-      const id = normId(b.id);
-      if (!id) return json({ error: 'Use 3 to 30 letters, numbers, dots, dashes or underscores for the ID.' }, 400);
+      // A host is added by their company email (they sign in with Microsoft). The ID is made from the email unless given.
+      const email = str(b.email, 120).toLowerCase();
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'Type a valid email.' }, 400);
+      if (email && (await this.ctx.storage.get('uemail:' + email))) return json({ error: `${email} is already linked to ${await this.ctx.storage.get('uemail:' + email)}.` }, 409);
+      const id = b.id ? normId(b.id) : email ? await this.hreq.suggestId(this.ctx.storage, email) : '';
+      if (!id) return json({ error: email ? 'Use 3 to 30 letters, numbers, dots, dashes or underscores for the ID.' : 'Type the host’s company email.' }, 400);
       if (await this.getUser(id)) return json({ error: 'That ID is already taken' }, 409);
-      if (String(b.password || '').length < 8) return json({ error: 'Use a password of at least 8 characters.' }, 400);
-      const { salt, hash } = await this.hashPassword(b.password);
-      await this.ctx.storage.put('user:' + id, { id, role: 'host', salt, hash, createdAt: Date.now() });
-      return json({ ok: true, id });
+      const pw = String(b.password || '');
+      if (!email && pw.length < 8) return json({ error: 'Type the host’s company email (or a password of at least 8 characters).' }, 400);
+      if (pw && pw.length < 8) return json({ error: 'Use a password of at least 8 characters.' }, 400);
+      const role = ['ld', 'ldlead'].includes(b.role) ? b.role : 'host';
+      const rec = { id, role, createdAt: Date.now(), ...(email ? { email, name: str(b.name, 80) } : {}), ...(pw ? await this.hashPassword(pw) : {}) };
+      await this.ctx.storage.put('user:' + id, rec);
+      if (email) await this.ctx.storage.put('uemail:' + email, id);
+      return json({ ok: true, id, setPasswordUrl: !pw && !this.entra.configured(this.env) ? await this.makeSetPw(id) : '' });
+    }
+    // A fresh one-time link for someone to choose (or reset) their password. Old links for them stop working.
+    if ((mm = p.match(/^\/api\/users\/([a-z0-9._-]+)\/setpw-link$/)) && m === 'POST') {
+      if (me.role !== 'admin') return forbidden();
+      const user = await this.getUser(mm[1]);
+      if (!user) return json({ error: 'No such account' }, 404);
+      return json({ url: await this.makeSetPw(user.id) });
+    }
+    // Change what an account is: host, L&D coordinator or L&D lead (never the admin, never a time-limited host).
+    if ((mm = p.match(/^\/api\/users\/([a-z0-9._-]+)\/role$/)) && m === 'POST') {
+      if (me.role !== 'admin') return forbidden();
+      const user = await this.getUser(mm[1]);
+      if (!user) return json({ error: 'No such account' }, 404);
+      if (user.role === 'admin') return json({ error: 'The master admin stays the admin.' }, 400);
+      if (user.access) return json({ error: 'This is a time-limited host. Manage them in Host requests.' }, 400);
+      const role = String((await body()).role || '');
+      if (!['host', 'ld', 'ldlead'].includes(role)) return json({ error: 'Choose Host, L&D coordinator or L&D lead.' }, 400);
+      await this.ctx.storage.put('user:' + user.id, { ...user, role });
+      return json({ ok: true });
+    }
+    // Link (or change, or remove) the company email of an account, so its owner signs in with Microsoft.
+    if ((mm = p.match(/^\/api\/users\/([a-z0-9._-]+)\/email$/)) && m === 'POST') {
+      if (me.role !== 'admin') return forbidden();
+      const user = await this.getUser(mm[1]);
+      if (!user) return json({ error: 'No such account' }, 404);
+      const email = str((await body()).email, 120).toLowerCase();
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'Type a valid email.' }, 400);
+      const owner = email ? await this.ctx.storage.get('uemail:' + email) : null;
+      if (owner && owner !== user.id) return json({ error: `${email} is already linked to ${owner}.` }, 409);
+      if (user.email && user.email !== email) await this.ctx.storage.delete('uemail:' + user.email);
+      if (email) await this.ctx.storage.put('uemail:' + email, user.id);
+      await this.ctx.storage.put('user:' + user.id, { ...user, email: email || undefined });
+      return json({ ok: true });
+    }
+    // The backup (password) sign-ins of the admin account: when, from where, and whether they worked.
+    if (p === '/api/admin/backup-log' && m === 'GET') {
+      if (me.role !== 'admin') return forbidden();
+      return json([...(await this.ctx.storage.list({ prefix: 'adminlog:' })).values()].reverse().slice(0, 50));
     }
     if ((mm = p.match(/^\/api\/users\/([a-z0-9._-]+)\/password$/)) && m === 'POST') {
       if (me.role !== 'admin') return forbidden();
       const user = await this.getUser(mm[1]);
       if (!user) return json({ error: 'No such host' }, 404);
       const b = await body();
-      if (String(b.password || '').length < 8) return json({ error: 'Use a password of at least 8 characters.' }, 400);
+      const min = user.role === 'admin' ? 12 : 8;
+      if (String(b.password || '').length < min) return json({ error: `Use a password of at least ${min} characters.` }, 400);
       const { salt, hash } = await this.hashPassword(b.password);
       await this.ctx.storage.put('user:' + user.id, { ...user, salt, hash });
       return json({ ok: true });
@@ -837,14 +1016,14 @@ export class Hub {
       const user = await this.getUser(mm[1]);
       if (!user) return json({ error: 'No such host' }, 404);
       if (user.role === 'admin') return json({ error: 'The admin account cannot be deleted' }, 400);
-      // Their quizzes move to the admin so nothing is lost.
-      const all = await this.ctx.storage.list({ prefix: 'quiz:' });
-      for (const [k, q] of all) {
-        const assigned = (q.assignedTo || []).filter((x) => x !== user.id);
-        if (q.owner === user.id || assigned.length !== (q.assignedTo || []).length) {
-          await this.ctx.storage.put(k, { ...q, owner: q.owner === user.id ? me.id : q.owner, assignedTo: assigned.filter((x) => x !== (q.owner === user.id ? me.id : null)) });
-        }
+      // Everything they made (quizzes, Crossroads checks, question banks, results) moves to the admin, so nothing is lost.
+      await this.handover.moveAll(this.ctx.storage, user.id, me.id);
+      for (const [k, c] of await this.ctx.storage.list({ prefix: 'ld:course:' })) {
+        if (c && (c.owner === user.id || (c.testers || []).includes(user.id))) await this.ctx.storage.put(k, { ...c, owner: c.owner === user.id ? me.id : c.owner, testers: (c.testers || []).filter((x) => x !== user.id) });
       }
+      const all = await this.ctx.storage.list({ prefix: 'quiz:' });
+      for (const [k, q] of all) if ((q.assignedTo || []).includes(user.id)) await this.ctx.storage.put(k, { ...q, assignedTo: q.assignedTo.filter((x) => x !== user.id) });
+      if (user.email) await this.ctx.storage.delete('uemail:' + user.email);
       await this.ctx.storage.delete('user:' + user.id);
       return json({ ok: true });
     }
@@ -1450,7 +1629,7 @@ export class Hub {
 
   // ------------------------------------------------ sockets
   accept(ws) {
-    if (typeof ws.accept === 'function') ws.accept();
+    ws.accept();
     this.meta.set(ws, {});
     ws.addEventListener('message', (ev) => {
       let msg;
@@ -1563,34 +1742,9 @@ export class Hub {
   }
 
   // A host opens a live game: they must be signed in and allowed to run its quiz.
-  // async hostJoin(ws, data, reply) {
-  //   let user = null;
-  //   if (ws._sessionUser && (ws._sessionUser.role === 'admin' || ws._sessionUser.role === 'host')) {
-  //     user = {
-  //       id: hostIdFromEmail(ws._sessionUser.email),
-  //       role: ws._sessionUser.role,
-  //       email: ws._sessionUser.email,
-  //       name: ws._sessionUser.name,
-  //     };
-  //   } else {
-  //     user = await this.userFromToken(String(data.token || ''));
-  //   }
-  //   if (!user) return reply({ ok: false, error: 'Please sign in again' });
-  //   const g = this.games.get(String(data.code || '').toUpperCase());
-  //   if (!g || data.hostKey !== g.hostKey) return reply({ ok: false, error: 'Game not found or wrong host key' });
-  //   if (!this.canRunGame(g, user)) return reply({ ok: false, error: 'This quiz belongs to another host. Ask them to assign it to you.' });
-  //   this.leaveAll(ws);
-  //   this.meta.set(ws, { role: 'host', code: g.code });
-  //   this.join(ws, `h:${g.code}`);
-  //   reply({ ok: true });
-  //   return this.send(ws, 'host', this.hostState(g));
-  // }
   async hostJoin(ws, data, reply) {
-    const u = ws._sessionUser;
-    if (!u || !u.email || (u.role !== 'admin' && u.role !== 'host')) {
-      return reply({ ok: false, error: 'Please sign in with an authorized host account.' });
-    }
-    const user = { id: hostIdFromEmail(u.email), role: u.role, email: u.email, name: u.name };
+    const user = await this.userFromToken(String(data.token || ''));
+    if (!user) return reply({ ok: false, error: 'Please sign in again' });
     const g = this.games.get(String(data.code || '').toUpperCase());
     if (!g || data.hostKey !== g.hostKey) return reply({ ok: false, error: 'Game not found or wrong host key' });
     if (!this.canRunGame(g, user)) return reply({ ok: false, error: 'This quiz belongs to another host. Ask them to assign it to you.' });
@@ -1602,15 +1756,15 @@ export class Hub {
   }
 
 
+
   playerJoin(ws, data, reply) {
     const g = this.games.get(String(data.code || '').toUpperCase().trim());
     if (!g) return reply({ ok: false, error: 'No game with that code. Check it and try again.' });
-    if (!ws._sessionUser || !ws._sessionUser.email) {
-      return reply({ ok: false, error: 'Sign in with your organization Microsoft account to join.' });
-    }
+    // Azure: the server tells who signed in with Microsoft. That name and email are used, whatever was typed.
+    if (ws._verified && ws._verified.email) data = { ...data, email: ws._verified.email, name: str(ws._verified.name || ws._verified.email.split('@')[0], 24).replace(/\s+/g, ' ') };
+    else if (String(this.env.PLAYER_SIGNIN || '') === '1') return reply({ ok: false, code: 'signin', error: 'Sign in with your Microsoft work account to join.' });
     // Work email: must be a valid address on the company domain. One email = one player.
-    const email = String(ws._sessionUser.email).trim().toLowerCase();
-    const verifiedName = str(ws._sessionUser.name || email.split('@')[0], 24).replace(/\s+/g, ' ');
+    const email = str(data.email, 120).toLowerCase();
     const domain = String(this.env.ALLOWED_EMAIL_DOMAIN || '').toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || (domain && !email.endsWith('@' + domain))) {
       return reply({ ok: false, error: domain ? `Enter your work email, ending in @${domain}.` : 'Enter a valid email address.' });
@@ -1626,11 +1780,11 @@ export class Hub {
       if (g.joinMode === 'enforce' && g.roster && g.roster.size && !g.roster.has(email) && !(g.allowed && g.allowed.has(email))) {
         // Not on the list: the host decides. The player's page keeps retrying until the host allows them.
         if (!g.requests) g.requests = new Map();
-        g.requests.set(email, { email, name: verifiedName || email, at: Date.now() });
+        g.requests.set(email, { email, name: str(data.name, 60) || email, at: Date.now() });
         this.emitAll(g);
         return reply({ ok: false, code: 'approval', error: "You're not on the list for this quiz. The host has been asked to let you in. Keep this page open." });
       }
-      let name = verifiedName;
+      let name = str(data.name, 24).replace(/\s+/g, ' ');
       if (!name) return reply({ ok: false, error: 'Enter your name.' });
       if (g.bannedNames.has(name.toLowerCase())) return reply({ ok: false, error: 'That name was removed by the host.' });
       name = this.uniqueName(g, name);
@@ -2147,15 +2301,15 @@ export class Hub {
       'Final standings:', ...ranked.map((x) => `${x.rank}. ${x.name} - ${x.score} points`), '',
       'Novintix Quiz',
     ].join('\n');
-    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Novintix Quiz results</title><style>@media print{.tools{display:none}}</style></head><body style="margin:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#1d2a33">
-<div class="tools" style="max-width:640px;margin:12px auto 0;padding:0 16px;text-align:right"><button onclick="window.print()" style="font:inherit;font-weight:bold;padding:8px 14px;border-radius:8px;border:0;background:#033c59;color:#fff;cursor:pointer">Save as PDF / Print</button></div>
-<div style="max-width:640px;margin:0 auto;padding:16px">
-<div style="background:#033c59;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0;border-bottom:4px solid #f4a105"><b style="font-size:18px">Novintix Quiz</b></div>
-<div style="background:#fff;padding:20px;border-radius:0 0 10px 10px">
-<p>Hi ${esc(p.name)},</p>
-<p>Here are your results for <b>${esc(title)}</b>.</p>
-<p style="margin:4px 0"><b>Date and time:</b> ${esc(when)}</p>
-<p style="font-size:18px"><b>You finished #${p.rank} of ${ranked.length} with ${esc(p.score)} points.</b></p>
+    const topPct = ranked.length > 1 ? Math.round(((ranked.length - p.rank) / (ranked.length - 1)) * 100) : 100;
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Your results</title><link rel="stylesheet" href="/report.css"></head><body style="margin:0;background:#F4F7F9">
+<div class="rp"><div class="rp-tools tools"><span class="hint">Choose "Save as PDF" in the print window.</span><button onclick="window.print()">Save as PDF / Print</button></div>
+<div class="rp-sheet">
+<div class="rp-band"><div class="rp-top"><span class="rp-k">Quiz Battle · Your results</span><img src="/brand/novintix-logo.png" alt="Novintix"></div>
+<h1>${esc(title)}</h1><p>${esc(p.name)} · ${esc(when)}</p></div>
+<div class="rp-body">
+<div class="rp-hero"><div class="rp-ring" style="--p:${topPct};--rp-c:${p.rank <= 3 ? '#F5A302' : '#022F46'}"><span>#${p.rank}</span></div>
+<div><span class="rp-tag">Quiz Battle</span><b class="big">You finished #${p.rank} of ${ranked.length} with ${esc(p.score)} points.</b><div class="rp-meta">Hi ${esc(p.name)}, here are your answers and the final standings.</div></div></div>
 ${p.aiFeedback ? this.pfb.html(p.aiFeedback) : ''}
 <h3 style="color:#033c59;margin:22px 0 8px">Question by question</h3>
 <table style="width:100%;border-collapse:collapse;font-size:14px">
@@ -2166,14 +2320,16 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
 <table style="width:100%;border-collapse:collapse;font-size:14px">
 ${ranked.map((x) => `<tr style="border-top:1px solid #e1e7ec;${x.id === p.id ? 'background:#fff4dc;font-weight:bold' : ''}"><td style="padding:6px;width:40px">${x.rank}</td><td style="padding:6px">${esc(x.name)}</td><td style="padding:6px;text-align:right">${esc(x.score)}</td></tr>`).join('')}
 </table>
-<p style="color:#6b7b86;font-size:12px;margin-top:24px">Novintix Quiz results for ${esc(p.name)}.</p>
-</div></div></body></html>`;
+<p class="rp-foot">Novintix Quiz Live · results for ${esc(p.name)}.</p>
+</div></div></div></body></html>`;
     return { title, html, rows };
   }
 
   // Close finished/abandoned games so the object can go idle (keeps usage inside the free plan).
   cleanup() {
     const now = Date.now();
+    this.hreq.sweep(this.ctx.storage).catch(() => {});
+    this.entra.sweep(this.ctx.storage).catch(() => {});
     for (const g of this.games.values()) {
       const stale = (g.state === 'ended' && now - g.endedAt > 2 * 3600000) || now - g.touchedAt > 4 * 3600000;
       if (!stale) continue;
@@ -2192,7 +2348,7 @@ ${ranked.map((x) => `<tr style="border-top:1px solid #e1e7ec;${x.id === p.id ? '
 }
 
 // Host commands. Each returns an error string, or nothing on success. `this` is the Hub.
-Hub.prototype.commands = {
+HubCore.prototype.commands = {
   // Music settings for the board: which track plays in each phase, and the countdown and start sounds.
   music(g, data) {
     g.music = musicOf(data.settings);

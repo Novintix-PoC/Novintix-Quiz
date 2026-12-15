@@ -329,16 +329,16 @@ ${[...byKey.entries()].map(([k, r]) => `<tr style="border-top:1px solid #e1e7ec"
 </table>`;
     };
     const rows = reportRows(att);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Novintix Quiz results</title><style>@media print{.tools{display:none}}</style></head><body style="margin:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#1d2a33">
-<div class="tools" style="max-width:640px;margin:12px auto 0;padding:0 16px;text-align:right"><button onclick="window.print()" style="font:inherit;font-weight:bold;padding:8px 14px;border-radius:8px;border:0;background:#033c59;color:#fff;cursor:pointer">Save as PDF / Print</button></div>
-<div style="max-width:640px;margin:0 auto;padding:16px">
-<div style="background:#033c59;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0;border-bottom:4px solid #f4a105"><b style="font-size:18px">Novintix Quiz</b></div>
-<div style="background:#fff;padding:20px;border-radius:0 0 10px 10px">
-<p>Hi ${esc(att.name)},</p>
-<p>Here are your results for <b>${esc(att.title)}</b>.</p>
-<p style="margin:4px 0"><b>Date and time:</b> ${esc(when(started))} to ${esc(new Date(ended).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }))} IST</p>
-<p><span style="display:inline-block;background:#e0f2fe;color:#075985;font-weight:bold;padding:4px 10px;border-radius:999px;font-size:13px;letter-spacing:.5px">${att.source === 'self' ? 'SELF ASSESSMENT' : 'KNOWLEDGE TEST'}</span></p>
-<p style="font-size:18px"><b>You scored ${right} out of ${total}.</b></p>
+    const p100 = total ? Math.round((right / total) * 100) : 0;
+    const kind = att.source === 'self' ? 'Self Assessment' : att.source === 'course' ? (att.ldKind === 'module' ? 'Module quiz' : 'Final test') : 'Knowledge Test';
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(att.title)} · Your results</title><link rel="stylesheet" href="/report.css"></head><body style="margin:0;background:#F4F7F9">
+<div class="rp"><div class="rp-tools tools"><span class="hint">Choose "Save as PDF" in the print window.</span><button onclick="window.print()">Save as PDF / Print</button></div>
+<div class="rp-sheet">
+<div class="rp-band"><div class="rp-top"><span class="rp-k">${esc(kind)} · Your results</span><img src="/brand/novintix-logo.png" alt="Novintix"></div>
+<h1>${esc(att.title)}</h1><p>${esc(att.name)} · ${esc(when(started))} to ${esc(new Date(ended).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }))} IST</p></div>
+<div class="rp-body">
+<div class="rp-hero"><div class="rp-ring" style="--p:${p100};--rp-c:${p100 >= 70 ? '#12B76A' : p100 >= 40 ? '#F5A302' : '#E5383B'}"><span>${p100}%</span></div>
+<div><span class="rp-tag">${esc(kind)}</span><b class="big">You scored ${right} out of ${total}.</b><div class="rp-meta">Hi ${esc(att.name)}, here is how you did, question by question.</div></div></div>
 ${att.aiFeedback ? pfb.html(att.aiFeedback) : `<div class="tools" style="margin:14px 0;padding:12px 14px;border:1px dashed #f4a105;border-radius:10px;background:#fffaf0"><button id="ql-fb" onclick="(async function(b){b.disabled=true;b.textContent='Writing your feedback…';try{var r=await fetch('/api/qbank/a/${att.id}/feedback',{method:'POST'});var j=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(j.error||'Could not make the feedback');location.reload();}catch(e){b.disabled=false;b.textContent='✨ Get AI feedback';b.nextElementSibling.textContent=e.message;b.nextElementSibling.style.color='#b42318';}})(this)" style="font:inherit;font-weight:bold;padding:8px 14px;border-radius:8px;border:0;background:#f4a105;color:#1e2a33;cursor:pointer">✨ Get AI feedback</button> <span style="color:#6b7b86;font-size:13px">Personal tips on what you did well and what to revise, written from your answers.</span></div>`}
 ${att.source === 'self' ? '' : breakdown('category', 'By category', 'Category') + '\n' + breakdown('difficulty', 'By difficulty', 'Difficulty')}
 <h3 style="color:#033c59;margin:22px 0 8px">Question by question</h3>
@@ -346,8 +346,8 @@ ${att.source === 'self' ? '' : breakdown('category', 'By category', 'Category') 
 <tr style="background:#eef3f6;text-align:left"><th style="padding:6px">#</th><th style="padding:6px">Question</th><th style="padding:6px">Your answer</th><th style="padding:6px">Correct answer</th><th style="padding:6px;text-align:right">Points</th></tr>
 ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6px;vertical-align:top">${r.n}</td><td style="padding:6px;vertical-align:top">${esc(r.text)}</td><td style="padding:6px;vertical-align:top;white-space:pre-line;color:${r.status === 'Right' ? '#16a34a' : '#b91c1c'}">${r.yours ? `<b>${esc(r.status)}:</b> ${esc(r.yours)}` : '<b>No answer</b>'}</td><td style="padding:6px;vertical-align:top;white-space:pre-line">${esc(r.correct)}</td><td style="padding:6px;vertical-align:top;text-align:right">${r.points}</td></tr>${r.why ? `<tr><td></td><td colspan="4" style="padding:0 6px 10px;font-size:14px;white-space:pre-line;${r.status === 'Right' ? 'color:#33424d' : 'color:#b91c1c;font-weight:bold'}">${r.status === 'Right' ? '<b>Explanation:</b>' : 'Why:'} ${esc(r.why)}</td></tr>` : ''}`).join('')}
 </table>
-<p style="color:#6b7b86;font-size:12px;margin-top:24px">Novintix Quiz results for ${esc(att.name)}.</p>
-</div></div></body></html>`;
+<p class="rp-foot">Novintix Quiz Live · results for ${esc(att.name)}.</p>
+</div></div></div></body></html>`;
   }
 
   // Check a test's settings (used when creating and when editing). `existing` is the test being edited, if any.
@@ -882,5 +882,21 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     };
   }
 
-  return { publicRoute, hostRoute, newTestCode, startSelf, selfRecord, USED, ATT };
+  // An attempt made by another feature (L&D courses): the questions are already chosen. `reveal` shows each answer
+  // after it is given (a module quiz); `extra` is kept on the attempt (course, kind, test run).
+  async function startCustom(store, { title, questions, seconds, totalMinutes, reveal, name, email, extra }) {
+    const now = Date.now();
+    const att = {
+      id: randHex(16), source: 'course', reveal: !!reveal, testId: null, owner: null, title, name, email,
+      seconds: seconds || 0, untimed: !seconds, questions: questions.map((q) => prepare({ ...q })),
+      answers: [], index: 0, score: 0, done: false, startedAt: now, clock: newClock(totalMinutes || 0, now), ...(extra || {}),
+    };
+    att.deadline = nextDeadline(att, now);
+    await store.put(ATT(att.id), att);
+    return att;
+  }
+  // A finished-or-not attempt brought up to date (time-outs applied) without saving.
+  const refresh = (att) => advance(att, Date.now());
+
+  return { publicRoute, hostRoute, newTestCode, startSelf, selfRecord, USED, ATT, cleanQuestion, startCustom, reportRows, refresh, publicQuestion };
 }

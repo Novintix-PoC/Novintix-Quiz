@@ -7,14 +7,65 @@ Every deployed build gets an entry here. The live version is shown in the corner
 - Open `/host` and read the bottom-right footer: "Live build <version>".
 - Compare it with the newest entry below. If they differ, the newest build is not deployed yet.
 
-## How to record a new build
+## How to record and deploy a new build
 1. Update `public/version.json` (version = date-time IST, built = the same time in words, summary).
 2. Add an entry below with the same version, the changes, and the checks you ran.
-3. Commit and push to `main` so GitHub Actions deploys the build to Azure App Service, then verify the version label on the live site.
+3. Double-click `Deploy to Azure.bat`. It sends the build to GitHub (`main`); GitHub Actions deploys it to Azure App Service, and the file waits until the live site shows the new version (see DEPLOY.md).
 
 ---
 
-## 2026.12.14-1717 — current benchmark (live on Azure App Service)
+## 2026.12.15-1632 — current benchmark (built locally, not deployed)
+
+The 9 Dec build on Azure, without Cloudflare
+- **All features from 1–9 Dec are now in the Azure version:**
+  - the new design (left sidebar, motion, watermark, dark mode)
+  - host requests with time-limited hosts
+  - the master admin backup sign-in
+  - L&D courses with the 3-step builder, approvals, pilot testers and certificates
+- **Same platform as the 14 Dec Azure build:**
+  - Express on Azure App Service (Node.js 24)
+  - MongoDB Atlas (same collections, so live quizzes, results, question banks and Crossroads data stay)
+  - the GitHub Actions workflow
+- **No new Azure settings and no change for IT.** Microsoft sign-in still uses `/auth/redirect`.
+- **One Microsoft sign-in for everyone:**
+  - **Players** must sign in before joining a live game, test, self assessment, Crossroads check or course. Their name and email come from Microsoft and cannot be typed differently (also enforced on the server).
+  - **Hosts, L&D and admins** sign in the same way, and the host page picks up an existing sign-in from another tab.
+  - What each person may do comes from **Menu → Manage hosts** (host, L&D coordinator, L&D lead, admin, time-limited host).
+  - **Signing out** of the host page also ends the Microsoft session on that browser.
+- **Accounts move over by themselves at start-up:**
+  - active admins and hosts from the old `roles` collection (once)
+  - `INITIAL_ADMIN_EMAIL` always has an admin account
+  - accounts the 14 Dec build had copied are found by email
+- **Admin backup password:** the admin sets it in Manage hosts. It works when Microsoft sign-in is down (5 wrong tries = 15-minute pause, every try logged). Hosts cannot use passwords while Microsoft sign-in is on.
+- **Storage:** listing now supports order, limits and the whole store, so the data export includes every collection. Pictures and music stay on the App Service disk (`UPLOAD_DIR`).
+- **Removed:** Cloudflare (`wrangler.toml`, the Worker entry, `Deploy to Cloudflare.bat`, `Change host PIN.bat`), and the old role API (`/api/admin/roles`), replaced by Manage hosts.
+- **New:**
+  - `Deploy to Azure.bat` (+ `scripts/deploy.ps1`): checks the build number is new, sends to GitHub `main`, waits for the live build
+  - `DEPLOY.md`
+  - `.env.example`
+  - `src/accounts.js`
+- **AI:** optional Azure OpenAI (`AZURE_OPENAI_*`). Without it, the built-in text reports are used, as before.
+
+Checks (run against a MongoDB stand-in that stores data through the real BSON serializer; Microsoft sign-in simulated by a local-only test sign-in)
+- **Sign-in and roles (31):**
+  - pages and API need sign-in; the host page opens for the backup
+  - the app's Microsoft button goes to the server sign-in
+  - the initial admin, moved hosts and older accounts are recognised; members are not hosts
+  - typed name and email are replaced by the Microsoft ones (a second try with another email is refused)
+  - backup password sign-in works without Microsoft; hosts can't use passwords
+  - the export includes everything
+  - signing out ends the session
+- **Browser (10):**
+  - host page signed in; a new tab picks up the sign-in
+  - a live game: two signed-in players join with locked Microsoft name and email (a changed name is ignored), the board opens, the question reaches players
+  - not signed in → sent to sign in
+  - host sign-in page and request page open
+  - no page errors
+- **Pictures (8):** uploaded, kept on disk, returned byte for byte; identity applied on all player start paths.
+- **Host requests and L&D (10):** a member asks, the admin approves, and they become a time-limited host with no password link. An L&D lead creates a course with its code from the title and is kept to courses.
+- **Not run here:** a real Microsoft sign-in and a real MongoDB Atlas (no access from this workspace), and `Deploy to Azure.bat` on Windows. Check the first deploy on the live site.
+
+## 2026.12.14-1717 — deployed (live on Azure App Service until the build above)
 
 Migrated from Cloudflare Workers / Durable Objects to **Azure App Service (Node.js 24 LTS)** with **Microsoft Entra ID** authentication and **MongoDB Atlas** storage
 - **Hosting & Real-Time Engine (`server.js`, `src/worker.js`):** Ported the Durable Object `Hub` to an Express + `ws` server on Azure App Service with `trust proxy`, HSTS/CSP security headers (allowing Microsoft Teams stage embedding), and WebSocket origin verification.
@@ -27,7 +78,173 @@ Migrated from Cloudflare Workers / Durable Objects to **Azure App Service (Node.
 Checks
 - Local and Azure App Service verification: `/api/health` returns `200 ok`, unauthenticated requests redirect to Microsoft Entra ID login, legacy password endpoints return `410 Gone`, live WebSocket quiz gameplay syncs across host/player/board screens, and completed game results save into `quiz_live.results` in MongoDB Atlas.
 
-## 2026.11.30-1830 — current benchmark (built locally, not deployed)
+## 2026.12.09-2330 — built locally, not deployed (Cloudflare version; now part of the build above)
+
+Simpler course builder: three steps instead of six tabs
+- **Three steps**: 1 · Course and modules, 2 · Questions, 3 · Check and send, each with a Next button. Pilot testers see one "Try the course" view.
+- **No Save buttons**: everything saves as you type ("✓ Saved" beside the steps).
+- **Step 1**: the title and one row per module (name and SharePoint link). The course code is made from the title. Code, category, description, colour, minutes and module quizzes sit under "More details".
+- **SharePoint links are optional for now**: a module without one shows an amber "Link to add" tag, and step 3 lists a reminder that does not stop sending or approval. A link that is entered must start with https://.
+- **Step 2**: questions grouped by module, with a count on each (amber "No questions yet" when empty). Quick add right inside the module: the question, 2–6 answers with a circle for the right one, or True/False. Edit ✎ and delete ✕ per question. "Open the full editor" keeps Excel upload and every question type.
+- **Step 3**: the test settings in one sentence ("Each try: 6 questions picked at random from 6 · pass mark 70% · unlimited tries · default certificate · never expires") with Change to open them. "▶ Try it yourself" starts the final test straight away, without marking modules. Then the checks and Send for approval (or Approve and publish for the L&D lead). Pilot testers, reported problems, question check and history are under Advanced.
+- New courses draw up to 10 questions at random (all of them while the bank is smaller), and have no time limit per question.
+- The bell's "waiting for approval" opens step 3.
+
+Checks
+- API (72): includes code from title, module ids kept, missing links are a warning not an error, https rule, quick try skips module marks while the normal final test still needs them, sending without links. Fixed a test that depended on question order.
+- Screens (32): steps, autosave, "Link to add" only on modules without a link, quick add (multiple choice and true/false), full editor and back, one-sentence settings, try it yourself to a TEST certificate, pilot tester, report a problem, preview, send, tester view, lead approves from the bell, phone without sideways scroll. Host requests (58) and public requests (17) still pass. Dark mode and phone screenshots checked.
+
+## 2026.12.09-2230 — built locally, not deployed
+
+Ask to host without signing in; sign in with work email; moving background on every page
+- **Request to host needs no sign-in** (`/request`, the home page card, the sign-in page link): name and work email (company domain only), then the same short form. Requests sent from that browser are listed there with their progress, the admin's questions and a reply box; each has a private link to open it elsewhere. At most 3 open requests per email.
+- **Sign in with work email** and password (the account ID still works, for the admin and anyone without an email linked).
+- **Choose-your-own password links** (until Microsoft sign-in is on): approving a request from someone new, or adding a host without a password, shows the admin a one-time link to send them (Teams or email); it opens a "Choose your password" page and signs them in. Works once, for 7 days; a new link replaces the old one. Manage hosts → a person's ⋯ → "Link to choose a password" for new hosts or forgotten passwords.
+- **Moving background shapes on every page** (host app, player, panel, jury, requests, sign-in), not only the home page; the big page-level cards are frosted glass so the shapes show softly through. Reduced-motion settings respected.
+
+Checks
+- API (17): public request and its link, wrong link refused, ask-and-reply by link, approval link, set password once, sign in by email, add-host link, reset link replaces the old one.
+- Screens: request without sign-in, approval link pop-up, requester's approved card (17); L&D (20), host screen (22), bell (12), all question types (31), Crossroads (25): all pass.
+
+## 2026.12.09-2100 — built locally, not deployed
+
+New look, phase 4: reports and certificates
+- **One shared look for every printable page** (`public/report.css`): brand fonts, a deep-navy header band with the Novintix logo and the amber-to-blue line, rounded cards and tables, prints in colour on A4 with the buttons hidden.
+- **Player reports** (Knowledge Test, Self Assessment, course tries, Quiz Battle): new header band with the quiz and date, a score ring (green, amber or red by score; the rank for a Quiz Battle) and a clear headline; the question table and AI feedback below.
+- **Host quiz report**: header band, stat cards with the amber strip and big numbers, section titles with an amber rule; the old teal colours replaced with brand navy.
+- **Crossroads personal report**: header band added; Crossroads insights, team insights and dashboard leader pages get the new fonts, the glowing header band and the gradient line.
+- **Certificates**: brand fonts (Space Grotesk title, Inter text) with the course colour.
+
+Checks
+- Screenshots: Self Assessment report, host quiz report, Crossroads report, team insights, certificate.
+- Regression: personal feedback (20), team insights (22), Crossroads (25), L&D courses (20), all question types (31): all pass.
+
+## 2026.12.09-2000 — built locally, not deployed
+
+New look, phase 3: the player and the big screen
+- **Player** (phones and laptops): soft background glow; join card with the colour strip; sticky frosted top bar; headings in the new font; answer tiles with rounder corners that slide in one after another and lift on hover; timer bar with a gradient glow (navy in light, amber in dark, red when low); Correct / Not quite cards pop in with a green or red strip; game code and big numbers in gradient type; leaderboard rows slide in, with gold, silver and bronze rank badges.
+- **Big screen board**: glowing background with a slowly drifting shape; cards with the navy-blue-amber strip; frosted stat chips; join code in gradient type; the question now fills the whole screen with large answer tiles that slide in (it used to fill only the top half); bigger answer text; a glow on the countdown ring.
+- Panel and jury pages pick up the new colours, fonts and buttons.
+- All motion is off for people who ask their device for reduced motion.
+
+Checks
+- Screenshots of the player (join, lobby, question, result, leaderboard, final) on a phone in light and dark, and the board (lobby, question, reveal, leaderboard, final) in light and dark: no sideways scroll, no page errors.
+- Regression: board (3), all question types (31), panel (33), personal feedback (20), Crossroads (25), L&D courses (20), host screen (22), music (8): all pass.
+
+## 2026.12.09-1900 — built locally, not deployed
+
+New look, phase 2: the host app
+- **Left side bar** on wide screens (1080 px and up): every page grouped (Quizzes, Results, Setup, Admin, Account), the open page highlighted with an amber marker, and your name, role and Sign out at the foot. It hides during a live game so the game keeps the full width. Narrow screens keep the Menu button and its drawer (same items, same look). L&D accounts see only Courses.
+- Page titles in the new heading font; content centred up to 1240 px beside the side bar.
+- **Quiz library**: filters in one tinted toolbar; a quiet Select all line; new cards (colour strip, lift on hover, Host battle with Edit and Assign in one row, Self Assessment in a footer).
+- **Shared parts on every host page**: segmented tabs and view switches, green switches, tables with a tinted header and row hover, list rows that lift on hover, pop-up windows with a blurred backdrop and a soft pop-in, badges in the new colours, a bell that tilts on hover. All motion respects reduced motion.
+- Dark mode throughout: deep-ocean surfaces, amber for chosen tabs and main buttons.
+
+Checks
+- Screenshots of all ten side-bar pages in light and dark at 1440 px, and the phone menu: no sideways scroll, no page errors.
+- Regression (tests updated for the side bar, which replaces the Menu button on wide screens): host screen (22), bell (12), all question types (31), Crossroads (25), dashboard (13), personal feedback (20), music (8), L&D courses (16+), host requests (10+), panel (33): all pass.
+
+## 2026.12.09-1730 — built locally, not deployed
+
+New look, phase 1: design system, home page and sign-in (option B "clean future", with a deep-ocean dark mode)
+- **Design system** (`styles.css`): brand palette kept (Ocean Depth navy, Amber); new light background #F4F7F9 and a deep-ocean dark mode (#071A24 navy surfaces, amber as the main button colour) that follows Teams or the device; Teams high contrast kept.
+- **Fonts stored with the app** (`/fonts`, SIL Open Font License): Space Grotesk for headings, Inter for text.
+- Softer corners, layered shadows, clearer focus rings, inputs and buttons with hover lift; frosted sticky header with an amber line; the logo sits on a small white plate in dark mode so its colours stay exact.
+- **Subtle motion**: pages fade up as they draw, buttons lift on hover, toasts slide in, soft shapes drift slowly behind the home and sign-in pages. Turned off for people who ask their device for reduced motion.
+- **Home page**: "Learn. Play. Prove it." hero, the kinds of contest as chips, three cards (Join a quiz, I'm the host, Want to host?) with icons.
+- **Sign-in page**: intro on the left, the sign-in card on the right (stacked on phones); the request sign-in has its own heading; links between host sign-in and Request to host.
+- **Novintix watermark kept on every page**, now also on the home page (which also gets the copyright line and build label). In dark mode the watermark is a pale version of the logo so it still shows.
+- Every other page picks up the new colours and fonts; their own redesign (with the left sidebar) is phase 2.
+
+Checks
+- Screenshots in light and dark, desktop and phone: home, sign-in, request sign-in, host quiz library, player page; no sideways scroll, no page errors.
+- Regression: host requests (16), L&D courses (20), host screen (22), bell (12), all question types (31): all pass.
+
+## 2026.12.09-1600 — built locally, not deployed
+
+Request to host and Manage hosts redesigned
+- **Request form: 4 questions** instead of 11: what they want to run, type (chips), when (a date plus 1 day, 1 week or 1 month of host access), and an optional note. Name, email and department come from the sign-in.
+- **Request cards**: a Sent → Reviewed → Decision progress line; the admin's question shown with an answer box; the admin's last note; all messages folded away; Withdraw.
+- **Where to find it**: a third card on the home page ("Want to host?"), a "Request to host a contest" button on the sign-in page, and the short link **/request** (Host requests shows it with a Copy button). People without host access land on the form after signing in.
+- **Lighter look** (as in the mockup you liked): white cards, outlined chips that turn blue when chosen, a dark Send button; Manage hosts has search, filters and Add host in one bar inside the card, the role or access date as a badge next to the name, and the status on the right.
+- **Manage hosts**: one compact row per account (name, email, role, status or last sign-in); search; filters (Hosts, L&D, Time-limited, No email linked); **Add a person** opens a small window; a row's ⋯ opens its email, role, password and delete; the master admin row holds the backup password and the backup sign-in log. A red bar warns when accounts have no email linked while Microsoft sign-in is off.
+
+Checks
+- Screens (host requests, 18 checks; L&D, 20 checks): home card, /request, short form, ask-and-answer, approval, access list, compact Manage hosts with the admin row open, phone width; no page errors.
+- API (58 + 63 checks) on a clean server; bell, host screen and all question types still pass.
+
+## 2026.12.09-1500 — built locally, not deployed
+
+L&D courses, step 1: roles, course creation, course testing, approval by the L&D lead
+- **Roles** (Manage hosts → "What they do"): Host, **L&D coordinator**, **L&D lead**. L&D accounts work on courses only. Coordinators see their own courses (and ones they test); the lead and the admin see all.
+- **Courses** page: search, filters (drafts, waiting, live, archived), filter by coordinator for the lead, "Waiting for your approval" for the lead, **Default certificate** (lead).
+- A course in six tabs:
+  1. **Details and modules**: title, code, category, description, cover colour; modules with SharePoint or website link, minutes, module quiz on/off, reorder, Test link.
+  2. **Questions**: the same question editor and Excel upload as question banks; each question has a module and is used in the final test, the module quiz, or both.
+  3. **Final test** (Knowledge Test style): random from the bank, a set number per module, or every question; pass mark (default 70%), tries (unlimited by default), time per question, total time.
+  4. **Certificate and validity**: default or own wording ({name}, {course}, {score}, {date}), preview; never expires, repeat every N months, or due every year by a date (COBEC, ABAC, D&I).
+  5. **Testing**: the owner, the lead and pilot testers (L&D people only) take module quizzes and the final test in the player; "Mark complete (test)" stands in for SharePoint; a new final try needs the course reviewed again; certificates say TEST — NOT VALID; review questions; **Report a problem** on modules and questions; all test runs; **Question check** (right rate, most picked wrong answer, flags); Clear test data.
+  6. **Publish**: checks before going live (errors and warnings), **Send for approval** with a note, Withdraw; the lead **Approves and publishes** (optionally clearing test runs) or **Returns with a note**; move the course to another coordinator; history.
+- **Preview as learner**, **Duplicate** (next year's version), Archive, Delete (drafts).
+- Bell: the lead sees courses waiting; the coordinator sees returned or approved courses.
+- Certificates: A4 landscape page with Save as PDF, score, pass mark, date, valid until, certificate ID.
+- Fix: Sign in with Microsoft stored the sign-in with extra quotes, which would have signed people out straight away. Fixed before it was ever used.
+
+Not yet (next steps): enrolling learners, My learning, real certificates, completion from SharePoint, reports, course requests.
+
+Checks
+- API (63 checks): roles and limits, editing, questions, checks, module quiz with answers shown, final test with per-module draw, pass and TEST certificate, retake locked until review, try review, problems, question check, submit/return/approve, clear tests, duplicate, archive, move owner, delete, default certificate.
+- Screens (20 checks): coordinator builds a course, takes the module quiz and final test in the player, opens the certificate, reports a problem, previews, sends for approval; the lead approves from the bell; admin roles; phone width; no page errors.
+- Regression: host requests (58 + 14), bell, host screen, all question types, personal feedback, Crossroads, music, dashboard, panel: all pass.
+
+## 2026.12.09-1230 — built locally, not deployed
+
+Sign in with Microsoft, Request to host, time-limited host access, master admin backup
+- **Sign in with Microsoft (Entra ID)**, done by the app itself (works on Cloudflare now and Azure later). Turns on when the secrets `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` are set; redirect URI `https://<site>/api/auth/entra/callback`. Only the company tenant is accepted. Until then, sign-in works exactly as before.
+- With Microsoft sign-in on, **only the admin can use a password** (the master backup). Backup sign-in: 5 wrong passwords pause it for 15 minutes; every try is logged (Manage hosts → Backup sign-ins). Admin password at least 12 characters. The master account cannot be deleted.
+- **Manage hosts**: add a host by company email (ID made from the email); link or change the email of existing hosts so they keep their content. Passwords only shown while Microsoft sign-in is off (and never for time-limited hosts).
+- **Request to host** (`/host?view=request`, linked from the home page): anyone signed in with Microsoft fills in type, topic, purpose, audience, people, the time they need access, who runs it, help wanted. **My requests** shows status, the admin's notes, replies, Withdraw.
+- **Host requests** (admin menu): Approve for a time window (a host account is made from their email), Assign to a host who runs it, Ask for more information, Decline, each with a note. Bell notifications for the admin, the assigned host and the requester.
+- **Time-limited access**: the host sees only what they make and cannot be assigned others' content. Access starts and stops by itself; when it ends, their quizzes, Crossroads checks, question banks (with tests and attempts) and results move to the admin. The admin can give items back when approving new access, or from the access list; Extend and End now. Hosts can **Request more time**.
+- Deleting a host now moves all their content (not only quizzes) to the admin.
+- Local test servers only (`TEST_SIGNIN=1` in wrangler.test.toml, localhost): a test sign-in that stands in for Microsoft. Never on the live site.
+
+Checks
+- API (58 checks): test sign-in, linking emails, member limits, request → info → reply → approve, limited host sees only own content, expiry moves quiz and bank to admin, extend request with hand-back, give back, end now, extend after end, assign, upcoming window, decline, admin lockout and log, delete moves content.
+- Screens (16 checks, desktop, phone, dark): home link, sign-in with test box, request form, bell, admin requests, approved view, access list, Manage hosts; no page errors.
+- Regression: bell, host screen, all question types, panel, personal feedback, Crossroads API and screens, music, dashboard, back buttons, organiser: all pass. (ext-api Challenge checks still use the old scenario format, as before.)
+- Not testable here: the real Microsoft sign-in (needs the app registration).
+
+## 2026.12.01-1600 — built locally, not deployed
+
+Azure migration, phase 1: the app runs on Cloudflare and on Node.js (Azure App Service)
+- The app is now in `src/hub.js` and does not depend on Cloudflare. `src/worker.js` is a thin Cloudflare entry (Durable Object wrapper); deploying this build to Cloudflare behaves exactly as before.
+- Node.js server `server/index.mjs` (`npm start`): pages (same `/host`, `/play`, join links as Cloudflare), API, live connections (WebSockets with keep-alive pings for Azure), the visitor's address from `X-Forwarded-For`.
+- `server/store.mjs`: storage with the same behaviour as Cloudflare's (get / put / delete / list by prefix, copies in and out, binary data), kept in memory and written to an append-only file in `DATA_DIR` before each call returns; compacts itself.
+- `server/azure-openai.mjs`: Azure OpenAI in place of Workers AI (big deployment for insights, small for personal feedback; JSON-schema replies; usage reported for the daily budget). Without settings, reports are written without AI.
+- Admin **data Export** `GET /api/admin/export` (all records as JSON lines, binary as base64; sign-in sessions left out) and **Import** `POST /api/admin/import[?replace=1]` (only when the server runs with `ALLOW_IMPORT=1`).
+- `.env.example` with the Node / Azure settings; README section "Running on Node.js / Azure"; `package.json` gets `npm start`, `type: module` and the `ws` library.
+
+Checks
+- Cloudflare version after the split: all question types (31), host screen (22), Crossroads (26) pass.
+- Data move: 1,719 records exported from the Cloudflare version and imported into Node; exported again from Node: 0 missing, 0 different (pictures included). The existing admin signs in.
+- Node store (9 checks): key order, copies, limit/start, deletes, binary data and values after a restart, compaction.
+- Azure OpenAI adapter against a simulated endpoint (7 checks).
+- 32 test suites run against the Node server: 30 pass in full (470 checks). The 2 others (results-ui, jury-submit) are old tests that create Crossroads challenges in the pre-redesign format; they fail the same way on Cloudflare.
+- Load: 150 bot players connected at once to the Node server, no errors, about 130 MB memory.
+
+## 2026.12.01-1215 — built locally, not deployed
+
+Dashboard sound: Music off means silence
+- Fix: with Music switched off, the dashboard still played its short sounds: the countdown tick every second of a question, the chime at each leaderboard, and the question-start and time-up sounds. All sounds now follow the Music switch.
+- Fix: switching Music off now stops everything at once: the track, a track still loading, and any uploaded sound clip already playing (those could run on to the end before).
+- If the dashboard loses its connection it goes quiet (it cannot hear "off" while disconnected) and picks up again with the next update from the server.
+
+Checks
+- Music switch test (8 checks): ticks with music on; switched off: no track and no ticks; reveal, leaderboard and the next question stay silent; switched back on: ticks again; lost connection: quiet.
+- No-timer (13), live total time (9) and host screen (22) tests pass.
+
+## 2026.11.30-1830 — built locally, not deployed (the 14 Dec Azure build started from this)
 
 Personal AI feedback (Self assessment / Question bank tests and Live quizzes), inside the free AI allowance
 - Self assessment / QB report: "✨ Get AI feedback" button. Writes what you did well, what to revise (each missed question: why the right answer is right, using the explanation, and what was mixed up), tips and a closing line. Saved on the attempt; shown in the report (and its PDF) for the person and for hosts who open it.

@@ -1,7 +1,8 @@
 node_modules/
-.wrangler/
-.dev.vars
-.pin-is-set
 .env
 .env.*
+!.env.example
 uploads/
+data/
+.deploy-url
+env

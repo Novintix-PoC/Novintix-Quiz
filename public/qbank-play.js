@@ -7,10 +7,11 @@
   window.qbankRun = function (key, mode) {
     app.className = 'play';
     const self = mode === 'self';
+    const course = mode === 'course'; // an L&D course try: the person is known, so there is no join page
     const enc = encodeURIComponent(key);
     // The endpoints for the two kinds. The answer, report and retake-approval steps are shared.
-    const INFO = self ? `/api/practice-quiz/${enc}` : `/api/qbank/t/${enc}`;
-    const START = self ? `/api/practice-quiz/${enc}/start` : `/api/qbank/t/${enc}/start`;
+    const INFO = course ? `/api/ld/run/${enc}` : self ? `/api/practice-quiz/${enc}` : `/api/qbank/t/${enc}`;
+    const START = course ? `/api/ld/run/${enc}/start` : self ? `/api/practice-quiz/${enc}/start` : `/api/qbank/t/${enc}/start`;
     const RETAKE = self ? `/api/practice-quiz/${enc}/retake-request` : `/api/qbank/t/${enc}/retake`;
     const RETAKE_STATUS = self ? `/api/practice-quiz/${enc}/retake-status` : `/api/qbank/t/${enc}/retake-status`;
 
@@ -52,6 +53,12 @@
         app.innerHTML = `<h2 style="margin-top:0">${esc(d.title)}</h2><p class="qt-muted">${esc(msg)}</p>`;
         return;
       }
+      if (course) {
+        joined = { name: info.data.name, email: info.data.email, info: info.data };
+        const saved = store.get(attKey());
+        if (info.data.started || saved) { const r = await call(START, { method: 'POST', body: {} }); if (r.ok) return loadAttempt(r.data.attemptId); }
+        return lobby();
+      }
       joinForm(info.data);
     }
 
@@ -77,10 +84,12 @@
       plain();
       window.QLSoloLobby.show(app, {
         title: joined.info.title,
-        tag: self ? 'Self assessment' : '',
+        tag: course ? (joined.info.kind === 'module' ? 'Module quiz' : 'Final test') + (joined.info.test ? ' · test run' : '') : self ? 'Self assessment' : '',
         label: 'Start test',
         facts: QL.quizFacts({ count: joined.info.questions || joined.info.count || 0, totalMinutes: joined.info.totalMinutes || 0, seconds: self && joined.info.seconds !== 0 ? null : joined.info.seconds }),
-        attention: (self && joined.info && joined.info.seconds === 0 ? 'There is no time limit per question: each one waits for your answer. Then you see the correct answer and press Next.'
+        attention: (course && joined.info.kind === 'module' ? 'Practice: after each answer you see the correct answer and press Next. It does not count toward your result.'
+          : course ? `There is no time limit per question unless shown above. You pass with ${joined.info.passMark}% or more and get your certificate.` : null)
+          || (self && joined.info && joined.info.seconds === 0 ? 'There is no time limit per question: each one waits for your answer. Then you see the correct answer and press Next.'
           : self ? 'Each question ends when you answer or time runs out. Then you see the correct answer and press Next.'
           : joined.info && joined.info.seconds === 0 ? 'There is no time limit per question. Each question moves on when you submit your answer.'
           : 'Each question ends when you answer or time runs out.')
@@ -174,6 +183,30 @@
       // While the player is away from the window, nothing is put on the page; it is drawn when they come back.
       if (window.QLGuard && QLGuard.away) { QLGuard.deferred = render; return; }
       clearInterval(timer);
+      if (state.done && course) {
+        plain();
+        store.del(attKey());
+        app.innerHTML = '<p class="muted">Checking your result…</p>';
+        call(`/api/ld/run/${enc}/result`).then((r) => {
+          const d = r.data || {};
+          const mod = d.kind === 'module';
+          app.innerHTML = `
+            ${d.test ? '<p class="pill" style="display:inline-block">Test run</p>' : ''}
+            <h2 style="margin-top:0">${mod ? 'Module quiz finished' : d.passed ? '🎉 You passed' : 'Final test finished'}</h2>
+            <p style="font-size:1.2rem">You scored <b>${d.right}</b> out of ${d.total} (${d.score}%).${mod ? '' : ` The pass mark is ${d.passMark}%.`}</p>
+            ${state.timedOut ? `<p class="tclock red" style="animation:none">⏱ Time ran out after ${state.answered} of ${state.total} questions answered.</p>` : ''}
+            ${!mod && !d.passed ? '<p class="muted">Review the course again, then come back for another try.</p>' : ''}
+            <div class="card center stack">
+              ${d.passed ? '<div><a class="button primary big" id="qt-cert" target="_blank" rel="noopener">🎓 Open your certificate</a></div>' : ''}
+              <div><button id="qt-report" class="big">🖨 Your answers (PDF)</button></div>
+              <div><button id="qt-close" class="ghost">Close this tab</button></div>
+            </div>`;
+          const c = document.getElementById('qt-cert'); if (c) c.href = d.certUrl;
+          document.getElementById('qt-report').onclick = () => window.open(`/api/qbank/a/${state.id}/report`, '_blank');
+          document.getElementById('qt-close').onclick = () => window.close();
+        });
+        return;
+      }
       if (state.done) {
         plain();
         app.innerHTML = `

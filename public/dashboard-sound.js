@@ -53,9 +53,15 @@
   let libIds = [];
   let sfxIds = [];                      // ids of the uploaded sound effects                      // ids of all library tracks, for Random
   let phaseKey = null, phasePick = null; // the random library track chosen for the current phase
+  let played = 0;                       // sounds played so far (for checks)
+  const oneShots = new Set();           // uploaded clips playing once (start, countdown, time up), so "off" can stop them
   const libBuffers = new Map();         // id -> AudioBuffer
   const libLoading = new Map();         // id -> promise
   try { muted = localStorage.getItem(KEY) === 'muted'; } catch (e) { /* storage may be blocked */ }
+
+  // Any sound at all: the page has started its audio, is not muted, and the host has music switched on.
+  let offlineNow = false;              // the connection is lost: quiet until a fresh update arrives
+  const audible = () => !!ctx && started && !muted && !offlineNow && settings.on !== false;
 
   // One short tone with a quick attack and a fade out.
   function note(freq, t, dur, vol, type, cutoff) {
@@ -126,15 +132,19 @@
   function playSound(name, t) {
     if (LIB_RE.test(name)) { // an uploaded clip: one play, no loop, no fade
       loadLib(name.slice(4)).then((audio) => {
-        if (!audio || !ctx || !started || muted) return;
+        if (!audio || !audible()) return;
         const src = ctx.createBufferSource();
         src.buffer = audio; src.connect(master);
+        src.onended = () => oneShots.delete(src);
+        oneShots.add(src);
         src.start(Math.max(ctx.currentTime, t));
+        played++;
       });
       return;
     }
+    if (!audible()) return;
     const fn = SOUNDS[name];
-    if (fn) fn(t);
+    if (fn) { fn(t); played++; }
   }
 
   // Load the uploaded clips chosen in the settings before they are needed, so the first tick is not late.
@@ -185,11 +195,20 @@
     setTimeout(() => { try { old.bus.disconnect(); } catch (e) { /* already gone */ } }, (MUSIC_FADE + 0.2) * 1000);
   }
 
+  // The host switched music off: stop the track, anything still loading, and every clip that is playing, at once.
+  function silenceAll() {
+    if (!ctx) return;
+    libToken++;
+    stopTrack();
+    for (const src of oneShots) { try { src.stop(); } catch (e) { /* already stopped */ } }
+    oneShots.clear();
+  }
+
   // Start a library track, looped. Until it has loaded, the current track keeps playing.
   function playLib(want) {
     const token = ++libToken;
     loadLib(want.slice(4)).then((audio) => {
-      if (token !== libToken || !ctx) return;
+      if (token !== libToken || !ctx || settings.on === false || offlineNow) return;
       if (!audio) { playTrack('off'); return; } // deleted or unreadable: silence
       stopTrack();
       const bus = ctx.createGain();
@@ -241,7 +260,7 @@
     timeUpFor = st.qIndex;
     stopTrack();
     // The buzzer waits for the music's fade-out, so the two never play over each other.
-    if (started && !muted && settings.timeup !== 'off') {
+    if (audible() && settings.timeup !== 'off') {
       const avoid = openPickFor === st.qIndex ? openPick : null;
       const name = settings.timeup === 'random' ? randomSound(TIMEUP_SOUNDS, avoid, settings.timePool) : settings.timeup;
       if (name) playSound(name, ctx.currentTime + MUSIC_FADE + 0.02);
@@ -274,14 +293,14 @@
 
   // Short sounds on top of the music.
   function startCue() {
-    if (!ctx || !started || muted) return;
+    if (!audible()) return;
     const name = settings.startCue === 'random' ? randomSound(START_SOUNDS, null, settings.openPool) : settings.startCue;
     openPick = name; openPickFor = st ? st.qIndex : null;
     if (name) playSound(name, ctx.currentTime + 0.05);
   }
 
   function cue(kind) {
-    if (!ctx || !started || muted) return;
+    if (!audible()) return;
     const t = ctx.currentTime + 0.05;
     const notes = kind === 'leaderboard' ? [69, 73, 76, 81] : [76, 81];
     notes.forEach((m, i) => note(mtof(m), t + i * 0.12, 0.6, 0.07, 'sine', 4000));
@@ -289,7 +308,7 @@
 
   // The countdown: one sound every second of the question, and the time-up sound when the time runs out.
   function checkCountdown() {
-    if (!ctx || !started || muted || !st || !st.endsAt || st.paused || st.state !== 'question') return;
+    if (!audible() || !st || !st.endsAt || st.paused || st.state !== 'question') return;
     const now = Date.now() + clockOffset;
     if (st.readyUntil && now < st.readyUntil) return;
     const rem = st.endsAt - now;
@@ -314,7 +333,7 @@
   function save() { try { localStorage.setItem(KEY, muted ? 'muted' : 'on'); } catch (e) { /* ignore */ } }
 
   function applyTrack() {
-    if (!started) return;
+    if (!started || offlineNow) return;
     const want = trackFor(st);
     if (want !== null && want !== undefined) playTrack(want);
   }
@@ -327,7 +346,9 @@
     if (next !== st) {
       st = next;
       clockOffset = next.serverNow ? next.serverNow - Date.now() : 0;
+      const wasOn = settings.on !== false;
       settings = normalize(next.music);
+      if (wasOn && settings.on === false) silenceAll(); // switched off: everything stops now
     }
     // A new phase (state or question) chooses a new random library track, once.
     // Reveal belongs to the same question as the question itself, so it keeps the same random track.
@@ -371,9 +392,12 @@
 
   window.QLMusic = {
     onState: onState,
+    // Connection lost: the dashboard cannot hear the host switch music off, so it goes quiet until the next update.
+    offline: function () { offlineNow = true; silenceAll(); },
+    online: function () { offlineNow = false; },
     status: function () {
       return { started: started, muted: muted, track: track ? track.want : null, want: track ? track.want : null,
-        ctxState: ctx ? ctx.state : null, settings: settings, volume: master ? master.gain.value : null, libTracks: libIds.length };
+        ctxState: ctx ? ctx.state : null, settings: settings, volume: master ? master.gain.value : null, libTracks: libIds.length, played: played, oneShots: oneShots.size };
     },
   };
   // A dashboard opened on its own plays its music. One shown inside the host page (an embedded frame) stays silent,

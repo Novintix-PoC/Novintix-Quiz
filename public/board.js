@@ -16,7 +16,8 @@
       if (!res || !res.ok) { waitingMsg = 'This game was not found. It may have ended.'; render(true); }
     });
   });
-  socket.on('board', (s) => { QL.syncClock(s.serverNow); st = s; render(); });
+  socket.on('board', (s) => { QL.syncClock(s.serverNow); st = s; if (window.QLMusic && window.QLMusic.online) window.QLMusic.online(); render(); });
+  socket.on('disconnect', () => { if (window.QLMusic && window.QLMusic.offline) window.QLMusic.offline(); });
 
   function topBar() {
     return h('div', { class: 'strip' },

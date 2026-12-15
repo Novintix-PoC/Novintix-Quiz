@@ -6,7 +6,7 @@ Status key: **Live** = on the live site (build 2026.11.13-1618). **Local** = bui
 
 Working rules agreed with the user:
 - Confirm the scope before building anything new.
-- Do not deploy. The user deploys from their PC with the "Deploy to Cloudflare" file.
+- Do not deploy. The user deploys from their PC with "Deploy to Azure.bat" (GitHub `main` → GitHub Actions → Azure App Service).
 - Keep the live game working as it is. New features are added as separate types, not by changing the live flow.
 - Keep the Worker name `quiz-live` in any zip meant for live.
 
@@ -89,7 +89,7 @@ A separate test type in the same app. The live game workflow is not changed.
 
 **Players**
 - **Join, then lobby (same as Practice):** the player enters name and work email and presses Join. The lobby shows "You're in", the question count and timers, and **How to answer** for each question type in this test. Only the player sees it. Nothing is recorded until **Start test** is pressed, so going back does not use the one attempt.
-- A work email is required, and it must end in the domain set in `wrangler.toml` (currently `novintix.com`).
+- A work email is required, and players sign in with their Microsoft work account (Entra ID); the optional `ALLOWED_EMAIL_DOMAIN` app setting limits typed emails when sign-in is off.
 - One attempt per email per test. Group check: matched by email only, not case-sensitive.
 - Each question has its own timer. The server enforces it, and an unanswered question counts as missed.
 - Players never receive the correct answers.

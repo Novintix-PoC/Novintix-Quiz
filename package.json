@@ -1,7 +1,7 @@
 {
   "name": "quiz-live-azure",
-  "version": "2.0.0",
-  "description": "Live quiz platform on Azure App Service with Entra ID and MongoDB.",
+  "version": "2.1.0",
+  "description": "Live quiz, knowledge test and L&D course platform on Azure App Service with Microsoft Entra ID sign-in and MongoDB Atlas.",
   "type": "module",
   "main": "server.js",
   "scripts": {
@@ -10,8 +10,8 @@
     "simulate": "node scripts/simulate.js"
   },
   "engines": {
-  "node": ">=20.0.0"
-},
+    "node": ">=20.0.0"
+  },
   "dependencies": {
     "@azure/msal-node": "^2.16.0",
     "connect-mongo": "^5.1.0",
@@ -19,7 +19,6 @@
     "express": "^4.21.2",
     "express-session": "^1.18.1",
     "mongodb": "^6.12.0",
-    "multer": "^1.4.5-lts.1",
     "ws": "^8.18.0"
   },
   "private": true

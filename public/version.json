@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.14-1717",
-  "built": "14 Dec 2026, 5:17 pm IST",
-  "summary": "Migrated hosting to Azure App Service (Node.js) with Microsoft Entra ID SSO and MongoDB Atlas"
+  "version": "2026.12.15-1632",
+  "built": "15 Dec 2026, 4:32 pm IST",
+  "summary": "All 1-9 Dec features on Azure (no Cloudflare); one Microsoft sign-in; Deploy to Azure.bat"
 }

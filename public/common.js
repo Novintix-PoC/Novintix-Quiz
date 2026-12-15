@@ -309,7 +309,24 @@ window.QL.demo = function (type) {
 (function brandLayer() {
   const LOGO = '/brand/novintix-logo.png';
   const TILE_W = 360, TILE_H = 260; // CSS pixels for one tile; drawn at 2x for sharp edges
-  function makeTile(img) {
+  // dark: the logo drawn in a pale blue-white, for dark backgrounds.
+  function makeTile(img, dark) {
+    if (dark) {
+      const t = document.createElement('canvas');
+      t.width = img.width; t.height = img.height;
+      const tg = t.getContext('2d');
+      tg.drawImage(img, 0, 0);
+      // The logo file has a white background: white turns see-through, the letters turn pale blue-white.
+      const d = tg.getImageData(0, 0, t.width, t.height), px = d.data;
+      for (let i = 0; i < px.length; i += 4) {
+        const light = (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11) / 255;
+        const ink = Math.max(Math.max(0, 1 - light), (Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2])) / 255);
+        px[i + 3] = Math.round(px[i + 3] * Math.min(1, ink * 1.6));
+        px[i] = 207; px[i + 1] = 224; px[i + 2] = 234;
+      }
+      tg.putImageData(d, 0, 0);
+      img = t;
+    }
     const c = document.createElement('canvas');
     c.width = TILE_W * 2; c.height = TILE_H * 2;
     const g = c.getContext('2d');
@@ -329,6 +346,14 @@ window.QL.demo = function (type) {
     return c.toDataURL('image/png');
   }
   function mount() {
+    // Soft shapes drifting slowly behind every page (the big-screen board draws its own).
+    if (!document.querySelector('body > .v2-shapes') && !document.querySelector('body > .board')) {
+      const shapes = document.createElement('div');
+      shapes.className = 'v2-shapes';
+      shapes.setAttribute('aria-hidden', 'true');
+      shapes.innerHTML = '<i></i><i></i><i></i><i></i>';
+      document.body.prepend(shapes);
+    }
     const wm = document.createElement('div');
     wm.className = 'wm';
     wm.setAttribute('aria-hidden', 'true');
@@ -340,7 +365,10 @@ window.QL.demo = function (type) {
   }
   const img = new Image();
   img.onload = () => {
-    try { document.documentElement.style.setProperty('--wm-url', `url("${makeTile(img)}")`); } catch { /* the page still works without the watermark */ }
+    try {
+      document.documentElement.style.setProperty('--wm-url', `url("${makeTile(img)}")`);
+      document.documentElement.style.setProperty('--wm-url-dark', `url("${makeTile(img, true)}")`);
+    } catch { /* the page still works without the watermark */ }
   };
   img.src = LOGO;
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);

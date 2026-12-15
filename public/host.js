@@ -32,13 +32,20 @@ let shuffleDraft = null;
       if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('nt-flash'); setTimeout(() => el.classList.remove('nt-flash'), 2400); }
     }
     async function refresh() {
-      wrap.hidden = !me; // only for signed-in hosts
-      if (!me) { items = []; paint(); return; }
+      wrap.hidden = !token; // only for signed-in hosts
+      if (!token) { items = []; paint(); return; }
       // Quiet requests: a background check never signs anyone out or shows errors.
-      const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      const [kt, sa, ct] = await Promise.all([get('/api/qbank/retakes'), get('/api/practice-retakes'), get('/api/contests/launches')]);
-      if (kt === null && sa === null && ct === null) return; // signed out or offline: keep what is shown
+      const get = (u) => fetch(u, { headers: { 'x-host-token': token } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const member = me && me.role === 'member';
+      const ldRole = me && (me.role === 'ld' || me.role === 'ldlead');
+      const [kt, sa, ct, hr, ld] = await Promise.all(member ? [null, null, null, get('/api/host-requests/notify'), null]
+        : ldRole ? [null, null, null, null, get('/api/ld/notify')]
+        : [get('/api/qbank/retakes'), get('/api/practice-retakes'), get('/api/contests/launches'), get('/api/host-requests/notify'), me && me.role === 'admin' ? get('/api/ld/notify') : null]);
+      if (kt === null && sa === null && ct === null && hr === null && ld === null) return; // signed out or offline: keep what is shown
       const next = [];
+      for (const x of ld || []) next.push({ icon: { approve: '🎓', returned: '↩', approved: '✅' }[x.kind] || '🎓', title: x.title, meta: x.meta, at: x.at, go: () => getLd().open(x.id, 'finish') });
+      for (const x of hr || []) next.push({ icon: { admin: '🙋', assigned: '👤', mine: x.title.includes('not') ? '✖' : x.title.includes('information') ? '❓' : '✅', ending: '⏱' }[x.kind] || '🙋', title: x.title, meta: x.meta, at: x.kind === 'ending' ? 0 : x.at,
+        go: () => (x.kind === 'admin' ? getHostReq().admin('requests') : getHostReq().mine()) });
       for (const r of kt || []) if (r.status === 'pending') next.push({ icon: '📝', title: `${r.name || r.email} asks to retake a Knowledge Test`, meta: `${r.title || 'Knowledge Test'} · ${r.email}`, at: r.at || 0, go: () => openResults('qb', 'qb-retakes') });
       for (const r of sa || []) next.push({ icon: '🔁', title: `${r.name || r.email} asks to retake a Self Assessment`, meta: `${r.title || 'Self Assessment'} · ${r.email}`, at: r.requestedAt || 0, go: () => openResults('practice', 'sa-retakes') });
       for (const x of ct || []) if (x.requests > 0) next.push({ icon: '🔀', title: `${x.requests} ${x.requests === 1 ? 'person asks' : 'people ask'} to join a Crossroads check`, meta: `${x.title} · ${x.name}`, at: x.lastRequestAt || x.createdAt || 0, go: () => getContestUi().viewLaunch(x.id, 'requests', () => { resultsTab = 'contests'; showHistory(); }) });
@@ -58,7 +65,7 @@ let shuffleDraft = null;
           h('span', { class: 'nt-ic', 'aria-hidden': 'true' }, it.icon),
           h('span', { class: 'nt-t' }, h('b', null, it.title), h('span', { class: 'muted small' }, `${it.meta}${it.at ? ' · ' + ago(it.at) : ''}`)),
           h('span', { class: 'nt-go', 'aria-hidden': 'true' }, '›')))))
-          : h('p', { class: 'muted nt-empty' }, 'Nothing is waiting for you. Retake requests and requests to join a Crossroads check will show up here.'));
+          : h('p', { class: 'muted nt-empty' }, 'Nothing is waiting for you. Retake requests, requests to join a Crossroads check and requests to host will show up here.'));
     }
     function toggle(force) {
       open = force === undefined ? !open : force;
@@ -136,27 +143,28 @@ let shuffleDraft = null;
 
   // Closes the menu, then runs the page it chose.
   const go = (action) => { closeMenu(); action(); };
-  function signOut() {
-    session.del('ql:token');
-    token = '';
-    me = null;
-    location.href = '/auth/logout';
+  async function signOut() {
+    try { await api('POST', '/api/auth/logout'); } catch { /* signing out anyway */ }
+    signedOut();
   }
+  window.QLSignOut = signOut;
   function menuItem(current, key, label, icon, action) {
     const on = current === key;
     return h('button', { class: 'menu-item' + (on ? ' on' : ''), ...(on ? { 'aria-current': 'page' } : {}), onclick: () => go(action) },
       h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, icon), label);
   }
-  function openMenu(current) {
-    closeMenu();
+  // The pages each kind of account can open: used by the side bar (wide screens) and the Menu drawer (narrow ones).
+  function navParts(current) {
     const admin = me && me.role === 'admin';
-    const who = me ? `Signed in as ${me.name || me.id}${me.email ? ' (' + me.email + ')' : ''}${admin ? ' · Admin' : ''}` : '';
-    const scrim = h('div', { class: 'menu-scrim', onclick: closeMenu });
-    const panel = h('nav', { class: 'menu-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
-      h('div', { class: 'menu-head' },
-        h('img', { src: '/brand/novintix-logo.png', alt: 'Novintix', height: '26' }),
-        h('button', { class: 'icon-btn', 'aria-label': 'Close menu', onclick: closeMenu }, '✕')),
-      h('p', { class: 'muted small menu-who' }, who),
+    const out = (label) => h('button', { class: 'menu-item', onclick: () => go(signOut) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, '⏻'), label);
+    if (isLd()) return [
+      h('div', { class: 'menu-sec' }, 'Learning and development'),
+      menuItem(current, 'courses', 'Courses', '🎓', showCourses),
+      h('div', { class: 'menu-sec' }, 'Account'),
+      me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
+      out('Sign out')];
+    if (me && me.role === 'member') return [menuItem(current, 'myrequests', 'My requests', '🙋', () => showMyRequests()), out('Sign out')];
+    return [
       h('div', { class: 'menu-sec' }, 'Quizzes'),
       menuItem(current, 'quizzes', 'Quizzes', '📚', showHome),
       menuItem(current, 'qbank', 'Knowledge Tests', '🧮', () => showQbank()),
@@ -168,18 +176,55 @@ let shuffleDraft = null;
       menuItem(current, 'groups', 'Groups', '👥', showGroups),
       menuItem(current, 'music', 'Music library', '🎵', showMusicLib),
       admin ? h('div', { class: 'menu-sec' }, 'Admin') : null,
+      admin ? menuItem(current, 'hostreq', 'Host requests', '🙋', showHostRequests) : null,
+      admin ? menuItem(current, 'courses', 'Courses (L&D)', '🎓', showCourses) : null,
       admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
       h('div', { class: 'menu-sec' }, 'Account'),
-      // menuItem(current, 'password', 'Change password', '🔑', showPassword),
-      h('button', { class: 'menu-item', onclick: () => go(signOut) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, '⏻'), 'Sign out'));
+      menuItem(current, 'myrequests', me && me.limited ? 'My access and requests' : 'Request to host', admin ? '📝' : '🙋', () => showMyRequests()),
+      me && me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
+      out('Sign out')];
+  }
+  const whoLine = () => {
+    if (!me) return '';
+    if (isLd()) return me.role === 'ldlead' ? 'L&D lead' : 'L&D coordinator';
+    if (me.role === 'member') return 'Requesting to host';
+    return me.role === 'admin' ? 'Admin' : me.limited && me.access ? `Host until ${QL.fmtIST(me.access.until)}` : 'Host';
+  };
+  function openMenu(current) {
+    closeMenu();
+    const scrim = h('div', { class: 'menu-scrim', onclick: closeMenu });
+    const panel = h('nav', { class: 'menu-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
+      h('div', { class: 'menu-head' },
+        h('img', { src: '/brand/novintix-logo.png', alt: 'Novintix', height: '26' }),
+        h('button', { class: 'icon-btn', 'aria-label': 'Close menu', onclick: closeMenu }, '✕')),
+      me ? h('p', { class: 'muted small menu-who' }, `${me.name || me.id || me.email} · ${whoLine()}`) : null,
+      ...navParts(current));
     document.body.append(scrim, panel);
     openedMenu = { scrim, panel, returnTo: document.activeElement };
     const first = panel.querySelector('.menu-item.on') || panel.querySelector('.menu-item');
     if (first) first.focus();
   }
+  // The side bar on wide screens: always there once signed in; the page that is open is highlighted.
+  let sideCurrent = '';
+  function renderSide(current) {
+    if (current !== undefined) sideCurrent = current;
+    let side = document.getElementById('side-nav');
+    if (!me || !token) { if (side) side.remove(); document.body.classList.remove('has-side'); return; }
+    const name = me.name || me.id || me.email || '';
+    const kids = [
+      h('div', { class: 'side-items' }, ...navParts(sideCurrent).filter(Boolean).filter((n) => !(n.textContent || '').includes('Sign out'))),
+      h('div', { class: 'side-me' },
+        h('span', { class: 'side-av', 'aria-hidden': 'true' }, name.charAt(0).toUpperCase()),
+        h('span', { class: 'side-who' }, h('b', null, name), h('span', { class: 'muted small' }, whoLine())),
+        h('button', { class: 'icon-btn ghost', title: 'Sign out', 'aria-label': 'Sign out', onclick: signOut }, '⏻'))];
+    if (!side) { side = h('nav', { id: 'side-nav', class: 'side-nav', 'aria-label': 'Main' }); document.body.append(side); }
+    side.replaceChildren(...kids);
+    document.body.classList.add('has-side');
+  }
 
   // The header of a main page: the menu button, the title and a one-line description.
   function pageHead({ current, title, sub, actions = [] }) {
+    renderSide(current);
     return h('header', { class: 'page-head' },
       h('div', { class: 'page-title' },
         h('button', { class: 'menu-btn', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', onclick: () => openMenu(current) }, h('span', { 'aria-hidden': 'true' }, '☰'), ' Menu'),
@@ -188,6 +233,7 @@ let shuffleDraft = null;
   }
   // The header of a page opened from a list: a Back button, the title and its actions.
   function subHead({ back, title, actions = [] }) {
+    renderSide();
     return h('header', { class: 'page-head' },
       h('div', { class: 'page-title' },
         h('button', { class: 'page-back', onclick: back }, '← Back'),
@@ -199,6 +245,16 @@ let shuffleDraft = null;
   let contestUi = null;
   const getContestUi = () => (contestUi = contestUi || window.QLContestHost.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, token: () => token, assignDialog }));
   function showContests() { getContestUi().list(); }
+  // Requests to host a contest, and time-limited access (their screens are in host-requests.js).
+  let hostReqUi = null;
+  const getHostReq = () => (hostReqUi = hostReqUi || window.QLHostReq.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, getMe: () => me, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
+  async function showMyRequests(open) { try { if (!me) me = await api('GET', '/api/auth/me'); } catch { return; } getHostReq().mine({ open }); }
+  function showHostRequests() { getHostReq().admin(); }
+  // L&D courses (their screens are in ld.js).
+  let ldUi = null;
+  const getLd = () => (ldUi = ldUi || window.QLCourses.create({ h, mount, app, api, pageHead, subHead, getMe: () => me, token: () => token, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
+  const isLd = () => me && (me.role === 'ld' || me.role === 'ldlead');
+  async function showCourses() { try { if (!me) me = await api('GET', '/api/auth/me'); } catch { return; } getLd().list(); }
   // Admin Dashboard: rankings across Quiz Battles (and Self Assessments).
   let dashUi = null;
   function showDashboard() {
@@ -221,58 +277,120 @@ let shuffleDraft = null;
   }
   function signedOut() {
     session.del('ql:token'); token = ''; me = null;
+    renderSide();
     showLogin('Please sign in again.');
   }
   async function signIn(url, body) {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Could not sign in');
-    token = j.token; me = j.user;
+    token = j.token; me = null; // the full account (with access and password details) loads next
     session.set('ql:token', token);
     return j;
   }
 
   // ------------------------------------------------ sign in (first time: create the admin account)
-  async function showLogin(msg) {
+  // Choosing a password from the one-time link the admin sent (new hosts, or a reset).
+  async function showSetPassword(t) {
     app.classList.remove('live-mode');
-    let identity = null;
-    try {
-      const r = await fetch('/api/me');
-      const d = await r.json().catch(() => ({}));
-      if (d && d.authenticated && d.user) identity = d.user;
-    } catch {}
-
-    const returnTo = encodeURIComponent(location.pathname + location.search);
-
-    // User signed in with Microsoft, but does not have Host or Admin role
-    if (identity && identity.role !== 'admin' && identity.role !== 'host') {
-      mount(
-        app,
-        h('div', { class: 'narrow', style: 'margin:8vh auto 0' },
-          h('div', { class: 'card stack' },
-            h('h1', null, 'Host access required'),
-            h('p', null, `You are signed in as `, h('b', null, identity.name), ` (${identity.email}), which currently has Player access only.`),
-            h('p', { class: 'muted small' }, 'Ask an administrator to add your work email under Manage hosts, then sign out and sign back in.'),
-            h('div', { class: 'ctl' },
-              h('a', { class: 'button primary', href: '/', style: 'text-decoration:none' }, 'Join a quiz'),
-              h('a', { class: 'button', href: '/auth/logout', style: 'text-decoration:none' }, 'Sign out'))))
-      );
-      return;
-    }
-
-    mount(
-      app,
-      h('div', { class: 'narrow', style: 'margin:8vh auto 0' },
-        h('div', { class: 'card stack' },
-          h('h1', null, 'Host a quiz'),
-          h('p', { class: 'muted' }, 'Sign in with your Novintix Microsoft account to create quizzes, run live games, and view results.'),
-          msg ? h('p', { class: 'err' }, msg) : null,
-          h('a', {
-            class: 'button primary big full',
-            href: `/auth/login?returnTo=${returnTo}`,
-            style: 'text-align:center;text-decoration:none;display:block;padding:14px 22px',
-          }, 'Sign in with Microsoft')))
-    );
+    mount(app, h('p', { class: 'muted' }, 'Checking your link…'));
+    let info;
+    try { const r = await fetch('/api/auth/set-password?t=' + encodeURIComponent(t)); info = await r.json(); if (!r.ok) throw new Error(info.error); }
+    catch (e) { mount(app, h('div', { class: 'narrow', style: 'margin:10vh auto 0' }, h('div', { class: 'card stack' }, h('h1', null, 'Link not valid'), h('p', { class: 'muted' }, e.message || 'Ask the admin for a new link.'), h('a', { class: 'btn', href: '/host' }, 'Go to sign-in')))); return; }
+    const pw = h('input', { type: 'password', autocomplete: 'new-password', id: 'sp1' }), pw2 = h('input', { type: 'password', autocomplete: 'new-password', id: 'sp2' });
+    const msg = h('p', { class: 'err', role: 'alert', style: 'margin:0' });
+    mount(app, h('div', { class: 'login-wrap' },
+      h('div', { class: 'login-intro' }, h('span', { class: 'kicker' }, 'Novintix · Quiz Live'), h('h1', null, `Welcome, ${String(info.name).split(' ')[0]}`),
+        h('p', null, 'Choose a password. From now on you sign in with your work email and this password.')),
+      h('div', { class: 'login-side' }, h('form', { class: 'card stack login-card', onsubmit: async (e) => {
+        e.preventDefault(); msg.textContent = '';
+        if (pw.value !== pw2.value) { msg.textContent = 'The two passwords do not match.'; return; }
+        try {
+          const r = await fetch('/api/auth/set-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t, password: pw.value }) });
+          const j = await r.json(); if (!r.ok) throw new Error(j.error);
+          token = j.token; me = null; session.set('ql:token', token);
+          const shapes = document.querySelector('body > .v2-shapes'); if (shapes && shapes.dataset.login) shapes.remove();
+          history.replaceState(null, '', '/host'); QL.toast('Password saved'); showHome();
+        } catch (ex) { msg.textContent = ex.message; }
+      } },
+        h('h2', null, 'Choose your password'),
+        h('div', null, h('label', null, 'Work email'), h('input', { type: 'text', value: info.email || info.id, disabled: true })),
+        h('div', null, h('label', { for: 'sp1' }, 'New password (8 characters or more)'), pw),
+        h('div', null, h('label', { for: 'sp2' }, 'Type it again'), pw2),
+        msg, h('button', { class: 'primary big full', type: 'submit' }, 'Save and sign in')))));
+    pw.focus();
+  }
+  // The request form is wanted: /request, or /host?view=request.
+  const wantsRequest = () => param('view') === 'request' || /^\/request\/?$/.test(location.pathname);
+  async function showLogin(msg, purpose) {
+    app.classList.remove('live-mode');
+    let st = {};
+    try { st = await (await fetch('/api/auth/status')).json(); } catch { /* shown below */ }
+    const setup = !!st.setupNeeded;
+    const after = () => (purpose === 'request' || wantsRequest() ? showMyRequests('new') : showHome());
+    const idIn = h('input', { id: 'uid', type: 'text', inputmode: setup ? 'text' : 'email', autocomplete: setup ? 'username' : 'email', autocapitalize: 'off', spellcheck: false, placeholder: setup ? 'for example: admin' : 'name@novintix.com' });
+    const pw = h('input', { type: 'password', id: 'upw', autocomplete: setup ? 'new-password' : 'current-password' });
+    const pw2 = h('input', { type: 'password', autocomplete: 'new-password' });
+    const code = h('input', { type: 'password', autocomplete: 'off', placeholder: 'The host PIN you chose at deploy' });
+    const err = h('p', { class: 'err', role: 'alert' }, msg || '');
+    const pwForm = h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      if (setup && pw.value !== pw2.value) { err.textContent = 'The two passwords do not match.'; return; }
+      try {
+        if (setup) await signIn('/api/auth/setup', { id: idIn.value, password: pw.value, setupCode: code.value });
+        else await signIn('/api/auth/login', { id: idIn.value, password: pw.value });
+        after();
+      } catch (ex) { err.textContent = ex.message === 'Failed to fetch' ? 'Could not reach the server' : ex.message; }
+    } },
+      h('div', null, h('label', { for: 'uid' }, setup ? 'Admin ID (you choose it now)' : st.entra ? 'Admin work email' : 'Work email'), idIn),
+      h('div', null, h('label', { for: 'upw' }, 'Password'), pw),
+      setup ? h('div', null, h('label', null, 'Confirm password'), pw2) : null,
+      setup ? h('div', null, h('label', null, 'Setup code (the host PIN you chose at deploy)'), code) : null,
+      h('button', { class: (st.entra && !setup ? '' : 'primary ') + 'big full', type: 'submit' }, setup ? 'Create admin account' : st.entra ? 'Sign in with the backup password' : 'Sign in'));
+    const msLogo = () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 21 21'); s.setAttribute('width', '20'); s.setAttribute('height', '20'); s.setAttribute('aria-hidden', 'true');
+      s.innerHTML = '<rect x="1" y="1" width="9" height="9" fill="#F25022"/><rect x="11" y="1" width="9" height="9" fill="#7FBA00"/><rect x="1" y="11" width="9" height="9" fill="#00A4EF"/><rect x="11" y="11" width="9" height="9" fill="#FFB900"/>'; return s; };
+    const msBtn = h('a', { class: 'button primary big full ms-btn', href: `/api/auth/entra/start?next=${encodeURIComponent(purpose === 'request' || wantsRequest() ? '/request' : location.pathname + location.search)}` }, msLogo(), 'Sign in with Microsoft');
+    // Local test server only: pretend to be anyone, to try requests and access without Microsoft.
+    const tEmail = h('input', { type: 'email', placeholder: 'name@novintix.com', 'aria-label': 'Test email' });
+    const tName = h('input', { type: 'text', placeholder: 'Name', 'aria-label': 'Test name' });
+    const testBox = st.testSignin ? h('form', { class: 'card stack test-signin', onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      try { await signIn('/api/auth/test', { email: tEmail.value, name: tName.value }); after(); } catch (ex) { err.textContent = ex.message; }
+    } },
+      h('b', null, '🧪 Test sign-in (this test server only)'),
+      h('p', { class: 'muted small', style: 'margin:0' }, 'Stands in for Sign in with Microsoft while testing. The live site never shows this.'),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, tEmail, tName, h('button', { type: 'submit' }, 'Sign in as this person'))) : null;
+    const requesting = purpose === 'request' || wantsRequest();
+    // Soft shapes behind the sign-in page (removed once signed in).
+    if (!document.querySelector('body > .v2-shapes')) document.body.prepend(h('div', { class: 'v2-shapes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')));
+    const intro = h('div', { class: 'login-intro' },
+      h('span', { class: 'kicker' }, 'Novintix · Quiz Live'),
+      h('h1', null, setup ? 'Set up Quiz Live' : requesting ? 'Host a contest for your team' : 'Welcome back'),
+      h('p', null, setup ? 'First time only: create the admin account that adds hosts and approves requests.'
+        : requesting ? 'Sign in, tell the admin what you would like to run and when. Once approved, you host it for that time.'
+        : 'Run live quiz battles, knowledge tests, Crossroads checks and courses, and see how your teams are doing.'),
+      setup ? null : h('ul', { class: 'login-points' },
+        h('li', null, h('span', { 'aria-hidden': 'true' }, '⚡'), 'Live battles with a big-screen board'),
+        h('li', null, h('span', { 'aria-hidden': 'true' }, '📊'), 'Results, insights and reports'),
+        h('li', null, h('span', { 'aria-hidden': 'true' }, '🎓'), 'Courses with certificates')));
+    mount(app, h('div', { class: 'login-wrap' },
+      intro,
+      h('div', { class: 'login-side' },
+        h('div', { class: 'card stack login-card' },
+          h('h2', null, setup ? 'Create the admin account' : requesting ? 'Sign in to ask' : 'Sign in'),
+          h('p', { class: 'muted', style: 'margin:0' }, setup ? 'You will use this ID and password to add and remove hosts.'
+            : st.entra ? 'Use your company Microsoft account.'
+            : 'Use your work email and your password.'),
+          !setup && st.entra ? msBtn : null,
+          err,
+          setup || !st.entra ? pwForm : h('details', { class: 'backup-signin' }, h('summary', null, 'Admin backup sign-in'),
+            h('p', { class: 'muted small' }, 'Only for the admin, when Microsoft sign-in is not working.'), pwForm),
+          !setup && !st.entra ? h('p', { class: 'muted small', style: 'margin:0' }, 'Sign in with Microsoft is not set up yet, so requests to host open once it is.') : null,
+          !setup && !requesting ? h('div', { class: 'login-alt' }, h('span', { class: 'muted' }, 'Not a host yet?'), h('a', { class: 'btn', href: '/request' }, 'Request to host')) : null,
+          !setup && requesting ? h('div', { class: 'login-alt' }, h('span', { class: 'muted' }, 'Already a host?'), h('a', { class: 'btn', href: '/host' }, 'Host sign-in')) : null),
+        !setup ? testBox : null)));
+    if (!st.entra || setup) idIn.focus();
   }
 
   // ------------------------------------------------ home: quiz library + active games
@@ -283,6 +401,8 @@ let shuffleDraft = null;
     let list = [], active = [];
     try {
       if (!me) me = await api('GET', '/api/auth/me');
+      if (me.role === 'member') return getHostReq().mine();
+      if (isLd()) return getLd().list();
       [list, active] = await Promise.all([api('GET', '/api/quizzes'), api('GET', '/api/games/active')]);
     } catch (e) { if (e.message !== 'AUTH') mount(app, h('p', { class: 'err' }, e.message)); return; }
 
@@ -1175,10 +1295,10 @@ let shuffleDraft = null;
       h('div', { class: 'muted small' }, `${q.count} question${q.count === 1 ? '' : 's'} · edited ${new Date(q.updatedAt).toLocaleDateString()}`),
       q.mine && q.assignedTo.length ? h('div', { class: 'muted small' }, `Shared with ${q.assignedTo.join(', ')}`) : null,
       h('div', { class: 'qcard-actions' },
-        h('button', { class: 'primary big', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
+        h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
         q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
-        q.mine || admin ? h('button', { onclick: () => showShare(q) }, '🤝 Assign') : null,
-        ...practiceControls(q)))));
+        q.mine || admin ? h('button', { onclick: () => showShare(q) }, '🤝 Assign') : null),
+      h('div', { class: 'qcard-foot' }, ...practiceControls(q)))));
   }
 
   // The same quizzes as a compact list.
@@ -1367,61 +1487,107 @@ let shuffleDraft = null;
   }
 
   // Admin only: add hosts, reset their passwords, delete them (their quizzes move to you).
-  // Admin only: grant or remove Host/Admin access by organizational email (Entra ID).
+  // Manage hosts: one compact row per account; the row's ⋯ opens its settings (email, role, password, delete).
+  let hostsFilter = 'all', hostsSearch = '', hostsOpen = null;
   async function showHosts() {
     app.classList.remove('live-mode');
-    let users = [];
-    try { users = await api('GET', '/api/admin/roles'); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    let users = [], log = [];
+    try {
+      if (!me || me.entra === undefined) me = await api('GET', '/api/auth/me');
+      [users, log] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/admin/backup-log')]);
+    } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    const entra = !!me.entra;
+    const ROLE_LABEL = { host: 'Host', ld: 'L&D coordinator', ldlead: 'L&D lead' };
+    const kindOf = (u) => (u.role === 'admin' ? 'admin' : u.access ? 'limited' : u.role === 'host' ? 'host' : 'ld');
+    const FILTERS = [['all', 'All', () => true], ['host', 'Hosts', (u) => kindOf(u) === 'host'], ['ld', 'L&D', (u) => kindOf(u) === 'ld'], ['limited', 'Time-limited', (u) => kindOf(u) === 'limited'], ['noemail', 'No email linked', (u) => !u.email]];
+    const fn = (FILTERS.find((f) => f[0] === hostsFilter) || FILTERS[0])[2];
+    const q = hostsSearch.trim().toLowerCase();
+    const shown = users.filter((u) => fn(u) && (!q || `${u.id} ${u.name} ${u.email}`.toLowerCase().includes(q)));
+    const missing = users.filter((u) => !u.email).length;
+    const err = (e) => { if (e.message !== 'AUTH') QL.toast(e.message); };
 
-    const emailIn = h('input', { type: 'email', placeholder: 'name@novintix.com', autocomplete: 'off', 'aria-label': 'Work email' });
-    const roleSel = h('select', { 'aria-label': 'Role' },
-      h('option', { value: 'host', selected: true }, 'Host (create & run quizzes)'),
-      h('option', { value: 'admin' }, 'Admin (full access + manage hosts)'));
-    const addBtn = h('button', { class: 'primary big full', onclick: async () => {
-      try {
-        await api('POST', '/api/admin/roles', { email: emailIn.value, role: roleSel.value });
-        QL.toast(`Access granted to ${emailIn.value.trim()}`);
-        showHosts();
-      } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); }
-    } }, 'Grant access');
-
-    const hostCount = users.filter((u) => u.role === 'host').length;
-    const myEmail = String((me && me.email) || '').toLowerCase();
-
-    const account = (u) => {
-      const isAdmin = u.role === 'admin';
-      const isMe = u.email.toLowerCase() === myEmail;
-      return h('article', { class: 'hcard' + (isAdmin ? ' admin' : '') },
-        h('div', { class: 'havatar', 'aria-hidden': 'true' }, u.email.charAt(0).toUpperCase()),
-        h('div', { class: 'hinfo' },
-          h('h2', { class: 'hname' }, u.email),
-          h('span', { class: isAdmin ? 'badge' : 'badge assigned' }, isAdmin ? 'Admin' : 'Host'),
-          h('span', { class: 'muted small' }, `Host ID: ${u.id}`)),
-        isMe
-          ? h('p', { class: 'muted small hnote' }, 'This is your account.')
-          : h('div', { class: 'hactions' },
-            h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Remove ${u.email}?`, async () => {
-              try {
-                await api('DELETE', `/api/admin/roles/${encodeURIComponent(u.email)}`);
-                QL.toast(`${u.email} removed. Their quizzes are now yours.`);
-                showHosts();
-              } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); }
-            }) }, 'Remove access')));
+    const day = (ms) => new Date(ms).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+    const roleBadge = (u) => {
+      const k = kindOf(u);
+      if (k === 'limited') return h('span', { class: 'hb hb-limited' }, u.access.state === 'active' ? `Until ${day(u.access.until)}` : u.access.state === 'upcoming' ? `From ${day(u.access.from)}` : 'Access ended');
+      return h('span', { class: `hb hb-${k}` }, k === 'admin' ? 'Master admin' : ROLE_LABEL[u.role] || 'Host');
     };
-
+    const statusOf = (u) => {
+      if (u.access) return u.access.state === 'active' ? 'Hosting now' : u.access.state === 'upcoming' ? 'Starts later' : 'Ended';
+      if (u.role === 'admin') return u.hasPassword ? 'Backup password set' : 'No backup password';
+      if (u.lastSignIn) return `Last in ${day(u.lastSignIn)}`;
+      return u.hasPassword ? 'Password only' : 'Not signed in yet';
+    };
+    const panel = (u) => {
+      const admin = u.role === 'admin';
+      const em = h('input', { type: 'email', value: u.email || '', placeholder: 'name@novintix.com', 'aria-label': `Company email of ${u.id}` });
+      const pw = h('input', { type: 'password', placeholder: admin ? '12 characters or more' : '8 characters or more', autocomplete: 'new-password', 'aria-label': `New password for ${u.id}` });
+      const row = (label, ...kids) => h('div', { class: 'hp-row' }, h('label', null, label), h('div', { class: 'hp-ctl' }, ...kids));
+      return h('div', { class: 'hp' },
+        row('Company email', em, h('button', { onclick: async () => { try { await api('POST', `/api/users/${u.id}/email`, { email: em.value }); QL.toast(em.value ? 'Email linked' : 'Email removed'); showHosts(); } catch (e) { err(e); } } }, u.email ? 'Change' : 'Link')),
+        !admin && !u.access ? row('What they do', h('select', { 'aria-label': `Role of ${u.id}`, onchange: async (e) => { try { await api('POST', `/api/users/${u.id}/role`, { role: e.target.value }); QL.toast(`Now ${ROLE_LABEL[e.target.value]}`); showHosts(); } catch (ex) { err(ex); } } },
+          Object.entries(ROLE_LABEL).map(([v, l]) => { const o = h('option', { value: v }, l); if (u.role === v) o.selected = true; return o; }))) : null,
+        u.access ? row('Hosting access', h('span', null, `${QL.fmtIST(u.access.from)} → ${QL.fmtIST(u.access.until)}`), h('button', { onclick: showHostRequests }, 'Open Host requests')) : null,
+        admin || (!entra && !u.access) ? row(admin ? 'Backup password' : 'Password', pw, h('button', { onclick: async () => { try { await api('POST', `/api/users/${u.id}/password`, { password: pw.value }); QL.toast('Password changed'); pw.value = ''; } catch (e) { err(e); } } }, 'Set')) : null,
+        admin ? h('div', { class: 'hp-log' }, h('b', null, 'Backup sign-ins'), h('span', { class: 'muted small' }, ' · after 5 wrong passwords, sign-in pauses for 15 minutes'),
+          log.length ? h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('tbody', null, log.slice(0, 10).map((x) => h('tr', null, h('td', null, QL.fmtIST(x.at)),
+            h('td', null, x.ok ? h('span', { class: 'pill good' }, 'Signed in') : h('span', { class: 'pill bad' }, x.note || 'Failed')), h('td', { class: 'muted small' }, x.ip || '—'))))))
+            : h('p', { class: 'muted small', style: 'margin:4px 0 0' }, 'None yet.')) : null,
+        !entra && !admin && u.email ? row('Or send a link', h('button', { onclick: async () => { try { const r = await api('POST', `/api/users/${u.id}/setpw-link`); getHostReq(); window.QLShowSetPwLink(location.origin + r.url, u.name || u.id, u.email); } catch (e) { err(e); } } }, '🔗 Link to choose a password'), h('span', { class: 'muted small' }, 'For new hosts or a forgotten password.')) : null,
+        admin ? h('p', { class: 'muted small', style: 'margin:0' }, 'The master account cannot be deleted.')
+          : h('div', { class: 'hp-row' }, h('span'), h('div', { class: 'hp-ctl' }, h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Delete ${u.id}?`, async () => {
+            try { await api('DELETE', `/api/users/${u.id}`); QL.toast(`${u.id} deleted. What they made is now yours.`); hostsOpen = null; showHosts(); } catch (ex) { err(ex); }
+          }) }, 'Delete account'), h('span', { class: 'muted small' }, 'Everything they made moves to you.'))));
+    };
+    const rowOf = (u) => {
+      const open = hostsOpen === u.id;
+      return h('li', { class: 'hrow' + (open ? ' open' : '') },
+        h('button', { class: 'hrow-main', 'aria-expanded': String(open), onclick: () => { hostsOpen = open ? null : u.id; showHosts(); } },
+          h('span', { class: `hav hk-${kindOf(u)}`, 'aria-hidden': 'true' }, (u.name || u.id).charAt(0).toUpperCase()),
+          h('span', { class: 'hrow-who' }, h('span', { class: 'hrow-name' }, h('b', null, u.name || u.id), u.email ? roleBadge(u) : h('span', { class: 'hb hb-warn' }, 'No email linked')),
+            h('span', { class: 'muted' }, u.email || (u.role === 'host' ? 'Link email to keep their content' : u.id))),
+          h('span', { class: 'hrow-status muted' }, statusOf(u)),
+          h('span', { class: 'hrow-more', 'aria-hidden': 'true' }, open ? '▴' : '⋯')),
+        open ? panel(u) : null);
+    };
+    const addHost = () => {
+      const em = h('input', { type: 'email', placeholder: 'name@novintix.com' }), nm = h('input', { type: 'text', placeholder: 'Their name' });
+      const rl = h('select', null, Object.entries(ROLE_LABEL).map(([v, l]) => h('option', { value: v }, l)));
+      const pw = h('input', { type: 'password', placeholder: 'Leave empty to send them a link instead', autocomplete: 'new-password' });
+      const msg = h('p', { class: 'err', role: 'alert', style: 'margin:0' });
+      const box = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add host', onclick: (e) => { if (e.target === box) box.remove(); } },
+        h('form', { class: 'qb-modal-box stack', style: 'max-width:460px', onsubmit: async (e) => {
+          e.preventDefault(); msg.textContent = '';
+          try {
+            const r = await api('POST', '/api/users', { email: em.value, name: nm.value, role: rl.value, password: entra ? '' : pw.value });
+            QL.toast(`${r.id} added`); box.remove(); hostsOpen = null; await showHosts();
+            if (r.setPasswordUrl) { getHostReq(); window.QLShowSetPwLink(location.origin + r.setPasswordUrl, nm.value || r.id, em.value); }
+          }
+          catch (ex) { if (ex.message !== 'AUTH') msg.textContent = ex.message; }
+        } },
+          h('h2', { style: 'margin:0' }, 'Add host'),
+          h('p', { class: 'muted small', style: 'margin:0' }, entra ? 'They sign in with Microsoft using this email.' : 'They sign in with this email. Leave the password empty and you get a link to send them, so they choose their own.'),
+          h('div', null, h('label', null, 'Company email'), em), h('div', null, h('label', null, 'Name'), nm), h('div', null, h('label', null, 'What they do'), rl),
+          entra ? null : h('div', null, h('label', null, 'Password (optional)'), pw),
+          msg,
+          h('div', { class: 'row', style: 'gap:8px;justify-content:flex-end' }, h('button', { type: 'button', class: 'ghost', onclick: () => box.remove() }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Add'))));
+      document.body.append(box); em.focus();
+    };
+    const search = h('input', { type: 'search', placeholder: 'Search name, ID or email', value: hostsSearch, 'aria-label': 'Search accounts', oninput: (e) => {
+      hostsSearch = e.target.value; const k = e.target.selectionStart;
+      showHosts().then(() => { const s2 = app.querySelector('.hosts-tools input[type=search]'); if (s2) { s2.focus(); s2.setSelectionRange(k, k); } });
+    } });
+    const count = (f) => users.filter(f[2]).length;
     mount(app,
-      pageHead({ current: 'hosts', title: 'Manage hosts', sub: `${users.length} accounts · ${hostCount} ${hostCount === 1 ? 'host' : 'hosts'} · Microsoft Entra ID` }),
-      h('div', { class: 'hosts-layout' },
-        h('section', { class: 'card add-host' },
-          h('h2', { class: 'card-title' }, 'Add a host'),
-          h('p', { class: 'muted small' }, 'Enter a colleague’s Novintix work email. They will sign in directly with Microsoft — no password needed.'),
-          h('div', { class: 'stack' },
-            h('div', null, h('label', null, 'Work email'), emailIn),
-            h('div', null, h('label', null, 'Role'), roleSel),
-            addBtn)),
-        h('section', { class: 'hosts-list' },
-          h('h2', { class: 'card-title' }, 'Authorized accounts'),
-          users.length ? h('div', { class: 'hgrid' }, users.map(account)) : h('p', { class: 'muted' }, 'No accounts yet.'))));
+      pageHead({ current: 'hosts', title: 'Manage hosts', sub: `${users.length} accounts · Microsoft sign-in ${entra ? 'on' : 'not set up yet'}` }),
+      missing && !entra ? h('div', { class: 'hosts-warn' }, h('b', null, `${missing} account${missing === 1 ? ' has' : 's have'} no email linked. `), 'Link them before Microsoft sign-in is turned on, or those people cannot sign in.',
+        h('button', { class: 'small', onclick: () => { hostsFilter = 'noemail'; showHosts(); } }, 'Show them')) : null,
+      h('section', { class: 'card hosts-card' },
+        h('div', { class: 'hosts-tools' }, search,
+          h('div', { class: 'oc-row' }, FILTERS.filter((f) => f[0] === 'all' || f[0] === hostsFilter || count(f)).map((f) => h('button', { class: 'oc' + (hostsFilter === f[0] ? ' on' : ''), 'aria-pressed': String(hostsFilter === f[0]), onclick: () => { hostsFilter = f[0]; showHosts(); } }, `${f[1]} ${count(f)}`))),
+          h('button', { class: 'hosts-add', onclick: addHost }, '＋ Add host')),
+        shown.length ? h('ul', { class: 'hlist' }, shown.map(rowOf)) : h('p', { class: 'muted', style: 'margin:12px 16px' }, 'Nobody matches.')),
+      h('p', { class: 'muted small', style: 'text-align:center' }, 'People who need to host only for a while ask through Request to host; approve them in Host requests.'));
   }
 
   // A separate window listing every problem in the uploaded file. It scrolls, so long files show all their errors.
@@ -1451,8 +1617,9 @@ let shuffleDraft = null;
     const f = e.target.files[0];
     e.target.value = '';
     if (!f) return;
-    const isBank = sheetKind === 'bank';
-    const qz = isBank ? bankEdit : editing;
+    const isCourse = sheetKind === 'course';
+    const isBank = sheetKind === 'bank' || isCourse;
+    const qz = isCourse ? courseEdit : isBank ? bankEdit : editing;
     try {
       const res = await QXlsx.readQuestions(await f.arrayBuffer(), isBank ? 'bank' : 'live', blankQ);
       if (res.errors.length) {
@@ -1464,6 +1631,11 @@ let shuffleDraft = null;
       if (qz.questions.length + res.questions.length > max) {
         editorErrors = [`This would make ${qz.questions.length + res.questions.length} questions. The limit is ${max}. Remove some first, or split the file.`];
         return renderEditor();
+      }
+      // Course questions: the Category column names the module (by its title); they go to the final test.
+      if (isCourse) for (const q of res.questions) {
+        const mod = courseHooks.modules.find((m) => m.title.trim().toLowerCase() === String(q.category || '').trim().toLowerCase());
+        q.module = mod ? mod.id : ''; q.use = 'final'; delete q.difficulty;
       }
       qz.questions.push(...res.questions);
       editorErrors = [];
@@ -1684,8 +1856,10 @@ let shuffleDraft = null;
   }
 
   function renderEditor() {
-    const isBank = editorTarget === 'bank';
-    const qz = isBank ? bankEdit : editing;
+    const isCourse = editorTarget === 'course'; // an L&D course's questions (ld.js): a bank with modules instead of categories
+    const isBank = editorTarget === 'bank' || isCourse;
+    const qz = isCourse ? courseEdit : isBank ? bankEdit : editing;
+    if (isCourse) for (const q of qz.questions) { if (!q.use) q.use = 'final'; if (q.module === undefined) q.module = courseHooks.defaultModule || ''; }
     const field = (labelText, el) => h('div', null, h('label', null, labelText), el);
     const sel = (value, options, onchange) => h('select', { onchange: (e) => onchange(e.target.value) },
       options.map(([v, l]) => { const o = h('option', { value: v }, l); if (String(v) === String(value)) o.selected = true; return o; }));
@@ -1819,7 +1993,7 @@ let shuffleDraft = null;
             ? h('input', { type: 'number', class: 'qnum-input', min: 1, max: qz.questions.length, step: 1, inputmode: 'numeric', 'aria-label': `New number for question ${i + 1}`, value: shuffleDraft.nums[q.id] ?? '', oninput: (e) => { shuffleDraft.nums[q.id] = e.target.value; } })
             : h('span', { class: 'qnum' }, `${i + 1}`),
           h('span', { class: 'spacer' }),
-          ...(isBank ? [h('button', { class: 'move-live-btn', title: 'Move this question to one of your quizzes', onclick: () => openMoveLive(q) }, '→ Quiz')] : []),
+          ...(isBank && !isCourse ? [h('button', { class: 'move-live-btn', title: 'Move this question to one of your quizzes', onclick: () => openMoveLive(q) }, '→ Quiz')] : []),
           h('button', { class: 'icon-btn', title: 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
           h('button', { class: 'icon-btn', title: 'Move down', disabled: i === qz.questions.length - 1, onclick: () => move(i, 1) }, '↓'),
           h('button', { class: 'icon-btn', title: 'Duplicate', onclick: () => { qz.questions.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(q)), id: blankQ().id }); renderEditor(); } }, '⧉'),
@@ -1828,7 +2002,10 @@ let shuffleDraft = null;
           field('Type', sel(q.type, [['mcq', 'Multiple choice'], ['tf', 'True / False'], ['text', 'Type the answer'], ['match', 'Match the answers'], ['pic', 'Click the picture']], (v) => {
             q.type = v; if (v === 'tf') q.correct = true; else if (v === 'mcq' && !Array.isArray(q.correct)) q.correct = [0]; renderEditor();
           })),
-          ...(isBank ? [
+          ...(isCourse ? [
+            field('Module', sel(q.module || '', [['', 'No module'], ...courseHooks.modules.map((m, k) => [m.id, `${k + 1}. ${m.title}`])], (v) => { q.module = v; })),
+            field('Used in', sel(q.use || 'final', [['final', 'Final test'], ['quiz', 'Module quiz'], ['both', 'Both']], (v) => { q.use = v; })),
+          ] : isBank ? [
             field('Category', h('input', { type: 'text', list: 'cat-list', maxlength: 40, placeholder: 'e.g. Shortcuts', value: q.category || '', oninput: (e) => { q.category = e.target.value; } })),
             field('Difficulty', sel(q.difficulty || 'medium', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']], (v) => { q.difficulty = v; })),
           ] : [
@@ -1843,7 +2020,7 @@ let shuffleDraft = null;
         field(q.type === 'pic' ? 'Picture (required: players tap the right spot on it)' : 'Picture (optional)', pictureUi(q)),
         field('Explanation (optional, shown to every player after they answer; press Enter for a new line)', h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
         answerUi,
-        isBank && moveLiveFor === q.id ? movePanel(q) : null);
+        isBank && !isCourse && moveLiveFor === q.id ? movePanel(q) : null);
     });
 
     const shared = [
@@ -1852,13 +2029,23 @@ let shuffleDraft = null;
       h('div', { class: 'qlist', style: 'margin-top:14px' }, cards),
       h('div', { class: 'addbar' },
         h('button', { onclick: () => QXlsx.downloadTemplate(isBank ? 'bank' : 'live') }, '⬇ Excel template'),
-        h('button', { onclick: () => { sheetKind = isBank ? 'bank' : 'live'; sheetInput.click(); } }, '⬆ Upload Excel'),
+        h('button', { onclick: () => { sheetKind = isCourse ? 'course' : isBank ? 'bank' : 'live'; sheetInput.click(); } }, '⬆ Upload Excel'),
         h('button', { onclick: () => { qz.questions.push(blankQ('mcq')); renderEditor(); scrollBottom(); } }, '+ Multiple choice'),
         h('button', { onclick: () => { const q = blankQ('tf'); q.correct = true; qz.questions.push(q); renderEditor(); scrollBottom(); } }, '+ True / False'),
         h('button', { onclick: () => { qz.questions.push(blankQ('text')); renderEditor(); scrollBottom(); } }, '+ Type answer'),
         h('button', { onclick: () => { qz.questions.push(blankQ('match')); renderEditor(); scrollBottom(); } }, '+ Match the answers'),
         h('button', { onclick: () => { qz.questions.push(blankQ('pic')); renderEditor(); scrollBottom(); } }, '+ Click the picture')),
     ];
+    if (isCourse) {
+      const host = document.getElementById('course-qeditor');
+      if (!host) return;
+      const n = qz.questions.length, nf = qz.questions.filter((q) => q.use !== 'quiz').length, nq = qz.questions.filter((q) => q.use !== 'final').length;
+      host.replaceChildren(...shared.filter((x) => x != null), h('div', { class: 'sticky row' }, ...jumpButtons(),
+        h('span', { class: 'muted small' }, `${n} question${n === 1 ? '' : 's'} · ${nf} for the final test · ${nq} for module quizzes${courseHooks.dirty() ? ' · unsaved changes' : ''}`),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'primary', onclick: () => courseHooks.save() }, 'Save questions')));
+      return;
+    }
     if (isBank) {
       const cats = [...new Set(qz.questions.map((q) => q.category).filter(Boolean))].sort();
       const dl = document.getElementById('cat-list');
@@ -1966,7 +2153,7 @@ let shuffleDraft = null;
     if (socket) socket.disconnect();
     socket = io();
     socket.on('connect', () => socket.emit('host:join', { code, hostKey: liveKey, token }, (res) => {
-      if (!res || !res.ok) { store.del(`ql:host:${code}`); QL.toast((res && res.error) || 'Could not open this game'); socket.disconnect(); me ? showHome() : showLogin(); }
+      if (!res || !res.ok) { store.del(`ql:host:${code}`); QL.toast((res && res.error) || 'Could not open this game'); socket.disconnect(); token ? showHome() : showLogin(); }
     }));
     socket.on('host', (s) => { QL.syncClock(s.serverNow); hs = s; renderLive(); });
     mount(app, h('p', { class: 'muted' }, 'Connecting to the game…'));
@@ -2028,7 +2215,7 @@ let shuffleDraft = null;
       for (const id of lobbySel) { const gr = await api('GET', `/api/groups/${id}`); emails.push(...gr.emails); }
       socket.emit('host:cmd', { cmd: 'setRoster', groups: [...lobbySel], joinMode: lobbyMode, emails }, (r) => {
         if (b) b.disabled = false;
-        if (!r || !r.ok) QL.toast(r && r.error === 'Unknown command' ? 'The server is out of date. Run Deploy to Cloudflare.bat again, then reload this page.' : (r && r.error) || 'Could not update the list');
+        if (!r || !r.ok) QL.toast(r && r.error === 'Unknown command' ? 'The server is out of date. Run Deploy to Azure.bat again, then reload this page.' : (r && r.error) || 'Could not update the list');
         else { QL.toast('Groups updated for this game'); if (done) done(); }
       });
     } catch (x) { if (b) b.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
@@ -2070,7 +2257,7 @@ let shuffleDraft = null;
     const time = document.getElementById('start-time').value;
     if (!time) return QL.toast('Pick a time first');
     socket.emit('host:cmd', { cmd: 'setStart', time }, (r) => {
-      if (!r || !r.ok) QL.toast(r && r.error === 'Unknown command' ? 'The server is out of date. Run Deploy to Cloudflare.bat again, then reload this page.' : (r && r.error) || 'Could not set the time');
+      if (!r || !r.ok) QL.toast(r && r.error === 'Unknown command' ? 'The server is out of date. Run Deploy to Azure.bat again, then reload this page.' : (r && r.error) || 'Could not set the time');
       else QL.toast('Start time set');
     });
   }
@@ -2526,7 +2713,7 @@ let shuffleDraft = null;
         s === 'question' ? h('span', { class: 'lv-stat' }, h('b', { id: 'h-answered' }, ''), ' answered') : null,
         h('span', { class: 'lv-stat' }, 'Code ', h('b', { class: 'lv-code' }, liveCode)),
         hs.locked ? h('span', { class: 'pill bad' }, 'Joining locked') : null,
-        h('button', { class: 'ghost', onclick: () => { if (socket) socket.disconnect(); socket = null; liveScreenKey = ''; liveTabState = null; app.classList.remove('live-mode'); me ? showHome() : showLogin(); } }, '← Quizzes')),
+        h('button', { class: 'ghost', onclick: () => { if (socket) socket.disconnect(); socket = null; liveScreenKey = ''; liveTabState = null; app.classList.remove('live-mode'); token ? showHome() : showLogin(); } }, '← Quizzes')),
       h('div', { class: 'lv-actions' }, ...actions));
 
     // ---- the main area: what is going on now
@@ -2836,7 +3023,15 @@ let shuffleDraft = null;
   // Edit questions uses the Live quiz editor (renderEditor), pointed at the bank: the same cards, types, pictures,
   // matching pairs, move, shuffle, duplicate and delete. A bank question also has a category and a difficulty.
   // Launch sets up the bank's test (one per bank on this screen). Copy link copies the player link only.
-  let editorTarget = 'live';        // 'live' = a quiz; 'bank' = the questions of the open bank
+  let editorTarget = 'live';        // 'live' = a quiz; 'bank' = the questions of the open bank; 'course' = an L&D course
+  let courseEdit = { questions: [] }, courseHooks = null;
+  // ld.js uses the same question editor for a course: mount(hooks, questions) draws it into #course-qeditor.
+  window.QLCourseQ = {
+    mount(hooks, questions) { editorTarget = 'course'; courseHooks = hooks; courseEdit = { questions }; editorErrors = []; shuffleDraft = null; moveDraft.clear(); renderEditor(); return courseEdit; },
+    errors(list) { editorErrors = list || []; renderEditor(); },
+    render() { if (editorTarget === 'course') renderEditor(); },
+    leave() { if (editorTarget === 'course') editorTarget = 'live'; },
+  };
   let bankEdit = { questions: [] };
   let bankSaved = '[]';             // the bank as last saved, to tell whether there are unsaved changes
   let banks = [], bankId = null, tests = [], groups = [], launchTest = null;
@@ -3165,21 +3360,16 @@ let shuffleDraft = null;
     refreshBankList();
   }
 
- // ------------------------------------------------ start
+  // ------------------------------------------------ start
   (async () => {
     ctx = await QL.teams;
     if (!meetingId && ctx && ctx.meeting && ctx.meeting.id) meetingId = ctx.meeting.id;
-    try {
-      const r = await fetch('/api/auth/me');
-      if (r.ok) me = await r.json();
-    } catch {}
-    if (!me) return showLogin();
     const room = (param('room') || '').toUpperCase();
     if (room && store.get(`ql:host:${room}`)) return goLive(room);
-    const view = param('view');
-    if (view === 'qbank') showQbank();
-    else if (view === 'contests') showContests();
-    else if (view === 'dashboard') showDashboard();
-    else showHome();
+    if (param('setpw')) { showSetPassword(param('setpw')); return; }
+    // Already signed in with Microsoft on this browser (another tab, or a player page): use that sign-in here too.
+    if (!token) { try { const r = await fetch('/auth/token', { cache: 'no-store' }); if (r.ok) { const j = await r.json(); if (j.token) { token = j.token; session.set('ql:token', token); } } } catch { /* not signed in */ } }
+    if (wantsRequest()) { if (token) showMyRequests('new'); else getHostReq().pubPage(); return; }
+    if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'contests') showContests(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
   })();
 })();
