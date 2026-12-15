@@ -598,7 +598,8 @@
         h('div', { class: 'ctl', style: 'justify-content:center' },
           myFeedback ? null : h('button', { onclick: (e) => getFeedback(e) }, '✨ Get AI feedback'),
           h('button', { class: 'primary', onclick: (e) => getReport(e) }, '🖨 Save as PDF')),
-        (() => { const box = h('div', { id: 'ai-fb', class: 'ai-fb' }); box.innerHTML = myFeedback || ''; return box; })()) : null);
+        (() => { const box = h('div', { id: 'ai-fb', class: 'ai-fb' }); box.innerHTML = myFeedback || ''; return box; })(),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'This result is kept in ', h('a', { href: '/me', target: '_blank', rel: 'noopener' }, 'My results'), ' after the host saves the game.')) : null);
   }
 
   // Personal AI feedback: what went well and what to revise. Made once, then also included in the report.

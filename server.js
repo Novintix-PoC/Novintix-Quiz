@@ -24,6 +24,8 @@ import { MongoStore } from './src/mongo-store.js';
 import { HubCore, joinRewrite } from './src/hub.js';
 import { createAzureAI } from './src/azure-openai.js';
 import { moveAccounts } from './src/accounts.js';
+import { createMyResults } from './src/my-results.js';
+import { createNotifier } from './src/notify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -55,8 +57,10 @@ const clientIp = (req) => String(req.ip || req.socket.remoteAddress || 'local').
 // Headers a browser must never set itself (the server sets them).
 const STRIP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'cf-connecting-ip', 'x-verified-user', 'cookie']);
 // Player calls that carry a name and email: with someone signed in, their Microsoft name and email are used.
-const PLAYER_PATHS = [/^\/api\/practice-quiz\/[\w-]+\/(start|retake-request|retake-status)$/, /^\/api\/qbank\/t\/[\w-]+\/(start|retake-request|retake-status)$/, /^\/api\/contest\/p\/[\w-]+\/(start|request)$/, /^\/api\/ld\/run\/[\w-]+\/start$/];
+const PLAYER_PATHS = [/^\/api\/practice-quiz\/[\w-]+\/(start|retake-request|retake-status)$/, /^\/api\/qbank\/t\/[\w-]+\/(start|retake|retake-request|retake-status)$/, /^\/api\/contest\/p\/[\w-]+\/(start|request)$/, /^\/api\/ld\/run\/[\w-]+\/start$/];
 const isPlayerPath = (p) => PLAYER_PATHS.some((re) => re.test(p));
+// Requests that the admin hears about in Teams (see src/notify.js).
+const ALERT_PATHS = /^\/api\/(host-requests(\/public)?|ld\/courses\/[\w-]+\/submit|practice-quiz\/[\w-]+\/retake-request|qbank\/t\/[\w-]+\/retake|contest\/p\/[A-Za-z0-9]{7}\/request)$/;
 
 async function start() {
   if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) throw new Error('SESSION_SECRET must be set and be at least 32 characters long.');
@@ -96,10 +100,35 @@ async function start() {
   app.get('/api/auth/entra/start', (req, res) => res.redirect(`/auth/login?next=${encodeURIComponent(String(req.query.next || '/host'))}`));
   app.get('/api/auth/entra/callback', (_req, res) => res.redirect('/auth/redirect'));
 
+  const myResults = createMyResults(store);
+  // (Local tests only: TEST_SIGNIN with NOTIFY_TEST_URL sends the Teams cards to a local catcher instead.)
+  const testCatcher = TEST_SIGNIN && process.env.NOTIFY_TEST_URL ? (_u, o) => fetch(process.env.NOTIFY_TEST_URL, o) : undefined;
+  const notifier = createNotifier(store, { baseUrl: process.env.BASE_URL || '', ...(testCatcher ? { fetchImpl: testCatcher } : {}) });
+  const jsonBody = express.json({ limit: '64kb' });
+  const whoIs = async (req) => { const t = req.get('x-host-token') || (await auth.tokenFor(req)); return t ? hub.userFromToken(t) : null; };
+  const adminOnly = async (req, res, next) => { const me = await whoIs(req); if (!me || me.role !== 'admin' || !me.id) return res.status(403).json({ error: 'Only the admin can do that.' }); next(); };
+
+  // My results: a signed-in person's own Quiz Battles, tests, Self Assessments, courses and Crossroads checks.
+  app.get('/api/my/results', requireAuth, async (req, res) => {
+    try { const u = req.session.user; res.json({ name: u.name || '', email: u.email, items: await myResults.list(u.email) }); }
+    catch (e) { console.error('[my results]', e); res.status(500).json({ error: 'Could not load your results.' }); }
+  });
+  app.get('/api/my/battle/:id', requireAuth, async (req, res) => {
+    if (!/^[\w-]{1,64}$/.test(req.params.id)) return res.status(404).json({ error: 'Not found' });
+    const r = await myResults.battle(req.session.user.email, req.params.id);
+    if (!r) return res.status(404).json({ error: 'This result is not yours, or it was deleted.' });
+    res.json(r);
+  });
+  app.get('/me', requireAuth, (_req, res) => res.sendFile(path.join(__dirname, 'public', 'me.html')));
+  app.get('/me.html', (_req, res) => res.redirect('/me'));
+
+  // Teams alerts (admin): the channel's workflow address, which events, a test message and the recent log.
+  app.get('/api/admin/notify', adminOnly, async (_req, res) => res.json(await notifier.settings()));
+  app.post('/api/admin/notify', adminOnly, jsonBody, async (req, res) => { const r = await notifier.save(req.body || {}); res.status(r.error ? 400 : 200).json(r); });
+  app.post('/api/admin/notify/test', adminOnly, async (_req, res) => { const r = await notifier.test(); res.status(r.error ? 400 : 200).json(r); });
+
   // Everything else under /api goes to the app.
   const rawBody = express.raw({ type: '*/*', limit: '12mb' });
-  // The old site's data file can be large (pictures and music are inside it).
-  const bigBody = express.raw({ type: '*/*', limit: '400mb' });
   const toApp = async (req, res) => {
     try {
       const user = req.session && req.session.user;
@@ -127,13 +156,21 @@ async function start() {
       const r = await hub.fetch(new Request(url, { method: req.method, headers, body }));
       res.status(r.status);
       r.headers.forEach((v, k) => { if (k.toLowerCase() !== 'transfer-encoding') res.setHeader(k, v); });
-      res.send(Buffer.from(await r.arrayBuffer()));
+      const buf = Buffer.from(await r.arrayBuffer());
+      res.send(buf);
+      // After a request that someone asked for something: tell the admin's Teams channel (never holds up the answer).
+      if (r.ok && req.method === 'POST' && ALERT_PATHS.test(req.path)) {
+        let b = {}, out = {};
+        try { b = body ? JSON.parse(body.toString('utf8')) : {}; } catch { /* not JSON */ }
+        try { out = JSON.parse(buf.toString('utf8')); } catch { /* not JSON */ }
+        const who = user || (headers.get('x-host-token') ? await hub.userFromToken(headers.get('x-host-token')) : null);
+        notifier.after({ path: req.path, method: req.method, b, out, user: who }).catch((e) => console.error('[teams]', e.message));
+      }
     } catch (err) {
       console.error('[API]', err);
       if (!res.headersSent) res.status(500).json({ error: 'Server error.' });
     }
   };
-  app.post('/api/admin/migrate', bigBody, toApp);
   app.all(['/api/*', '/healthz'], rawBody, toApp);
 
   // Short links: /<quiz-title>/<CODE> opens the game, /request opens the host request page.

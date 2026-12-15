@@ -200,6 +200,7 @@
               ${d.passed ? '<div><a class="button primary big" id="qt-cert" target="_blank" rel="noopener">🎓 Open your certificate</a></div>' : ''}
               <div><button id="qt-report" class="big">🖨 Your answers (PDF)</button></div>
               <div><button id="qt-close" class="ghost">Close this tab</button></div>
+              <p class="muted small" style="margin:0">Find this again any time in <a href="/me" target="_blank" rel="noopener">My results</a>.</p>
             </div>`;
           const c = document.getElementById('qt-cert'); if (c) c.href = d.certUrl;
           document.getElementById('qt-report').onclick = () => window.open(`/api/qbank/a/${state.id}/report`, '_blank');
@@ -217,6 +218,7 @@
             <h3 style="margin:0">Your report</h3>
             <p class="muted small" style="margin:0">Your answers, the correct answers and your points. Open it and choose Save as PDF.</p>
             <div><button id="qt-report" class="primary big">🖨 Save as PDF</button></div>
+            <p class="muted small" style="margin:0">Find this again any time in <a href="/me" target="_blank" rel="noopener">My results</a>.</p>
           </div><div class="card center stack" id="s-again"><p class="muted small" style="margin:0">Checking for a retake…</p></div>`;
         document.getElementById('qt-report').onclick = () => window.open(`/api/qbank/a/${state.id}/report`, '_blank');
         loadRetakeOptions();

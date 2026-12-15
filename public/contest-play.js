@@ -436,7 +436,7 @@
         ${rows ? `<div class="qcc-plist">${rows}</div>` : ''}
         <p style="margin:0">Your personal report explains where you are on each principle, what good looks like, why it matters and how to improve, with examples from your own answers.</p>
         <button id="ct-report" class="primary big full">Open my report</button>
-        <p class="muted small" style="margin:0">You can come back to this link any time to open your report again.</p>`, 'center'), {
+        <p class="muted small" style="margin:0">You can come back to this link any time to open your report again, or find it in <a href="/me" target="_blank" rel="noopener">My results</a>.</p>`, 'center'), {
         bind() { const b = document.getElementById('ct-report'); if (b) b.onclick = () => window.open(`/api/contest/s/${v.id}/report`, '_blank'); },
       });
     }

@@ -1094,10 +1094,6 @@
     /* Notifications bell */
     .nt-bell { transition: transform .2s var(--ease); }
     .nt-bell:hover { transform: rotate(-8deg); }
-  .mv-cols { display: grid; gap: 16px; } @media (min-width: 800px) { .mv-cols { grid-template-columns: 1fr 1fr; } }
-  .mv-table { width: 100%; border-collapse: collapse; } .mv-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); } .mv-table td.num { text-align: right; font-weight: 700; }
-  .mv-acc { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
-  @media (max-width: 700px) { .mv-acc { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -1111,7 +1107,6 @@
   <script src="/dashboard-host.js"></script>
   <script src="/host-requests.js"></script>
   <script src="/ld.js"></script>
-  <script src="/move.js"></script>
   <script src="/host.js"></script>
 </body>
 </html>

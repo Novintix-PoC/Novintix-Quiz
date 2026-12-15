@@ -33,6 +33,15 @@ The file reads the site address from `BASE_URL` in your `.env`. Without a `.env`
 ## The admin's backup sign-in
 It is not shown on the site. When Microsoft sign-in is down, the admin opens **`/host?backup`** (for example `https://<site>/host?backup`) and signs in with the work email and the backup password set in Manage hosts. Keep this link to the admins. Five wrong passwords pause it for 15 minutes, and every try is recorded (Manage hosts → backup sign-in log).
 
+## Teams alerts for the admin (once, after deploying)
+1. In Teams, open the channel that should get the alerts (a private "Quiz Live admin" channel works well).
+2. Choose **⋯** next to the channel name → **Workflows** → **Post to a channel when a webhook request is received**. Name it "Quiz Live", choose **Next**, then **Add workflow**, and copy the web address it shows.
+3. On the site: **/host** → Menu → **Teams alerts**. Paste the address, tick the alerts you want, and choose **Save and send a test message**.
+Keep that address private. To stop the alerts, choose **Turn off** on the same page.
+
+## My results for players
+Players open **/me** (or "My results" on the home page) and sign in with Microsoft. Nothing to set up.
+
 ## If something goes wrong
 - **"GitHub refused the push"**
   - If the branch is behind, someone deployed meanwhile. Run `git pull --rebase origin main` in the folder, then deploy again.

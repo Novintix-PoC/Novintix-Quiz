@@ -14,7 +14,30 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.15-1755 — current benchmark (built locally, not deployed)
+## 2026.12.15-2015 — current benchmark (built locally, not deployed)
+
+My results for players, Teams alerts for the admin, and the data import removed
+- **My results (`/me`):** players sign in with Microsoft and see everything they have done, newest first, with tabs per kind.
+  - **Quiz Battles:** rank, points and right answers. "See answers" shows each question, the right answer, the reason, and whether they got it. Other players' answers and emails are never shown. A battle appears once the host saves it (or it is saved automatically).
+  - **Knowledge Tests and Self Assessments:** score and "Open report".
+  - **Courses:** module quizzes and final tests, pass or not, "Open report", and "Certificate" when passed. Pilot tries are left out.
+  - **Crossroads:** submitted checks with "Open report". Drafts are left out.
+  - **Links to it:** a "My results" card on the home page, and a line on the end screens of battles, tests, Self Assessments, course tests and Crossroads.
+- **Teams alerts (admin menu → Teams alerts):** paste a Teams channel workflow address ("Post to a channel when a webhook request is received"), choose the alerts, and send a test message.
+  - **Alerts:** new host requests (and requests for more time), courses sent for approval, retake requests (Knowledge Tests and Self Assessments), and Crossroads join requests. Each card says who, what, and has an "Open" button to the site.
+  - **Recently sent** shows the last 30 cards, sent or failed, with the reason.
+  - **Only Teams workflow addresses are accepted.** Sending never slows down the person's request. The bell keeps working as before.
+  - No mailbox or IT change is needed.
+- **Removed:** Menu → Bring in old data, and its server part (the data is already in).
+- **Fix:** a Knowledge Test retake request now uses the signed-in Microsoft email, as the other player requests already did.
+
+Checks
+- **New:** My results and Teams alerts through the app, 30 checks. Teams cards for course, test retake and Crossroads, 7 checks.
+- **Earlier checks all pass again:** sign-in and roles 31, browser 13, pictures 8, requests and L&D 10.
+- **Looked at in a browser:** My results on a laptop and a phone (no sideways scrolling), the home page card, and the Teams alerts page. No page errors.
+- **Not run here:** a real Teams channel (a local stand-in received the cards), real Microsoft sign-in, and the real database.
+
+## 2026.12.15-1755 — built locally, not deployed (replaced by the build above before deploying)
 
 One-click update and deploy
 - **`Deploy to Azure.bat` now also puts the new build in place:**

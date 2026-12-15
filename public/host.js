@@ -179,7 +179,7 @@ let shuffleDraft = null;
       admin ? menuItem(current, 'hostreq', 'Host requests', '🙋', showHostRequests) : null,
       admin ? menuItem(current, 'courses', 'Courses (L&D)', '🎓', showCourses) : null,
       admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
-      admin ? menuItem(current, 'movein', 'Bring in old data', '📥', showMoveIn) : null,
+      admin ? menuItem(current, 'notify', 'Teams alerts', '🔔', showNotify) : null,
       h('div', { class: 'menu-sec' }, 'Account'),
       menuItem(current, 'myrequests', me && me.limited ? 'My access and requests' : 'Request to host', admin ? '📝' : '🙋', () => showMyRequests()),
       me && me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
@@ -251,10 +251,6 @@ let shuffleDraft = null;
   const getHostReq = () => (hostReqUi = hostReqUi || window.QLHostReq.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, getMe: () => me, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
   async function showMyRequests(open) { try { if (!me) me = await api('GET', '/api/auth/me'); } catch { return; } getHostReq().mine({ open }); }
   function showHostRequests() { getHostReq().admin(); }
-  // Moving from the old (Cloudflare) site: bring in its data (move.js).
-  let moveUi = null;
-  const getMove = () => (moveUi = moveUi || window.QLMove.create({ h, mount, app, pageHead, token: () => token, toast: (t) => QL.toast(t) }));
-  function showMoveIn() { if (me && me.role === 'admin') getMove().bringIn(); else showHome(); }
   // L&D courses (their screens are in ld.js).
   let ldUi = null;
   const getLd = () => (ldUi = ldUi || window.QLCourses.create({ h, mount, app, api, pageHead, subHead, getMe: () => me, token: () => token, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
@@ -1490,6 +1486,55 @@ let shuffleDraft = null;
           h('div', null, h('label', null, 'Repeat new password'), nw2),
           err,
           h('div', { class: 'ctl' }, h('button', { class: 'primary', type: 'submit' }, 'Save password'), h('button', { type: 'button', onclick: showHome }, 'Cancel')))));
+  }
+
+  // Admin only: Teams alerts. A Teams channel workflow's web address; the app posts a card there when someone asks for something.
+  async function showNotify() {
+    app.classList.remove('live-mode');
+    let s;
+    try { s = await api('GET', '/api/admin/notify'); } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); return; }
+    const url = h('input', { type: 'url', value: s.url || '', placeholder: 'https://…logic.azure.com/… or …powerplatform.com/…', autocomplete: 'off', spellcheck: 'false' });
+    const err = h('p', { class: 'err' });
+    const boxes = {};
+    const events = Object.entries(s.events).map(([k, label]) => {
+      boxes[k] = h('input', { type: 'checkbox', checked: !!s.on[k] });
+      return h('label', { class: 'check' }, boxes[k], ' ' + label);
+    });
+    const when = (t) => QL.fmtIST ? QL.fmtIST(t) : new Date(t).toLocaleString();
+    const log = h('div', { class: 'stack' }, ...(s.log && s.log.length ? s.log.map((x) => h('div', { class: 'row-line', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:baseline' },
+      h('span', { class: 'pill ' + (x.ok ? 'good' : 'bad') }, x.ok ? 'Sent' : 'Failed'), h('span', null, x.text), h('span', { class: 'muted small' }, when(x.at) + (x.error ? ' · ' + x.error : ''))))
+      : [h('p', { class: 'muted small', style: 'margin:0' }, 'Nothing sent yet.')]));
+    const save = async () => {
+      err.textContent = '';
+      const on = {}; for (const k of Object.keys(boxes)) on[k] = boxes[k].checked;
+      try { await api('POST', '/api/admin/notify', { url: url.value.trim(), on }); QL.toast('Saved'); return true; }
+      catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; return false; }
+    };
+    mount(app,
+      pageHead({ current: 'notify', title: 'Teams alerts', sub: 'Get a message in a Teams channel when someone asks for something. The bell here keeps working as well.' }),
+      h('div', { class: 'narrow' },
+        h('div', { class: 'card stack' },
+          h('h3', { style: 'margin:0' }, '1. Get the channel’s address in Teams'),
+          h('ol', { class: 'small', style: 'margin:0;padding-left:20px' },
+            h('li', null, 'In Teams, open the channel (for example a private “Quiz Live admin” channel), choose ⋯ next to its name, then Workflows.'),
+            h('li', null, 'Pick “Post to a channel when a webhook request is received”, name it “Quiz Live”, and choose Next, then Add workflow.'),
+            h('li', null, 'Copy the web address it shows, and paste it below.')),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'Keep the address private: anyone who has it can post to that channel.')),
+        h('form', { class: 'card stack', onsubmit: async (e) => { e.preventDefault(); await save(); showNotify(); } },
+          h('h3', { style: 'margin:0' }, '2. Paste it and choose the alerts'),
+          h('div', null, h('label', null, 'Teams workflow address'), url),
+          h('div', { class: 'stack', style: 'gap:6px' }, ...events),
+          err,
+          h('div', { class: 'ctl' },
+            h('button', { class: 'primary', type: 'submit' }, 'Save'),
+            h('button', { type: 'button', onclick: async (e) => {
+              e.target.disabled = true;
+              try { if (await save()) { await api('POST', '/api/admin/notify/test'); QL.toast('Test message sent. Check the channel.'); } }
+              catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; }
+              showNotify();
+            } }, 'Save and send a test message'),
+            s.url ? h('button', { type: 'button', class: 'ghost', onclick: async () => { url.value = ''; await save(); showNotify(); } }, 'Turn off') : null)),
+        h('div', { class: 'card stack' }, h('h3', { style: 'margin:0' }, 'Recently sent'), log)));
   }
 
   // Admin only: add hosts, reset their passwords, delete them (their quizzes move to you).
