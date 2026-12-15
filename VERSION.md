@@ -14,7 +14,21 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.15-2340 — current benchmark (built locally, not deployed)
+## 2026.12.15-2355 — current benchmark (built locally, not deployed)
+
+Deploy file waits for the real site; Teams buttons use the live address
+- **`Deploy to Azure.bat` waited for `http://localhost:3000`.** It took BASE_URL from `.env`, which on that PC is the local address, so it never saw the new build and said it could not tell.
+  - It now checks the Quiz Live address on Azure.
+  - A `.deploy-url` file, if there is one, comes first. A BASE_URL that is a localhost address is ignored.
+- **The buttons in Teams messages** ("Open Quiz Live", "Join now") use the same rule. They no longer point to localhost if the server's BASE_URL is a local one. Otherwise they use the address people open the site with.
+- **The app is otherwise the same as 2026.12.15-2340.**
+- **This deploy will still wait for localhost once,** because the deploy file that runs is the old one until the new one is unpacked. From the next deploy on, it waits for the live site.
+
+Checks
+- **All checks pass:** 31, 30, 13, 24, 8, 10, plus 8 for the alert cards, including the new one that a localhost BASE_URL is replaced by the live address.
+- **The deploy file was checked for Windows PowerShell 5.1:** plain characters only and Windows line endings.
+
+## 2026.12.15-2340 — deployed
 
 Background: rounded triangles and bigger shapes
 - **Two rounded triangles added**, one soft yellow and one soft blue, so there are now 12 shapes.

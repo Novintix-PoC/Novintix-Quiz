@@ -1336,7 +1336,7 @@ export class HubCore {
       const b = await body();
       const code = str(b.code, 40);
       let what = null, groupIds = [];
-      const base = String(this.env.BASE_URL || url.origin).replace(/\/+$/, '');
+      const base = String(this.env.TEAMS.site() || url.origin).replace(/\/+$/, '');
       if (b.kind === 'battle') {
         const g = this.games.get(code.toUpperCase());
         if (!g || !this.canRunGame(g, me)) return json({ error: 'Game not found' }, 404);

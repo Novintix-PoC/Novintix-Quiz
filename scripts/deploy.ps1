@@ -99,9 +99,14 @@ Say 'Sent. GitHub is now building and deploying (usually 3 to 6 minutes).' 'Gree
 Say 'Progress: https://github.com/Novintix-PoC/Novintix-Quiz/actions'
 
 # 7. Wait until the live site shows the new build
+# The live site: .deploy-url if you made one, else BASE_URL from .env (but not a localhost address, which is only for
+# running on this PC), else the Quiz Live address on Azure.
+$liveSite = 'https://quiz-live-ddc7cwfzdxhdadag.indiasouthcentral-01.azurewebsites.net'
 $url = ''
-if (Test-Path '.env') { $line = Select-String -Path '.env' -Pattern '^\s*BASE_URL\s*=' | Select-Object -First 1; if ($line) { $url = ($line.Line -split '=', 2)[1].Trim().Trim('"') } }
-if (-not $url -and (Test-Path '.deploy-url')) { $url = (Get-Content '.deploy-url' -Raw).Trim() }
+if (Test-Path '.deploy-url') { $url = (Get-Content '.deploy-url' -Raw).Trim() }
+if (-not $url -and (Test-Path '.env')) { $line = Select-String -Path '.env' -Pattern '^\s*BASE_URL\s*=' | Select-Object -First 1; if ($line) { $url = ($line.Line -split '=', 2)[1].Trim().Trim('"') } }
+if ($url -match '^https?://(localhost|127\.0\.0\.1)') { $url = '' }
+if (-not $url) { $url = $liveSite }
 if (-not $url) { $url = (Read-Host 'Address of the live site (for example https://quiz-live.azurewebsites.net), or Enter to skip').Trim(); if ($url) { Set-Content '.deploy-url' $url } }
 if ($url) {
   $url = $url.TrimEnd('/')

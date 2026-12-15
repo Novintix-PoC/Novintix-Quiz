@@ -82,8 +82,7 @@ async function start() {
     ENTRA_CLIENT_SECRET: process.env.ENTRA_CLIENT_SECRET || (TEST_SIGNIN ? 'test' : ''),
     PLAYER_SIGNIN: PLAYER_SIGNIN ? '1' : '',
     AI: createAzureAI(process.env),
-    BASE_URL: process.env.BASE_URL || '',
-    TEAMS: notifier, // Teams messages when a quiz opens (src/notify.js)
+    TEAMS: notifier, // its site() is the address for links in Teams messages // Teams messages when a quiz opens (src/notify.js)
   });
 
   const sessionMiddleware = session({
@@ -105,6 +104,8 @@ async function start() {
   app.get('/api/auth/entra/start', (req, res) => res.redirect(`/auth/login?next=${encodeURIComponent(String(req.query.next || '/host'))}`));
   app.get('/api/auth/entra/callback', (_req, res) => res.redirect('/auth/redirect'));
 
+  // The address people use (for the buttons in Teams messages when BASE_URL is missing or a localhost address).
+  app.use((req, _res, next) => { notifier.seen(`${req.protocol}://${req.get('host') || ''}`); next(); });
   const myResults = createMyResults(store);
   const jsonBody = express.json({ limit: '64kb' });
   const whoIs = async (req) => { const t = req.get('x-host-token') || (await auth.tokenFor(req)); return t ? hub.userFromToken(t) : null; };

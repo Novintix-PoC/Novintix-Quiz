@@ -25,7 +25,12 @@ export function checkUrl(u) {
 }
 
 export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) {
-  const base = String(baseUrl || '').replace(/\/+$/, '');
+  // The site's address for the buttons on the cards: BASE_URL, unless it is a localhost address (only for running on a PC);
+  // then the address people actually use, learned from their requests (seen()).
+  const configured = String(baseUrl || '').replace(/\/+$/, '');
+  const local = (u) => /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(u);
+  let learned = '';
+  const site = () => (configured && !local(configured) ? configured : learned || configured);
   const get = async () => ({ url: '', on: { hostreq: true, course: true, retake: true, crossroads: true }, log: [], ...((await store.get(KEY)) || {}) });
 
   function card(title, facts, link, linkText) {
@@ -60,7 +65,7 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
   async function send(kind, title, facts, path, linkText) {
     const s = await get();
     if (!s.url || !s.on[kind]) return;
-    const res = await post(s.url, card(title, facts, base ? base + path : '', linkText));
+    const res = await post(s.url, card(title, facts, site() ? site() + path : '', linkText));
     await record(kind, title, res);
   }
 
@@ -138,6 +143,8 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
   return {
     after,
     announce,
+    site,
+    seen(origin) { if (origin && !local(origin) && /^https?:\/\//.test(origin)) learned = origin.replace(/\/+$/, ''); },
     async playersSet() { return !!(await get()).players; },
     async settings() { const s = await get(); return { url: s.url, on: s.on, players: s.players || '', log: s.log || [], events: EVENTS }; },
     async save({ url, on, players }) {
@@ -158,13 +165,13 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     async testPlayers(me) {
       const s = await get();
       if (!s.players) return { error: 'Paste the personal-messages workflow address first, and save.' };
-      const r = await announce({ what: { kindLabel: 'Test message', title: 'Personal Teams messages are working', host: me.name || me.email, code: '', link: base ? base + '/host' : '' }, people: [{ email: me.email, name: me.name }], personal: true });
+      const r = await announce({ what: { kindLabel: 'Test message', title: 'Personal Teams messages are working', host: me.name || me.email, code: '', link: site() ? site() + '/host' : '' }, people: [{ email: me.email, name: me.name }], personal: true });
       return r.people ? { ok: true } : { error: r.errors[0] || 'Not sent' };
     },
     async test() {
       const s = await get();
       if (!s.url) return { error: 'Paste the Teams workflow address first, and save.' };
-      const res = await post(s.url, card('Test message: Teams alerts are working', [['Sent', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST']], base ? base + '/host' : '', 'Open Quiz Live'));
+      const res = await post(s.url, card('Test message: Teams alerts are working', [['Sent', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST']], site() ? site() + '/host' : '', 'Open Quiz Live'));
       await record('test', 'Test message', res);
       return res.ok ? { ok: true } : { error: res.error };
     },
