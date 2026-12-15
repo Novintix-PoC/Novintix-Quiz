@@ -14,7 +14,24 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.15-2355 — current benchmark (built locally, not deployed)
+## 2026.12.16-0010 — current benchmark (built locally, not deployed)
+
+Brand colours, chosen answers, and a stylesheet fix
+- **"Send request" is in brand navy now (it was black).** So is "Add host" in Manage hosts. In dark mode both are brand orange, like every main button.
+- **Off-brand blues replaced with brand colours.** Request cards, status labels, steps, host badges, limited-host avatars, L&D notes, the open final test, and the selected chips on the request form used a bright blue that is not Novintix. They now use the brand navy, blue and soft-blue tokens, so they also follow dark mode.
+- **Dark text on orange is brand navy** (it was a near-black) on the admin avatar and on the panel buttons and ranks.
+- **A chosen answer no longer looks submitted.** The option was filled orange (green in dark mode, which looked like "correct").
+  - **Now:** the option keeps its own colour and gets a thick brand-orange ring (white in dark mode) and a filled ✓.
+  - **The Submit button glows gently** until it is pressed, to say the answer is not sent yet.
+  - **This is the same** in Quiz Battles, Knowledge Tests, Self Assessments and course tests. Crossroads and panel picks are orange in dark mode too, never green.
+- **Stylesheet fix:** the background change in 2026.12.15-2330 had copied part of the stylesheet twice. The old slow settings for the first four shapes won over the new ones. The copy is removed, so all 12 shapes now move at the new speed.
+- **Includes everything in 2026.12.15-2355.**
+
+Checks
+- **All checks pass:** 31, 30, 13, 24, 8, 10 and 7.
+- **In a browser:** a chosen answer in light and dark mode, and the request form. The stylesheet has no repeated rules.
+
+## 2026.12.15-2355 — built locally, not deployed (replaced by the build above before deploying)
 
 Deploy file waits for the real site; Teams buttons use the live address
 - **`Deploy to Azure.bat` waited for `http://localhost:3000`.** It took BASE_URL from `.env`, which on that PC is the local address, so it never saw the new build and said it could not tell.
