@@ -1,4 +1,5 @@
-# Deploy to Azure: sends this folder to GitHub (branch main); GitHub Actions then puts it on Azure App Service.
+# Deploy to Azure: puts the newest build from Downloads into this folder (if there is one), then sends this folder to
+# GitHub (branch main); GitHub Actions then puts it on Azure App Service.
 # Run it with "Deploy to Azure.bat". Works with Windows PowerShell 5.1 and PowerShell 7.
 # 'Continue': git writes progress to stderr, which Windows PowerShell 5.1 would otherwise treat as an error.
 $ErrorActionPreference = 'Continue'
@@ -14,6 +15,45 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Here 'Git is no
 if (-not (Test-Path '.git')) { Stop-Here 'This folder is not the GitHub repository. Follow DEPLOY.md, step 1 (get the repository), then copy the files in.' }
 $origin = (& git remote get-url origin 2>$null)
 if ($origin -notmatch 'Novintix-Quiz') { Stop-Here "This folder is linked to '$origin', not Novintix-PoC/Novintix-Quiz." }
+
+# 1b. A newer build in Downloads? Put it in this folder first (everything here is replaced except .git and .env).
+function Get-ZipVersion($zipPath) {
+  try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+      $e = $z.Entries | Where-Object { $_.FullName -eq 'public/version.json' } | Select-Object -First 1
+      if (-not $e) { return $null }
+      $r = New-Object System.IO.StreamReader($e.Open())
+      try { return ($r.ReadToEnd() | ConvertFrom-Json) } finally { $r.Close() }
+    } finally { $z.Dispose() }
+  } catch { return $null }
+}
+$downloads = $null
+try { $downloads = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path } catch { }
+if (-not $downloads -or -not (Test-Path $downloads)) { $downloads = Join-Path $env:USERPROFILE 'Downloads' }
+$here = $null
+if (Test-Path 'public/version.json') { try { $here = (Get-Content 'public/version.json' -Raw | ConvertFrom-Json).version } catch { } }
+$newest = $null
+if (Test-Path $downloads) {
+  foreach ($z in (Get-ChildItem -Path $downloads -Filter 'novintix-quiz-azure-*.zip' -File -ErrorAction SilentlyContinue)) {
+    $v = Get-ZipVersion $z.FullName
+    if ($v -and $v.version -and (-not $newest -or [string]::CompareOrdinal($v.version, $newest.Info.version) -gt 0)) { $newest = @{ File = $z; Info = $v } }
+  }
+}
+if ($newest -and (-not $here -or [string]::CompareOrdinal($newest.Info.version, $here) -gt 0)) {
+  Say "A newer build is in your Downloads: $($newest.File.Name)" 'White'
+  Say "  $($newest.Info.version)  ($($newest.Info.summary))"
+  Say "  This folder has: $here"
+  $put = Read-Host 'Put it in this folder now? (everything here is replaced except .git and .env) Type Y and press Enter'
+  if ($put -match '^[Yy]') {
+    $keep = @('.git', '.env', '.deploy-url')
+    Get-ChildItem -Force | Where-Object { $keep -notcontains $_.Name } | Remove-Item -Recurse -Force
+    Expand-Archive -Path $newest.File.FullName -DestinationPath . -Force
+    if (-not (Test-Path 'server.js') -or -not (Test-Path 'public/version.json')) { Stop-Here 'The zip did not unpack as expected. Download it again and run this again.' }
+    Say "Build $($newest.Info.version) is now in this folder." 'Green'; Say ''
+  } else { Say 'Keeping the files that are in this folder.'; Say '' }
+}
 
 # 2. Never send the secret settings file
 if (Test-Path '.env') {
@@ -37,13 +77,19 @@ if ($liveVer -eq $ver.version) { Stop-Here 'The build number is the same as on G
 
 # 5. What will be sent
 Say ''; Say 'Changes to send:' 'White'
-& git status --short
+& git status --short | Out-Host
 Say ''
 $go = Read-Host 'Send this build to the live site now? Type Y and press Enter'
 if ($go -notmatch '^[Yy]') { Stop-Here 'Nothing was sent.' }
 
 # 6. Commit and push to main (this starts the deployment on GitHub)
 Invoke-Git add -A | Out-Null
+# Never send secrets: settings files (env, .env, .env.local, ...), keys and certificates are taken back out.
+$risky = @(& git diff --cached --name-only | Where-Object { $_ -match '(^|/)\.?env(\.[^/]*)?$' -and $_ -notmatch '\.env\.example$' -or $_ -match '\.(pem|pfx|p12|key)$' -or $_ -match '(^|/)(id_rsa|id_ed25519)' })
+if ($risky.Count -gt 0) {
+  foreach ($f in $risky) { & git reset -q HEAD -- "$f" }
+  Stop-Here ("These files look like secrets and were NOT sent: " + ($risky -join ', ') + ". Rename a settings file to .env (with the dot) so git leaves it out, then run this again.")
+}
 & git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) { Invoke-Git commit -m "Build $($ver.version): $($ver.summary)" | Out-Null }
 Say 'Sending to GitHub...'

@@ -11,16 +11,11 @@ You do not need Azure access. The live site (`quiz-live` on Azure App Service) i
    ```
    This makes a `Novintix-Quiz` folder. That folder is where builds go and where you deploy from.
 
-## Putting a new build in
-1. Open the `Novintix-Quiz` folder.
-2. Delete everything in it **except** the hidden `.git` folder and your `.env` file, if you have one.
-3. Unzip the new build into it.
-
-## Deploying
-1. Check that `public/version.json` has a new build number, and that `VERSION.md` has its entry. Builds from Claude already do.
-2. Double-click **`Deploy to Azure.bat`**. It will:
-   - check that this is the right repository, and that `.env` (secrets) is not being sent
-   - remove old Cloudflare files if any are left
+## Deploying a new build (one click)
+1. Download the new build zip (`novintix-quiz-azure-<version>.zip`) into your **Downloads** folder. Leave the name as it is.
+2. Double-click **`Deploy to Azure.bat`** in the `Novintix-Quiz` folder. It will:
+   - find the newest build zip in Downloads. If it is newer than what is in the folder, it asks to put it in (type **Y**). It replaces everything in the folder **except** `.git` and `.env`, so nothing needs deleting by hand
+   - check that this is the right repository, and that no settings file, key or certificate (`.env`, `env`, …) is being sent
    - refuse if the build number is the same as on GitHub
    - show the changes and ask you to type **Y**
    - send the build to GitHub `main`, which starts the deployment
@@ -34,6 +29,9 @@ The file reads the site address from `BASE_URL` in your `.env`. Without a `.env`
 - It is only for running the app on your own PC. **Deploying does not use it**, because the live site has its own copy of these settings in Azure.
 - Keep it in the `Novintix-Quiz` folder next to `server.js`. It is listed in `.gitignore`, so git never sends it, and `Deploy to Azure.bat` stops if it ever would.
 - `.env.example` shows the names it should have.
+
+## The admin's backup sign-in
+It is not shown on the site. When Microsoft sign-in is down, the admin opens **`/host?backup`** (for example `https://<site>/host?backup`) and signs in with the work email and the backup password set in Manage hosts. Keep this link to the admins. Five wrong passwords pause it for 15 minutes, and every try is recorded (Manage hosts → backup sign-in log).
 
 ## If something goes wrong
 - **"GitHub refused the push"**

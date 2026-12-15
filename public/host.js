@@ -179,6 +179,7 @@ let shuffleDraft = null;
       admin ? menuItem(current, 'hostreq', 'Host requests', '🙋', showHostRequests) : null,
       admin ? menuItem(current, 'courses', 'Courses (L&D)', '🎓', showCourses) : null,
       admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
+      admin ? menuItem(current, 'movein', 'Bring in old data', '📥', showMoveIn) : null,
       h('div', { class: 'menu-sec' }, 'Account'),
       menuItem(current, 'myrequests', me && me.limited ? 'My access and requests' : 'Request to host', admin ? '📝' : '🙋', () => showMyRequests()),
       me && me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
@@ -250,6 +251,10 @@ let shuffleDraft = null;
   const getHostReq = () => (hostReqUi = hostReqUi || window.QLHostReq.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, getMe: () => me, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
   async function showMyRequests(open) { try { if (!me) me = await api('GET', '/api/auth/me'); } catch { return; } getHostReq().mine({ open }); }
   function showHostRequests() { getHostReq().admin(); }
+  // Moving from the old (Cloudflare) site: bring in its data (move.js).
+  let moveUi = null;
+  const getMove = () => (moveUi = moveUi || window.QLMove.create({ h, mount, app, pageHead, token: () => token, toast: (t) => QL.toast(t) }));
+  function showMoveIn() { if (me && me.role === 'admin') getMove().bringIn(); else showHome(); }
   // L&D courses (their screens are in ld.js).
   let ldUi = null;
   const getLd = () => (ldUi = ldUi || window.QLCourses.create({ h, mount, app, api, pageHead, subHead, getMe: () => me, token: () => token, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
@@ -384,13 +389,14 @@ let shuffleDraft = null;
             : 'Use your work email and your password.'),
           !setup && st.entra ? msBtn : null,
           err,
-          setup || !st.entra ? pwForm : h('details', { class: 'backup-signin' }, h('summary', null, 'Admin backup sign-in'),
-            h('p', { class: 'muted small' }, 'Only for the admin, when Microsoft sign-in is not working.'), pwForm),
+          // The admin's backup sign-in is not shown on the page: it opens only at /host?backup (for when Microsoft is down).
+          setup || !st.entra ? pwForm : new URLSearchParams(location.search).has('backup') ? h('div', { class: 'stack backup-signin' }, h('b', null, 'Admin backup sign-in'),
+            h('p', { class: 'muted small', style: 'margin:0' }, 'Only for the admin, when Microsoft sign-in is not working.'), pwForm) : null,
           !setup && !st.entra ? h('p', { class: 'muted small', style: 'margin:0' }, 'Sign in with Microsoft is not set up yet, so requests to host open once it is.') : null,
           !setup && !requesting ? h('div', { class: 'login-alt' }, h('span', { class: 'muted' }, 'Not a host yet?'), h('a', { class: 'btn', href: '/request' }, 'Request to host')) : null,
           !setup && requesting ? h('div', { class: 'login-alt' }, h('span', { class: 'muted' }, 'Already a host?'), h('a', { class: 'btn', href: '/host' }, 'Host sign-in')) : null),
         !setup ? testBox : null)));
-    if (!st.entra || setup) idIn.focus();
+    if (!st.entra || setup || new URLSearchParams(location.search).has('backup')) idIn.focus();
   }
 
   // ------------------------------------------------ home: quiz library + active games

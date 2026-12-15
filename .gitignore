@@ -2,7 +2,9 @@ node_modules/
 .env
 .env.*
 !.env.example
+env
+*.pem
+*.pfx
 uploads/
 data/
 .deploy-url
-env

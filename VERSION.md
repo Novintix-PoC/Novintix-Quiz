@@ -14,7 +14,46 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.15-1632 — current benchmark (built locally, not deployed)
+## 2026.12.15-1755 — current benchmark (built locally, not deployed)
+
+One-click update and deploy
+- **`Deploy to Azure.bat` now also puts the new build in place:**
+  - It looks in Downloads for the newest `novintix-quiz-azure-*.zip`, reads its build number, and, if it is newer than the folder's, asks to put it in.
+  - It replaces everything in the folder except `.git`, `.env` and `.deploy-url`, then deploys as before.
+  - No more deleting and unzipping by hand. Older or same zips are ignored.
+- **`DEPLOY.md`** has the one-click steps.
+- **Everything from 2026.12.15-1745 is included:** bringing in old Cloudflare data, the hidden backup sign-in (`/host?backup`), the member access gap closed, and secrets blocked from being sent.
+
+Checks
+- **The app is unchanged since 2026.12.15-1745.** All its checks pass again: sign-in and roles 31, pictures 8, requests and L&D 10, bringing in data 16, browser 13.
+- **Not run here:** the Windows deploy file itself (no Windows in this workspace). It was reviewed line by line for Windows PowerShell 5.1.
+
+## 2026.12.15-1745 — built locally, not deployed (replaced by the build above before deploying)
+
+Bringing in the old Cloudflare data, a closed gap, and a hidden backup sign-in
+- **Menu → Bring in old data (admin):** upload the file from the old site's "Download all data".
+  - **A preview comes first:** what will be added (quizzes, finished battles, tests and tries, banks, Crossroads, courses, dashboards, groups, pictures, music, host requests), what is already here and kept, and the accounts.
+  - **It adds and never wipes or replaces.** This site's version wins. Question bank lists and main banks are merged, so nothing on either side is lost. Running it again adds nothing new.
+  - **Accounts:** an old account with an email that has an account here is the same person, and their quizzes, banks, tests, checks and results move to that account. For the others, the admin picks "add as a new account" (it keeps its role; with no email it needs one in Manage hosts) or "same person as …". A clashing id gets "-old".
+  - **Never brought in:** old passwords, sign-ins, one-time links and pauses. Everyone here signs in with Microsoft, and the admin sets backup passwords again.
+  - **Pictures and music** go to the App Service disk as usual. Large files are fine (up to 400 MB).
+- **Security:**
+  - **Closed gap:** someone without an account here (a signed-in member) could have taken the controls of a live game with no owner recorded, if they had its host key. Now only admins and hosts with an account can run, see or edit content.
+  - **Admin backup sign-in hidden:** it no longer shows on the sign-in page. The admin opens `/host?backup` when Microsoft is down. Five wrong tries pause it for 15 minutes, and every try is recorded.
+  - **`Deploy to Azure.bat` will not send secrets:** settings files (`env`, `.env.*`), keys and certificates are taken back out and it stops with a message. The list of changes now shows before you confirm.
+  - **`.gitignore`** also covers `env`, `*.pem` and `*.pfx`.
+
+Checks
+- **Bringing in data (16),** with a file made by the real old version filled with test data (3 quizzes, accounts with and without email, an id clash, a picture, a bank, a self assessment try):
+  - only the admin; a wrong file refused
+  - the preview counts, and the preview changes nothing
+  - matched by email; added accounts need an email; a clash gets -old; the admin's choice applied
+  - the old quiz shows for its owner under their Microsoft account
+  - bank lists merged; the picture served from Azure
+  - running it again adds nothing; old passwords don't work
+- **Sign-in and roles (31), pictures (8), host requests and L&D (10), browser (13):** all pass, including the backup sign-in hidden on `/host`, working at `/host?backup`, and signing in without Microsoft.
+
+## 2026.12.15-1632 — deployed (live on Azure App Service)
 
 The 9 Dec build on Azure, without Cloudflare
 - **All features from 1–9 Dec are now in the Azure version:**

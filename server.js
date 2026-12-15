@@ -98,7 +98,9 @@ async function start() {
 
   // Everything else under /api goes to the app.
   const rawBody = express.raw({ type: '*/*', limit: '12mb' });
-  app.all(['/api/*', '/healthz'], rawBody, async (req, res) => {
+  // The old site's data file can be large (pictures and music are inside it).
+  const bigBody = express.raw({ type: '*/*', limit: '400mb' });
+  const toApp = async (req, res) => {
     try {
       const user = req.session && req.session.user;
       const url = new URL(`${req.protocol}://${req.get('host') || 'localhost'}${req.originalUrl}`);
@@ -130,7 +132,9 @@ async function start() {
       console.error('[API]', err);
       if (!res.headersSent) res.status(500).json({ error: 'Server error.' });
     }
-  });
+  };
+  app.post('/api/admin/migrate', bigBody, toApp);
+  app.all(['/api/*', '/healthz'], rawBody, toApp);
 
   // Short links: /<quiz-title>/<CODE> opens the game, /request opens the host request page.
   app.get('*', (req, res, next) => {

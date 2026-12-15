@@ -13,6 +13,7 @@ import { createEntra } from './entra.js';
 import { createHandover } from './handover.js';
 import { createHostRequests, accessState } from './host-requests.js';
 import { createCourses } from './courses.js';
+import { createMigrate, parseExport } from './migrate.js';
 
 const EMIT_THROTTLE_MS = 200; // batch live updates when many players answer at once
 const MAX_PLAYERS = 1000;
@@ -590,9 +591,10 @@ export class HubCore {
   }
 
   // Who may see or edit a quiz, and who may run a live game made from it.
-  canSee(q, me) { return me.role === 'admin' || q.owner === me.id || (q.assignedTo || []).includes(me.id); }
-  canEdit(q, me) { return me.role === 'admin' || q.owner === me.id; }
-  canRunGame(g, me) { return me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || (g.assignedTo || []).includes(me.id); }
+  // Someone without an account here (a signed-in member) has no id, and so no rights over any content.
+  canSee(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || (q.assignedTo || []).includes(me.id)); }
+  canEdit(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id); }
+  canRunGame(g, me) { return !!me.id && ['admin', 'host'].includes(me.role) && (me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || (g.assignedTo || []).includes(me.id)); }
 
   async listQuizzes(me) {
     const map = await this.ctx.storage.list({ prefix: 'quiz:' });
@@ -883,6 +885,20 @@ export class HubCore {
     }
     // Data import (admin): only on a server started with ALLOW_IMPORT=1 (never on the live site). Adds or replaces the
     // records in the file; with ?replace=1 it first removes everything except sign-in sessions.
+    // Bringing in the old (Cloudflare) site's data: ?step=plan shows what would happen, ?step=apply does it.
+    if (p === '/api/admin/migrate' && m === 'POST') {
+      if (me.role !== 'admin') return json({ error: 'Only the admin can bring in data' }, 403);
+      let parsed, choices = {};
+      try { parsed = parseExport(await request.text()); } catch (e) { return json({ error: e.message }, 400); }
+      try { choices = JSON.parse(url.searchParams.get('choices') || '{}') || {}; } catch { /* none */ }
+      try {
+        const mig = this.mig || (this.mig = createMigrate());
+        const step = url.searchParams.get('step') === 'apply' ? 'apply' : 'plan';
+        const r = await mig[step](this.ctx.storage, parsed.rows, choices, me);
+        const here = [...(await this.ctx.storage.list({ prefix: 'user:' })).values()].map((u) => ({ id: u.id, name: u.name || '', email: u.email || '', role: u.role }));
+        return json({ step, exportedAt: parsed.head.at || '', ...r, accountsHere: here, oldAccounts: await mig.accounts(this.ctx.storage, parsed.rows) });
+      } catch (e) { return json({ error: e.message }, 400); }
+    }
     if (p === '/api/admin/import' && m === 'POST') {
       if (String(this.env.ALLOW_IMPORT || '') !== '1') return json({ error: 'Import is switched off on this server.' }, 403);
       if (me.role !== 'admin') return json({ error: 'Only the admin can import data' }, 403);
@@ -2217,9 +2233,9 @@ export class HubCore {
     };
   }
 
-  canSeeResult(r, me) { return me.role === 'admin' || r.owner === me.id || r.host === me.id || (r.assignedTo || []).includes(me.id); }
+  canSeeResult(r, me) { return !!me.id && (me.role === 'admin' || r.owner === me.id || r.host === me.id || (r.assignedTo || []).includes(me.id)); }
   canDeleteResult(r, me) { return me.role === 'admin' || r.owner === me.id || r.host === me.id; }
-  canSeePractice(r, me) { return me.role === 'admin' || r.owner === me.id || (r.assignedTo || []).includes(me.id); }
+  canSeePractice(r, me) { return !!me.id && (me.role === 'admin' || r.owner === me.id || (r.assignedTo || []).includes(me.id)); }
   canDeletePractice(r, me) { return me.role === 'admin' || r.owner === me.id; }
 
   // ------------------------------------------------ download a player's own report

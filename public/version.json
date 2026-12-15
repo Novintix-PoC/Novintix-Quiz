@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.15-1632",
-  "built": "15 Dec 2026, 4:32 pm IST",
-  "summary": "All 1-9 Dec features on Azure (no Cloudflare); one Microsoft sign-in; Deploy to Azure.bat"
+  "version": "2026.12.15-1755",
+  "built": "15 Dec 2026, 5:55 pm IST",
+  "summary": "One-click update and deploy; bring in old Cloudflare data; backup sign-in hidden"
 }

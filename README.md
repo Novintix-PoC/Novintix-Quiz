@@ -17,7 +17,7 @@ It runs on **Azure App Service (Node.js)** with **Microsoft Entra ID** sign-in a
 - **Sign-in (`src/auth.js`):** one Microsoft sign-in (Authorization Code + PKCE, company tenant only, no external guests) for everyone.
   - **Players** sign in before they join. Their name and email come from Microsoft.
   - **Hosts, L&D and admins** get their rights from **Menu → Manage hosts**.
-  - **The admin's backup password** works on `/host` when Microsoft is down.
+  - **The admin's backup password** works when Microsoft is down, at `/host?backup` (not shown on the site).
 - **Data (`src/mongo-store.js`):** MongoDB Atlas, database `quiz_live`.
   - Collections: `quizzes`, `results`, `attempts`, `questionBanks`, `crossroads`, `groups`, `dashboards`, `sessions`, and `kv_store` for everything else (accounts, host requests, courses, …).
   - Uploaded pictures and music are kept on the App Service disk (`UPLOAD_DIR`, `/home/uploads`).
