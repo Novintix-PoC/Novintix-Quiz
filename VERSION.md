@@ -14,7 +14,28 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.15-2015 — current benchmark (built locally, not deployed)
+## 2026.12.15-2045 — current benchmark (built locally, not deployed)
+
+Tell people in Teams when a quiz opens
+- **"📣 Tell people in Teams"** button. It is in the battle lobby bar, next to "Copy self-assessment link" on a quiz with Self Assessment on, and as "📣 Teams" on a launched Knowledge Test.
+  - **A dialog** lets the host pick the groups (the battle's or test's groups are ticked already), then send either or both of these:
+    - **A personal message to each person** in those groups. It comes from the Workflows bot. Someone in two groups gets one message.
+    - **A post in each group's linked Teams chat.**
+  - **Each message** shows the quiz name, the host, the code and the total time, with a **Join now** button.
+  - **The host sees what was sent**, and any failure with its reason. The host can send again (for example as a reminder).
+- **Groups → Edit group → "Link a Teams chat to this group":** paste the address from that chat's "Send webhook alerts to a chat" workflow, or the channel's workflow. Groups with a chat show "💬 Teams chat linked".
+- **Admin → Teams alerts → "3. Personal messages to players":** the steps to build the one Power Automate flow, its address, "Send me a test message", and "Turn off".
+- **Only Teams workflow addresses are accepted.** Only the host who runs the quiz (or the admin) can send for it. Players cannot.
+- **Fix:** the group editor showed "null" after the number of people.
+- **Includes everything in 2026.12.15-2015:** My results, Teams alerts, and the data import removed.
+
+Checks
+- **New:** 24 checks for Teams messages: group chat links, personal messages, the battle, test and Self Assessment paths, duplicates across groups, and who may send.
+- **Earlier checks all pass again:** My results and alerts 30, alert cards 7, sign-in and roles 31, browser 13, pictures 8, requests and L&D 10.
+- **Looked at in a browser:** group editor, Teams dialog, Teams alerts page. No page errors.
+- **Not run here:** real Teams and Power Automate (a local stand-in received the messages).
+
+## 2026.12.15-2015 — built locally, not deployed (replaced by the build above before deploying)
 
 My results for players, Teams alerts for the admin, and the data import removed
 - **My results (`/me`):** players sign in with Microsoft and see everything they have done, newest first, with tabs per kind.

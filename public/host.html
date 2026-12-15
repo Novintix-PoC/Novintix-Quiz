@@ -380,6 +380,9 @@
 
     /* Menu: a panel from the left, over a dimmed page */
     .menu-scrim { position: fixed; inset: 0; background: rgba(8, 20, 40, .38); z-index: 50; }
+    .teams-dlg { position: fixed; z-index: 60; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; margin: 0; }
+    .teams-groups { max-height: 220px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+    .gx-teams summary { cursor: pointer; font-weight: 600; }
     .menu-panel { position: fixed; top: 0; left: 0; bottom: 0; width: min(330px, 88vw); z-index: 51; background: var(--surface); box-shadow: var(--shadow); border-right: 1px solid var(--line); padding: 16px 14px 24px; overflow: auto; display: flex; flex-direction: column; gap: 2px; animation: menu-in .18s ease-out; }
     @keyframes menu-in { from { transform: translateX(-100%); } to { transform: none; } }
     @media (prefers-reduced-motion: reduce) { .menu-panel { animation: none; } }

@@ -39,6 +39,11 @@ It is not shown on the site. When Microsoft sign-in is down, the admin opens **`
 3. On the site: **/host** → Menu → **Teams alerts**. Paste the address, tick the alerts you want, and choose **Save and send a test message**.
 Keep that address private. To stop the alerts, choose **Turn off** on the same page.
 
+## Telling people in Teams when a quiz opens
+- **Group chats:** in Teams, open the group chat → **⋯** → **Workflows** → **Send webhook alerts to a chat** → Next → Add workflow, and copy the address. In the site: **Groups → Edit group → Link a Teams chat to this group**, paste it, and save.
+- **Personal messages:** the admin builds one Power Automate flow, once. The steps are on **Menu → Teams alerts**, section 3. Paste its address there and use **Send me a test message**.
+- **Hosts** then use **📣 Tell people in Teams** in the battle lobby, on a Self Assessment, or on a launched Knowledge Test.
+
 ## My results for players
 Players open **/me** (or "My results" on the home page) and sign in with Microsoft. Nothing to set up.
 

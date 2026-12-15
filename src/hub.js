@@ -13,6 +13,7 @@ import { createEntra } from './entra.js';
 import { createHandover } from './handover.js';
 import { createHostRequests, accessState } from './host-requests.js';
 import { createCourses } from './courses.js';
+import { checkUrl as teamsUrlProblem } from './notify.js';
 
 const EMIT_THROTTLE_MS = 200; // batch live updates when many players answer at once
 const MAX_PLAYERS = 1000;
@@ -1294,7 +1295,7 @@ export class HubCore {
     if (p === '/api/groups' && m === 'GET') {
       const map = await this.ctx.storage.list({ prefix: 'group:' });
       return json([...map.values()].sort((a, b) => a.name.localeCompare(b.name))
-        .map((gr) => ({ id: gr.id, name: gr.name, count: gr.emails.length, updatedAt: gr.updatedAt, updatedBy: gr.updatedBy })));
+        .map((gr) => ({ id: gr.id, name: gr.name, count: gr.emails.length, updatedAt: gr.updatedAt, updatedBy: gr.updatedBy, teams: !!gr.teamsUrl })));
     }
     if (p === '/api/groups' && m === 'POST') {
       const b = await body();
@@ -1302,7 +1303,9 @@ export class HubCore {
       const emails = rosterFrom(b);
       if (!name) return json({ error: 'Give the group a name' }, 400);
       if (!emails.length) return json({ error: 'Add at least one email address' }, 400);
-      const gr = { id: crypto.randomUUID(), name, emails, updatedAt: Date.now(), updatedBy: me.id };
+      const teamsUrl = str(b.teamsUrl, 2000);
+      if (teamsUrl && teamsUrlProblem(teamsUrl)) return json({ error: 'Teams chat: ' + teamsUrlProblem(teamsUrl) }, 400);
+      const gr = { id: crypto.randomUUID(), name, emails, teamsUrl, updatedAt: Date.now(), updatedBy: me.id };
       await this.ctx.storage.put('group:' + gr.id, gr);
       return json({ ok: true, id: gr.id });
     }
@@ -1316,13 +1319,59 @@ export class HubCore {
         const emails = rosterFrom(b);
         if (!name) return json({ error: 'Give the group a name' }, 400);
         if (!emails.length) return json({ error: 'Add at least one email address' }, 400);
-        await this.ctx.storage.put('group:' + gr.id, { ...gr, name, emails, updatedAt: Date.now(), updatedBy: me.id });
+        const teamsUrl = b.teamsUrl === undefined ? gr.teamsUrl || '' : str(b.teamsUrl, 2000);
+        if (teamsUrl && teamsUrlProblem(teamsUrl)) return json({ error: 'Teams chat: ' + teamsUrlProblem(teamsUrl) }, 400);
+        await this.ctx.storage.put('group:' + gr.id, { ...gr, name, emails, teamsUrl, updatedAt: Date.now(), updatedBy: me.id });
         return json({ ok: true });
       }
       if (m === 'DELETE') {
         await this.ctx.storage.delete('group:' + gr.id);
         return json({ ok: true });
       }
+    }
+    // Tell people in Teams that a Quiz Battle, Knowledge Test or Self Assessment is open (src/notify.js).
+    if (p === '/api/teams/status' && m === 'GET') return json({ personal: !!(this.env.TEAMS && (await this.env.TEAMS.playersSet())) });
+    if (p === '/api/teams/announce' && m === 'POST') {
+      if (!this.env.TEAMS) return json({ error: 'Teams messages are not available on this server.' }, 501);
+      const b = await body();
+      const code = str(b.code, 40);
+      let what = null, groupIds = [];
+      const base = String(this.env.BASE_URL || url.origin).replace(/\/+$/, '');
+      if (b.kind === 'battle') {
+        const g = this.games.get(code.toUpperCase());
+        if (!g || !this.canRunGame(g, me)) return json({ error: 'Game not found' }, 404);
+        if (g.state === 'ended') return json({ error: 'This game has finished.' }, 409);
+        what = { kindLabel: 'Quiz Battle', title: g.quiz.title, code: g.code, link: `${base}/play?code=${g.code}`, minutes: g.clock ? Math.round(g.clock.ms / 60000) : 0 };
+        groupIds = g.groupIds || [];
+      } else if (b.kind === 'self') {
+        const q = await this.ctx.storage.get('quiz:' + (await this.practiceQuizId(code)));
+        if (!q || !this.canSee(q, me)) return json({ error: 'Quiz not found' }, 404);
+        if (!q.practiceOn) return json({ error: 'Turn the Self Assessment on first.' }, 409);
+        const slug = q.practiceSlug || q.id;
+        what = { kindLabel: 'Self Assessment', title: q.title, code: slug, link: `${base}/play?code=${slug}`, minutes: q.practiceTotalMinutes || 0 };
+      } else if (b.kind === 'test') {
+        const tid = (await this.ctx.storage.get('qb:code:' + code.toUpperCase())) || code;
+        const t = await this.ctx.storage.get('qb:test:' + tid);
+        if (!t) return json({ error: 'Test not found' }, 404);
+        const idx = (await this.ctx.storage.get('qb:banks:' + t.owner)) || { banks: [] };
+        const bk = idx.banks.find((x) => x.id === (t.bankId || 'main'));
+        if (!(me.role === 'admin' || t.owner === me.id || (bk && (bk.assignedTo || []).includes(me.id)))) return json({ error: 'Test not found' }, 404);
+        if (t.closesAt && t.closesAt <= Date.now()) return json({ error: 'This test has closed.' }, 409);
+        what = { kindLabel: 'Knowledge Test', title: t.title, code: t.code, link: `${base}/play?code=${t.code}`, minutes: t.totalMinutes || 0 };
+        groupIds = t.groupIds || [];
+      } else return json({ error: 'Choose what to announce.' }, 400);
+      if (Array.isArray(b.groupIds)) groupIds = b.groupIds.map((x) => str(x, 60)).filter(Boolean).slice(0, 20);
+      if (!groupIds.length) return json({ error: 'Pick at least one group.' }, 400);
+      const people = new Map(), chats = [];
+      for (const id of groupIds) {
+        const gr = await this.ctx.storage.get('group:' + id);
+        if (!gr) continue;
+        for (const e of gr.emails || []) { const em = String(e.email || '').toLowerCase(); if (em && !people.has(em)) people.set(em, { email: em, name: e.name || '' }); }
+        if (gr.teamsUrl) chats.push({ name: gr.name, url: gr.teamsUrl });
+      }
+      what.host = me.name || me.email || me.id;
+      const r = await this.env.TEAMS.announce({ what, people: [...people.values()], chats, personal: !!b.personal, inChats: !!b.chats });
+      return json(r);
     }
     if (p === '/api/games' && m === 'POST') {
       const b = await body();

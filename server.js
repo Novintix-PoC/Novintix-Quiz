@@ -69,6 +69,9 @@ async function start() {
   const store = new MongoStore(db, UPLOAD_DIR);
   await moveAccounts(store, db, process.env.INITIAL_ADMIN_EMAIL);
 
+  // (Local tests only: TEST_SIGNIN with NOTIFY_TEST_URL sends the Teams cards to a local catcher instead.)
+  const testCatcher = TEST_SIGNIN && process.env.NOTIFY_TEST_URL ? (_u, o) => fetch(process.env.NOTIFY_TEST_URL, o) : undefined;
+  const notifier = createNotifier(store, { baseUrl: process.env.BASE_URL || '', ...(testCatcher ? { fetchImpl: testCatcher } : {}) });
   const hub = new HubCore({ storage: store }, {
     ALLOWED_EMAIL_DOMAIN: process.env.ALLOWED_EMAIL_DOMAIN || '',
     HOST_PIN: '',
@@ -79,6 +82,8 @@ async function start() {
     ENTRA_CLIENT_SECRET: process.env.ENTRA_CLIENT_SECRET || (TEST_SIGNIN ? 'test' : ''),
     PLAYER_SIGNIN: PLAYER_SIGNIN ? '1' : '',
     AI: createAzureAI(process.env),
+    BASE_URL: process.env.BASE_URL || '',
+    TEAMS: notifier, // Teams messages when a quiz opens (src/notify.js)
   });
 
   const sessionMiddleware = session({
@@ -101,9 +106,6 @@ async function start() {
   app.get('/api/auth/entra/callback', (_req, res) => res.redirect('/auth/redirect'));
 
   const myResults = createMyResults(store);
-  // (Local tests only: TEST_SIGNIN with NOTIFY_TEST_URL sends the Teams cards to a local catcher instead.)
-  const testCatcher = TEST_SIGNIN && process.env.NOTIFY_TEST_URL ? (_u, o) => fetch(process.env.NOTIFY_TEST_URL, o) : undefined;
-  const notifier = createNotifier(store, { baseUrl: process.env.BASE_URL || '', ...(testCatcher ? { fetchImpl: testCatcher } : {}) });
   const jsonBody = express.json({ limit: '64kb' });
   const whoIs = async (req) => { const t = req.get('x-host-token') || (await auth.tokenFor(req)); return t ? hub.userFromToken(t) : null; };
   const adminOnly = async (req, res, next) => { const me = await whoIs(req); if (!me || me.role !== 'admin' || !me.id) return res.status(403).json({ error: 'Only the admin can do that.' }); next(); };
@@ -125,6 +127,7 @@ async function start() {
   // Teams alerts (admin): the channel's workflow address, which events, a test message and the recent log.
   app.get('/api/admin/notify', adminOnly, async (_req, res) => res.json(await notifier.settings()));
   app.post('/api/admin/notify', adminOnly, jsonBody, async (req, res) => { const r = await notifier.save(req.body || {}); res.status(r.error ? 400 : 200).json(r); });
+  app.post('/api/admin/notify/test-players', adminOnly, async (req, res) => { const me = await whoIs(req); const r = await notifier.testPlayers(me); res.status(r.error ? 400 : 200).json(r); });
   app.post('/api/admin/notify/test', adminOnly, async (_req, res) => { const r = await notifier.test(); res.status(r.error ? 400 : 200).json(r); });
 
   // Everything else under /api goes to the app.

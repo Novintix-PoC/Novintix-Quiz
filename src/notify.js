@@ -1,7 +1,10 @@
 /**
  * Teams channel alerts for the admin. Microsoft Teams "Workflows" gives a channel a web address
  * ("Post to a channel when a webhook request is received"); the app posts a short card there when someone asks for something.
- *   notify:teams   { url, on: { hostreq, course, retake, crossroads }, log: [{ at, kind, text, ok, error }] }
+ *   notify:teams   { url, on: { hostreq, course, retake, crossroads }, players, log: [{ at, kind, text, ok, error }] }
+ *     players: the address of the admin's "message each player" workflow (one personal Teams chat per person, from the Workflows bot).
+ * When a Quiz Battle, Knowledge Test or Self Assessment opens, the host can tell the people in its groups: a personal message
+ * to each (players workflow) and a post in each group's own Teams chat (the group's teamsUrl).
  * Sending never holds up the person's request: it runs after the answer, with a 10-second limit.
  */
 const KEY = 'notify:teams';
@@ -104,17 +107,59 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     return q ? q.title : '';
   }
 
+  // A quiz is open: tell people in Teams. what = { kindLabel, title, host, code, link, minutes }, people = [{ email, name }],
+  // chats = [{ name, url }]. Returns what was sent and what failed.
+  async function announce({ what, people = [], chats = [], personal, inChats }) {
+    const s = await get();
+    const facts = [['Host', what.host], ['Code', what.code], ['Time', what.minutes ? `${what.minutes} minutes in total` : '']];
+    const title = `${what.kindLabel}: ${what.title}`;
+    const c = card(`${title} is open`, facts, what.link, 'Join now');
+    const out = { people: 0, chats: [], errors: [] };
+    if (personal && people.length) {
+      if (!s.players) out.errors.push('Personal messages are not set up. The admin adds the workflow in Menu → Teams alerts.');
+      else {
+        const list = people.slice(0, 1000).map((p) => ({ email: p.email, name: p.name || '' }));
+        // The players workflow posts "card" to each of "recipients" in a chat with the Workflows bot.
+        const res = await post(s.players, { ...c, recipients: list, card: c.attachments[0].content, title, link: what.link, code: what.code });
+        await record('players', `${title}: ${list.length} ${list.length === 1 ? 'person' : 'people'}`, res);
+        if (res.ok) out.people = list.length; else out.errors.push(`Personal messages: ${res.error}`);
+      }
+    }
+    if (inChats) {
+      for (const ch of chats) {
+        const res = await post(ch.url, c);
+        await record('chat', `${title}: ${ch.name} chat`, res);
+        if (res.ok) out.chats.push(ch.name); else out.errors.push(`${ch.name} chat: ${res.error}`);
+      }
+    }
+    return out;
+  }
+
   return {
     after,
-    async settings() { const s = await get(); return { url: s.url, on: s.on, log: s.log || [], events: EVENTS }; },
-    async save({ url, on }) {
+    announce,
+    async playersSet() { return !!(await get()).players; },
+    async settings() { const s = await get(); return { url: s.url, on: s.on, players: s.players || '', log: s.log || [], events: EVENTS }; },
+    async save({ url, on, players }) {
       const s = await get();
       const u = String(url || '').trim();
       if (u) { const err = checkUrl(u); if (err) return { error: err }; }
-      s.url = u;
+      if (players !== undefined) {
+        const pu = String(players || '').trim();
+        if (pu) { const err = checkUrl(pu); if (err) return { error: 'Personal messages: ' + err }; }
+        s.players = pu;
+      }
+      if (url !== undefined) s.url = u;
       for (const k of Object.keys(EVENTS)) if (on && k in on) s.on[k] = !!on[k];
       await store.put(KEY, s);
       return { ok: true };
+    },
+    // A personal test message to the admin, through the players workflow.
+    async testPlayers(me) {
+      const s = await get();
+      if (!s.players) return { error: 'Paste the personal-messages workflow address first, and save.' };
+      const r = await announce({ what: { kindLabel: 'Test message', title: 'Personal Teams messages are working', host: me.name || me.email, code: '', link: base ? base + '/host' : '' }, people: [{ email: me.email, name: me.name }], personal: true });
+      return r.people ? { ok: true } : { error: r.errors[0] || 'Not sent' };
     },
     async test() {
       const s = await get();

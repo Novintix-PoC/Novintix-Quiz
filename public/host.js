@@ -436,7 +436,7 @@ let shuffleDraft = null;
     const card = (g) => h('article', { class: 'gcard' },
       h('div', { class: 'gcard-ico', 'aria-hidden': 'true' }, '👥'),
       h('h2', { class: 'gcard-name' }, g.name),
-      h('p', { class: 'muted small' }, `${g.count} people · changed ${QL.fmtIST(g.updatedAt)}`),
+      h('p', { class: 'muted small' }, `${g.count} people · changed ${QL.fmtIST(g.updatedAt)}${g.teams ? ' · 💬 Teams chat linked' : ''}`),
       h('div', { class: 'gcard-actions' }, h('button', { onclick: () => showGroup(g.id) }, 'Edit group')));
     const paint = () => {
       const shown = groups.filter((g) => !query || g.name.toLowerCase().includes(query));
@@ -887,7 +887,7 @@ let shuffleDraft = null;
     if (id) {
       try {
         const g = await api('GET', `/api/groups/${id}`);
-        gr = { id: g.id, name: g.name, rows: g.emails.map((e) => ({ name: e.name || '', email: e.email, dept: e.dept || '' })) };
+        gr = { id: g.id, name: g.name, teamsUrl: g.teamsUrl || '', rows: g.emails.map((e) => ({ name: e.name || '', email: e.email, dept: e.dept || '' })) };
       } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
     }
     const blank = () => ({ name: '', email: '', dept: '' });
@@ -917,8 +917,8 @@ let shuffleDraft = null;
       const ok = states.filter((x) => x.state === 'ok').length;
       const bad = states.filter((x) => x.state === 'bad' || x.state === 'dup').length;
       const ext = states.filter((x) => x.ext).length;
-      summary.replaceChildren(h('b', null, `${ok} ${ok === 1 ? 'person' : 'people'}`),
-        ext ? h('span', { class: 'muted', title: 'Allowed only for the Knowledge Tests and Crossroads checks that use this group' }, ` · ${ext} outside @${workDomain} (for interviews)`) : null, bad ? h('span', { class: 'gx-bad' }, ` · ${bad} row${bad === 1 ? '' : 's'} to fix`) : h('span', { class: 'muted' }, ' · no problems'));
+      summary.replaceChildren(...[h('b', null, `${ok} ${ok === 1 ? 'person' : 'people'}`),
+        ext ? h('span', { class: 'muted', title: 'Allowed only for the Knowledge Tests and Crossroads checks that use this group' }, ` · ${ext} outside @${workDomain} (for interviews)`) : null, bad ? h('span', { class: 'gx-bad' }, ` · ${bad} row${bad === 1 ? '' : 's'} to fix`) : h('span', { class: 'muted' }, ' · no problems')].filter(Boolean));
     }
     function refreshStates() {
       const states = check();
@@ -1058,6 +1058,7 @@ let shuffleDraft = null;
     }
 
     const name = h('input', { type: 'text', maxlength: 60, value: gr.name, placeholder: 'e.g. Sales team', oninput: (e) => { gr.name = e.target.value; } });
+    const teams = h('input', { type: 'url', value: gr.teamsUrl || '', placeholder: 'Optional: the address of this group\'s Teams chat workflow', autocomplete: 'off', spellcheck: 'false', oninput: (e) => { gr.teamsUrl = e.target.value.trim(); } });
     const search = h('input', { type: 'search', placeholder: 'Find in this group', 'aria-label': 'Find in this group', oninput: (e) => { filter = e.target.value.trim().toLowerCase(); paintRows(); } });
     async function save() {
       if (!gr.name.trim()) return QL.toast('Give the group a name');
@@ -1073,8 +1074,8 @@ let shuffleDraft = null;
       if (!people.length) return QL.toast('Add at least one email address');
       const rows = people.map((r) => ({ name: r.name.trim(), email: r.email.trim().toLowerCase(), dept: (r.dept || '').trim() }));
       try {
-        if (id) await api('PUT', `/api/groups/${id}`, { name: gr.name, rows });
-        else await api('POST', '/api/groups', { name: gr.name, rows });
+        if (id) await api('PUT', `/api/groups/${id}`, { name: gr.name, rows, teamsUrl: gr.teamsUrl || '' });
+        else await api('POST', '/api/groups', { name: gr.name, rows, teamsUrl: gr.teamsUrl || '' });
         QL.toast(`Group saved: ${people.length} ${people.length === 1 ? 'person' : 'people'}`); showGroups();
       } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
     }
@@ -1085,6 +1086,15 @@ let shuffleDraft = null;
         }) }, 'Delete') : null] }),
       h('div', { class: 'card stack' },
         h('div', null, h('label', null, 'Group name'), name),
+        h('details', { class: 'gx-teams', ...(gr.teamsUrl ? { open: true } : {}) },
+          h('summary', null, gr.teamsUrl ? '💬 Teams chat for this group: linked' : '💬 Link a Teams chat to this group (optional)'),
+          h('div', { class: 'stack', style: 'margin-top:8px' },
+            h('ol', { class: 'small muted', style: 'margin:0;padding-left:20px' },
+              h('li', null, 'In Teams, open the group chat (or channel), choose ⋯ at the top, then Workflows.'),
+              h('li', null, 'Pick "Send webhook alerts to a chat" (for a channel: "Post to a channel when a webhook request is received"), then Next and Add workflow.'),
+              h('li', null, 'Copy the web address it shows and paste it here.')),
+            teams,
+            h('p', { class: 'muted small', style: 'margin:0' }, 'When a Quiz Battle, Knowledge Test or Self Assessment for this group opens, "Tell people in Teams" can post it in this chat. Leave empty for none.'))),
         h('div', { class: 'gx-tools' },
           h('button', { onclick: () => { gr.rows.push(blank()); paintRows({ row: gr.rows.length - 1, col: 0 }); } }, '＋ Add row'),
           h('button', { onclick: template }, '⬇ Excel template'),
@@ -1266,6 +1276,7 @@ let shuffleDraft = null;
       sw,
       q.practiceOn ? tm : null,
       q.practiceOn ? h('button', { onclick: async () => QL.toast((await QL.copyLink(link, `Join: ${q.title} (code ${q.practiceSlug || q.id})`)) ? 'Self-assessment link copied.' : link) }, '🔗 Copy self-assessment link') : null,
+      q.practiceOn ? h('button', { onclick: () => teamsDialog({ kind: 'self', code: q.practiceSlug || q.id, title: q.title }) }, '📣 Tell people in Teams') : null,
     ];
   }
 
@@ -1488,6 +1499,58 @@ let shuffleDraft = null;
           h('div', { class: 'ctl' }, h('button', { class: 'primary', type: 'submit' }, 'Save password'), h('button', { type: 'button', onclick: showHome }, 'Cancel')))));
   }
 
+  // Tell people in Teams that a quiz is open: a personal message to each person in the chosen groups, and a post in each
+  // group's linked Teams chat. kind = battle | test | self; code = the game code, test code or self-assessment code.
+  async function teamsDialog({ kind, code, title, groupIds = [] }) {
+    let groups = [], status = { personal: false };
+    try { [groups, status] = await Promise.all([api('GET', '/api/groups'), api('GET', '/api/teams/status')]); }
+    catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); return; }
+    const picked = new Set(groupIds.filter((id) => groups.some((g) => g.id === id)));
+    const personal = h('input', { type: 'checkbox', checked: status.personal, disabled: !status.personal });
+    const chats = h('input', { type: 'checkbox', checked: true });
+    const info = h('p', { class: 'muted small', style: 'margin:0' });
+    const err = h('p', { class: 'err' });
+    const paint = () => {
+      const gs = groups.filter((g) => picked.has(g.id));
+      const people = gs.reduce((n, g) => n + g.count, 0);
+      const linked = gs.filter((g) => g.teams).length;
+      info.textContent = gs.length ? `Up to ${people} people${linked ? ` · ${linked} linked Teams chat${linked === 1 ? '' : 's'}` : ' · no linked Teams chats'}` : 'Pick at least one group.';
+    };
+    const list = groups.length ? groups.map((g) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: picked.has(g.id), onchange: (e) => { if (e.target.checked) picked.add(g.id); else picked.delete(g.id); paint(); } }),
+      ` ${g.name} (${g.count})${g.teams ? ' 💬' : ''}`)) : [h('p', { class: 'muted small' }, 'No groups yet. Make one in Groups first.')];
+    const scrim = h('div', { class: 'menu-scrim', onclick: () => close() });
+    const send = h('button', { class: 'primary', onclick: async () => {
+      err.textContent = '';
+      if (!picked.size) { err.textContent = 'Pick at least one group.'; return; }
+      if (!personal.checked && !chats.checked) { err.textContent = 'Tick at least one way to tell them.'; return; }
+      send.disabled = true; send.textContent = 'Sending…';
+      try {
+        const r = await api('POST', '/api/teams/announce', { kind, code, groupIds: [...picked], personal: personal.checked, chats: chats.checked });
+        const done = [r.people ? `messaged ${r.people} ${r.people === 1 ? 'person' : 'people'}` : '', r.chats.length ? `posted in ${r.chats.join(', ')}` : ''].filter(Boolean).join(' and ');
+        if (r.errors.length) { err.textContent = (done ? `Sent: ${done}. ` : '') + 'Not sent: ' + r.errors.join(' · '); send.disabled = false; send.textContent = 'Send again'; return; }
+        QL.toast(done ? `Teams: ${done}.` : 'Nothing to send: no linked chats, and personal messages were not ticked.');
+        close();
+      } catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; send.disabled = false; send.textContent = 'Send'; }
+    } }, 'Send');
+    const box = h('div', { class: 'card stack teams-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Tell people in Teams' },
+      h('h3', { style: 'margin:0' }, '📣 Tell people in Teams'),
+      h('p', { class: 'muted small', style: 'margin:0' }, `${title} is open. Each message has a Join now button.`),
+      h('div', null, h('label', null, 'Groups'), h('div', { class: 'stack teams-groups', style: 'gap:4px' }, ...list)),
+      h('label', { class: 'check' }, personal, ' Message each person in Teams (a personal message from the Workflows bot)'),
+      status.personal ? null : h('p', { class: 'muted small', style: 'margin:0 0 0 26px' }, 'Not set up yet: the admin adds it in Menu → Teams alerts.'),
+      h('label', { class: 'check' }, chats, ' Post in each group\'s linked Teams chat (💬)'),
+      info, err,
+      h('div', { class: 'ctl' }, send, h('button', { onclick: () => close() }, 'Cancel')));
+    const wrap = h('div', { class: 'teams-wrap' }, scrim, box);
+    function close() { wrap.remove(); document.removeEventListener('keydown', esc); }
+    function esc(e) { if (e.key === 'Escape') close(); }
+    document.addEventListener('keydown', esc);
+    document.body.appendChild(wrap);
+    paint();
+  }
+  window.QLTeamsDialog = teamsDialog;
+
   // Admin only: Teams alerts. A Teams channel workflow's web address; the app posts a card there when someone asks for something.
   async function showNotify() {
     app.classList.remove('live-mode');
@@ -1495,6 +1558,8 @@ let shuffleDraft = null;
     try { s = await api('GET', '/api/admin/notify'); } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); return; }
     const url = h('input', { type: 'url', value: s.url || '', placeholder: 'https://…logic.azure.com/… or …powerplatform.com/…', autocomplete: 'off', spellcheck: 'false' });
     const err = h('p', { class: 'err' });
+    const err2 = h('p', { class: 'err' });
+    const players = h('input', { type: 'url', value: s.players || '', placeholder: 'https://…logic.azure.com/… or …powerplatform.com/…', autocomplete: 'off', spellcheck: 'false' });
     const boxes = {};
     const events = Object.entries(s.events).map(([k, label]) => {
       boxes[k] = h('input', { type: 'checkbox', checked: !!s.on[k] });
@@ -1511,7 +1576,7 @@ let shuffleDraft = null;
       catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; return false; }
     };
     mount(app,
-      pageHead({ current: 'notify', title: 'Teams alerts', sub: 'Get a message in a Teams channel when someone asks for something. The bell here keeps working as well.' }),
+      pageHead({ current: 'notify', title: 'Teams alerts', sub: 'Alerts for you in a Teams channel when someone asks for something, and personal Teams messages to players when a quiz opens.' }),
       h('div', { class: 'narrow' },
         h('div', { class: 'card stack' },
           h('h3', { style: 'margin:0' }, '1. Get the channel’s address in Teams'),
@@ -1534,6 +1599,24 @@ let shuffleDraft = null;
               showNotify();
             } }, 'Save and send a test message'),
             s.url ? h('button', { type: 'button', class: 'ghost', onclick: async () => { url.value = ''; await save(); showNotify(); } }, 'Turn off') : null)),
+        h('form', { class: 'card stack', onsubmit: async (e) => { e.preventDefault(); err2.textContent = '';
+            try { await api('POST', '/api/admin/notify', { players: players.value.trim() }); QL.toast('Saved'); showNotify(); } catch (ex) { if (ex.message !== 'AUTH') err2.textContent = ex.message; } } },
+          h('h3', { style: 'margin:0' }, '3. Personal messages to players (optional)'),
+          h('p', { class: 'small', style: 'margin:0' }, 'Lets hosts message each person in a group when a Quiz Battle, Knowledge Test or Self Assessment opens ("Tell people in Teams"). This needs one workflow that you build once in Power Automate:'),
+          h('ol', { class: 'small', style: 'margin:0;padding-left:20px' },
+            h('li', null, 'Go to make.powerautomate.com → Create → Instant cloud flow (or Automated cloud flow) → Skip. Search for and add the trigger "When a Teams webhook request is received" (Microsoft Teams). Set "Who can trigger the flow" to Anyone.'),
+            h('li', null, 'Add "Apply to each" (called "For each" in the new designer). As its input, use the expression: ', h('code', null, "triggerBody()?['recipients']")),
+            h('li', null, 'Inside it, add "Post card in a chat or channel" (Microsoft Teams): Post as Flow bot · Post in Chat with Flow bot · Recipient: the expression ', h('code', null, "item()?['email']"), ' · Adaptive Card: the expression ', h('code', null, "string(triggerBody()?['card'])")),
+            h('li', null, 'Save. Open the trigger again, copy its web address, and paste it below.')),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'The messages come from the Workflows bot and run under the account that made the flow. If that person leaves, make it again from another account (a shared account is best). Big groups take a few minutes.'),
+          h('div', null, h('label', null, 'Personal messages workflow address'), players),
+          err2,
+          h('div', { class: 'ctl' },
+            h('button', { class: 'primary', type: 'submit' }, 'Save'),
+            s.players ? h('button', { type: 'button', onclick: async (e) => { e.target.disabled = true; err2.textContent = '';
+              try { await api('POST', '/api/admin/notify/test-players'); QL.toast('Test sent to you. Check your Teams chats.'); } catch (ex) { if (ex.message !== 'AUTH') err2.textContent = ex.message; }
+              showNotify(); } }, 'Send me a test message') : null,
+            s.players ? h('button', { type: 'button', class: 'ghost', onclick: async () => { await api('POST', '/api/admin/notify', { players: '' }); showNotify(); } }, 'Turn off') : null)),
         h('div', { class: 'card stack' }, h('h3', { style: 'margin:0' }, 'Recently sent'), log)));
   }
 
@@ -2747,6 +2830,7 @@ let shuffleDraft = null;
       s === 'reveal' && !hs.timeUp ? h('button', { onclick: () => cmd('next') }, hs.qIndex + 1 >= hs.total ? 'Finish' : 'Skip leaderboard →') : null,
       ...quickToggles(),
       h('button', { onclick: async () => QL.toast((await QL.copyLink(joinUrl(), linkLabel())) ? 'Join link copied. Paste it in the meeting chat.' : joinUrl()), title: joinUrl() }, '🔗 Copy join link'),
+      s !== 'ended' ? h('button', { onclick: () => teamsDialog({ kind: 'battle', code: liveCode, title: (hs && hs.title) || 'The quiz', groupIds: (hs && hs.groupIds) || [] }) }, '📣 Tell people in Teams') : null,
       inMeeting ? h('button', { onclick: shareToStage }, '📺 Share to stage') : null,
       h('button', { onclick: () => QL.openExternal(boardUrl()), title: 'The screen for the meeting or projector (with music), in its own window' }, '📊 Open dashboard'),
       s === 'ended' ? h('button', { onclick: () => QL.openExternal(reportUrl()) }, '📄 Report (PDF)') : null,
@@ -3129,6 +3213,7 @@ let shuffleDraft = null;
           ${canEdit ? `<button data-act="edit" data-id="${esc(b.id)}">Edit questions</button>` : ''}
           <button class="cta" data-act="launch" data-id="${esc(b.id)}">Launch</button>
           <button data-act="link" data-id="${esc(b.id)}" ${t ? '' : 'disabled title="Launch this bank first to get its link"'}>Copy link</button>
+          ${t ? `<button data-act="teams" data-id="${esc(b.id)}" title="Message the test's groups in Teams">📣 Teams</button>` : ''}
           ${canEdit ? `<button data-act="assign" data-id="${esc(b.id)}" title="Let other hosts run this bank's Knowledge Test">🤝 Assign</button>` : ''}
           <button class="ghost" data-act="export" data-id="${esc(b.id)}">Export</button>
         </div>
@@ -3391,6 +3476,7 @@ let shuffleDraft = null;
       if (b.dataset.act === 'edit') openBank(id);
       else if (b.dataset.act === 'launch') openLaunch(id);
       else if (b.dataset.act === 'link') copyLinkFor(id);
+      else if (b.dataset.act === 'teams') { const t = testForBank(id); if (t) teamsDialog({ kind: 'test', code: t.code, title: t.title || 'The test', groupIds: t.groupIds || [] }); }
       else if (b.dataset.act === 'export') exportBank(id);
       else if (b.dataset.act === 'assign') { const bk = findBank(id); if (bk) assignDialog({ what: `the bank "${bk.name}"`, owner: bk.owner, current: bk.assignedTo || [],
         note: 'Ticked hosts can launch this bank’s Knowledge Test, change its test settings, copy its link and see its results. Only the owner and the admin can edit the questions or delete results.',
