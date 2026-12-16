@@ -14,7 +14,33 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-1500 — current benchmark (built locally, not deployed)
+## 2026.12.16-1530 — current benchmark (built locally, not deployed)
+
+Delete the old data of retired features for good
+- **Menu → Backup** has a new last section, **"🧹 Delete old data of retired features"**.
+  - **It lists** what is still stored: Crossroads (checks, launches, answers, Jury), Panel, Courses (courses, questions, progress, issues), course test attempts and Team insights reports, with a count of each.
+  - **To delete:** type **DELETE** to switch on **Delete for good**. The page says plainly that this cannot be undone, and to download the backups first.
+  - **When nothing is left,** it says so.
+- **What is deleted:** every record whose key starts with ct:, panel:, ld: or dash:insights:, and the test attempts of courses (qb:attempt with source "course").
+- **What is kept:**
+  - quizzes, Quiz Battle results, Knowledge Tests and Self Assessments with their attempts
+  - groups, hosts, dashboards and settings
+  - host requests of the old "Crossroads" type: they are requests, not Crossroads data
+- **A note of who deleted it and when** is kept (log:retired-deleted:<time>), and the server log records it too.
+- **Only the admin** can see or use it.
+
+Checks
+- **New:** 9 checks. They cover:
+  - admin only
+  - the counts
+  - DELETE must be typed
+  - everything listed is deleted and nothing is left
+  - the backup no longer has Crossroads or Courses sheets
+  - Knowledge Test, Self Assessment and Quiz Battle results are kept
+- **All other checks pass again:** 31, 28, 13, 24, 26, 14, 10, 28, 8, 14 and 5.
+- **In a browser:** the section with its counts, deleting, and the "None left" message afterwards. No page errors.
+
+## 2026.12.16-1500 — deployed
 
 Lighter and faster, a Backup page, and unused features retired
 - **Why only 3 could join:** the Azure Free plan allows 5 live connections. The host screen and the board took 2. On Basic B1 the limit is about 350 per server. DEPLOY.md lists the Azure settings to keep: Web sockets On, Always On On, Instance count 1.
