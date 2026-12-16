@@ -14,7 +14,37 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-1115 — current benchmark (built locally, not deployed)
+## 2026.12.16-1200 — current benchmark (built locally, not deployed)
+
+Departments from Entra ID in Groups
+- **The department and job title are read from Entra ID at Microsoft sign-in.** They come from Microsoft Graph /me, which the sign-in's User.Read permission already allows, so IT changes nothing. If Graph does not answer within 4 seconds, sign-in goes on without it. A sign-in without a department keeps the last one known.
+- **Groups → Edit group → "🏢 From Entra ID departments":**
+  - **Add everyone from a department** puts its people into the table in one go. The list shows each department with how many people.
+  - **Keep this group in step with "<department>":**
+    - **Joining:** people from that department are added when they sign in.
+    - **Leaving:** people Entra ID shows in another department are taken out.
+    - **Saving:** keeps everyone known in the department, plus anyone added by hand whose department is not known.
+    - **No rows needed:** such a group needs no typed rows.
+  - **The group list** shows "🏢 in step with <department>".
+- **The Department column fills itself in** for people in any group when they sign in. Nobody is added or removed from ordinary groups.
+- **Limit:** only people who have signed in with Microsoft at least once are known.
+  - **People already signed in:** their department arrives the next time they sign in with Microsoft (not when the browser just remembers them).
+  - **Whole departments from the directory,** including people who never signed in, need IT to grant User.Read.All.
+
+Checks
+- **New:** 10 checks. They cover:
+  - the department list
+  - a group in step with a department
+  - newcomers joining
+  - people who moved leaving
+  - a sign-in without a department
+  - the Dept column filling in
+  - hand-added people kept
+  - turning it off
+- **All other checks pass again:** 31, 30, 13, 24, 26, 14, 8, 10 and 7.
+- **Not run here:** real Microsoft Graph (the local test sign-in passes the department in its place).
+
+## 2026.12.16-1115 — deployed
 
 Link old players
 - **New admin page: Menu → Link old players (🔗).** Before Microsoft sign-in, players typed their own names. This page lists every name from past Quiz Battles, Knowledge Tests and Self Assessments that is not tied to a work email.

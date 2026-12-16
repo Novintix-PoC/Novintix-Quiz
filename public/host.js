@@ -443,7 +443,7 @@ let shuffleDraft = null;
     const card = (g) => h('article', { class: 'gcard' },
       h('div', { class: 'gcard-ico', 'aria-hidden': 'true' }, '👥'),
       h('h2', { class: 'gcard-name' }, g.name),
-      h('p', { class: 'muted small' }, `${g.count} people · changed ${QL.fmtIST(g.updatedAt)}${g.teams ? ' · 💬 Teams chat linked' : ''}`),
+      h('p', { class: 'muted small' }, `${g.count} people · changed ${QL.fmtIST(g.updatedAt)}${g.teams ? ' · 💬 Teams chat linked' : ''}${g.deptSync ? ` · 🏢 in step with ${g.deptSync}` : ''}`),
       h('div', { class: 'gcard-actions' }, h('button', { onclick: () => showGroup(g.id) }, 'Edit group')));
     const paint = () => {
       const shown = groups.filter((g) => !query || g.name.toLowerCase().includes(query));
@@ -894,7 +894,7 @@ let shuffleDraft = null;
     if (id) {
       try {
         const g = await api('GET', `/api/groups/${id}`);
-        gr = { id: g.id, name: g.name, teamsUrl: g.teamsUrl || '', rows: g.emails.map((e) => ({ name: e.name || '', email: e.email, dept: e.dept || '' })) };
+        gr = { id: g.id, name: g.name, teamsUrl: g.teamsUrl || '', deptSync: g.deptSync || '', rows: g.emails.map((e) => ({ name: e.name || '', email: e.email, dept: e.dept || '' })) };
       } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
     }
     const blank = () => ({ name: '', email: '', dept: '' });
@@ -1065,6 +1065,43 @@ let shuffleDraft = null;
     }
 
     const name = h('input', { type: 'text', maxlength: 60, value: gr.name, placeholder: 'e.g. Sales team', oninput: (e) => { gr.name = e.target.value; } });
+    // Departments from Entra ID (noted when people sign in with Microsoft): add a whole department, or keep the group in step.
+    const deptSel = h('select', { 'aria-label': 'Add a department' }, h('option', { value: '' }, 'Loading departments…'));
+    const syncBox = h('input', { type: 'checkbox', checked: !!gr.deptSync });
+    const syncLbl = h('span', null, '');
+    const deptNote = h('p', { class: 'muted small', style: 'margin:0' }, '');
+    let depts = [];
+    const paintSync = () => {
+      const d = gr.deptSync || deptSel.value;
+      syncBox.disabled = !d;
+      syncLbl.textContent = d ? ` Keep this group in step with "${d}"` : ' Keep this group in step with a department (pick one above)';
+      deptNote.textContent = gr.deptSync ? `People from ${gr.deptSync} are added when they sign in with Microsoft, and taken out if Entra ID shows they moved to another department.` : '';
+    };
+    deptSel.addEventListener('change', () => {
+      const d = depts.find((x) => x.name === deptSel.value);
+      if (d) {
+        const have = new Set(gr.rows.map((r) => String(r.email || '').toLowerCase()));
+        const add = d.people.filter((p) => !have.has(p.email));
+        gr.rows = gr.rows.filter((r) => r.name || r.email || r.dept).concat(add.map((p) => ({ name: p.name || '', email: p.email, dept: p.dept })));
+        if (!gr.rows.length) gr.rows.push(blank());
+        paintRows();
+        QL.toast(add.length ? `Added ${add.length} from ${d.name}` : `Everyone from ${d.name} is already in the group`);
+        if (gr.deptSync) gr.deptSync = d.name;
+      }
+      paintSync();
+    });
+    syncBox.addEventListener('change', () => { gr.deptSync = syncBox.checked ? (deptSel.value || gr.deptSync) : ''; paintSync(); });
+    api('GET', '/api/departments').then((list) => {
+      depts = list;
+      deptSel.replaceChildren(h('option', { value: '' }, list.length ? 'Add everyone from a department…' : 'No departments yet: they appear as people sign in with Microsoft'),
+        ...list.map((d) => h('option', { value: d.name, selected: d.name === gr.deptSync }, `${d.name} (${d.count})`)));
+      paintSync();
+    }).catch(() => { deptSel.replaceChildren(h('option', { value: '' }, 'Departments could not be loaded')); });
+    paintSync();
+    const deptBox = h('div', { class: 'gx-dept' },
+      h('label', null, '🏢 From Entra ID departments'), deptSel,
+      h('label', { class: 'check' }, syncBox, syncLbl), deptNote,
+      h('p', { class: 'muted small', style: 'margin:0' }, 'Departments come from each person\'s Microsoft account when they sign in, so only people who have signed in at least once are listed.'));
     const teams = h('input', { type: 'url', value: gr.teamsUrl || '', placeholder: 'Optional: the address of this group\'s Teams chat workflow', autocomplete: 'off', spellcheck: 'false', oninput: (e) => { gr.teamsUrl = e.target.value.trim(); } });
     const search = h('input', { type: 'search', placeholder: 'Find in this group', 'aria-label': 'Find in this group', oninput: (e) => { filter = e.target.value.trim().toLowerCase(); paintRows(); } });
     async function save() {
@@ -1081,8 +1118,8 @@ let shuffleDraft = null;
       if (!people.length) return QL.toast('Add at least one email address');
       const rows = people.map((r) => ({ name: r.name.trim(), email: r.email.trim().toLowerCase(), dept: (r.dept || '').trim() }));
       try {
-        if (id) await api('PUT', `/api/groups/${id}`, { name: gr.name, rows, teamsUrl: gr.teamsUrl || '' });
-        else await api('POST', '/api/groups', { name: gr.name, rows, teamsUrl: gr.teamsUrl || '' });
+        if (id) await api('PUT', `/api/groups/${id}`, { name: gr.name, rows, teamsUrl: gr.teamsUrl || '', deptSync: gr.deptSync || '' });
+        else await api('POST', '/api/groups', { name: gr.name, rows, teamsUrl: gr.teamsUrl || '', deptSync: gr.deptSync || '' });
         QL.toast(`Group saved: ${people.length} ${people.length === 1 ? 'person' : 'people'}`); showGroups();
       } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
     }
@@ -1102,6 +1139,7 @@ let shuffleDraft = null;
               h('li', null, 'Copy the web address it shows and paste it here.')),
             teams,
             h('p', { class: 'muted small', style: 'margin:0' }, 'When a Quiz Battle, Knowledge Test or Self Assessment for this group opens, "Tell people in Teams" can post it in this chat. Leave empty for none.'))),
+        deptBox,
         h('div', { class: 'gx-tools' },
           h('button', { onclick: () => { gr.rows.push(blank()); paintRows({ row: gr.rows.length - 1, col: 0 }); } }, '＋ Add row'),
           h('button', { onclick: template }, '⬇ Excel template'),

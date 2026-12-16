@@ -48,13 +48,25 @@ export function createAuthRouter(hub, { testSignin = false } = {}) {
     if (!u) return null;
     const t = req.session.hubToken;
     if (t && (await hub.userFromToken(t))) return t;
-    req.session.hubToken = await hub.personSession({ email: u.email, name: u.name, oid: u.oid || '' }, u.via || 'entra');
+    req.session.hubToken = await hub.personSession({ email: u.email, name: u.name, oid: u.oid || '', dept: u.dept, title: u.title }, u.via || 'entra');
     await new Promise((res) => req.session.save(() => res()));
     return req.session.hubToken;
   }
   router.tokenFor = tokenFor;
 
   // Hands the token to the page (kept for this tab), then goes on to `next`.
+  async function profileOf(accessToken) {
+    if (!accessToken) return {};
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 4000);
+    try {
+      const r = await fetch('https://graph.microsoft.com/v1.0/me?$select=department,jobTitle', { headers: { Authorization: 'Bearer ' + accessToken }, signal: ctl.signal });
+      if (!r.ok) return {};
+      const j = await r.json();
+      return { dept: String(j.department || '').trim().slice(0, 80), title: String(j.jobTitle || '').trim().slice(0, 80) };
+    } catch { return {}; } finally { clearTimeout(t); }
+  }
+
   async function finish(req, res, next) {
     const token = await tokenFor(req);
     const r = hub.entra.done(token, next);
@@ -97,6 +109,8 @@ export function createAuthRouter(hub, { testSignin = false } = {}) {
       // No external guests.
       if (!upn || upn.includes('#ext#') || claims.acct === 1) return res.status(403).send(page('Access denied', 'Only members of the organization can sign in.'));
       const user = { oid: claims.oid || tr.account?.localAccountId || '', name: (tr.account?.name || claims.name || upn.split('@')[0]).trim(), email: upn, via: 'entra', signedInAt: new Date().toISOString() };
+      // Their department and job title from Entra ID (Microsoft Graph /me, allowed by User.Read). Never holds up sign-in.
+      Object.assign(user, await profileOf(tr.accessToken));
       const next = flow.returnTo || '/';
       // A new session id after sign-in (no session fixation).
       req.session.regenerate(async (err) => {
@@ -117,7 +131,7 @@ export function createAuthRouter(hub, { testSignin = false } = {}) {
       const email = String(req.query.email || '').trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).send('email?');
       req.session.regenerate(async () => {
-        req.session.user = { oid: '', name: String(req.query.name || email.split('@')[0]).slice(0, 80), email, via: 'test' };
+        req.session.user = { oid: '', name: String(req.query.name || email.split('@')[0]).slice(0, 80), email, via: 'test', dept: String(req.query.dept || '').slice(0, 80) };
         await finish(req, res, sanitizeReturnTo(req.query.next));
       });
     });

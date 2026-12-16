@@ -584,6 +584,35 @@ export class HubCore {
     const fresh = [...now].filter(([e]) => !old.has(e) && e !== String(by.email || '').toLowerCase()).map(([email, name]) => ({ email, name }));
     if (fresh.length) this.env.TEAMS.sharedWith({ people: fresh, what, title, link, by: by.name || by.email || by.id }).catch((e) => console.error('[teams share]', e.message));
   }
+  // Groups and a person's department (from Entra ID): fill in the Dept column of their rows, and keep department groups
+  // ("in step with" a department) up to date: join the one for their department, leave the ones for other departments.
+  async deptSync(person) {
+    let changed = false;
+    for (const [k, gr] of await this.ctx.storage.list({ prefix: 'group:' })) {
+      if (!gr || !Array.isArray(gr.emails)) continue;
+      const i = gr.emails.findIndex((e) => String(e.email || '').toLowerCase() === person.email);
+      let emails = gr.emails;
+      if (gr.deptSync) {
+        const same = gr.deptSync.toLowerCase() === person.dept.toLowerCase();
+        if (same && i < 0) emails = [...emails, { name: person.name, email: person.email, dept: person.dept }];
+        else if (!same && i >= 0) emails = emails.filter((_, j) => j !== i);
+        else if (same && emails[i].dept !== person.dept) emails = emails.map((e, j) => (j === i ? { ...e, dept: person.dept } : e));
+      } else if (i >= 0 && emails[i].dept !== person.dept) emails = emails.map((e, j) => (j === i ? { ...e, dept: person.dept } : e));
+      if (emails !== gr.emails) { await this.ctx.storage.put(k, { ...gr, emails, updatedAt: Date.now(), updatedBy: gr.updatedBy }); changed = true; }
+    }
+    if (changed) this.groupIdx = null;
+  }
+  // Departments seen at sign-in, with the people in each (for Groups → Add a department).
+  async departments() {
+    const by = new Map();
+    for (const p of (await this.ctx.storage.list({ prefix: 'person:' })).values()) {
+      if (!p || !p.dept) continue;
+      const k = p.dept.toLowerCase();
+      if (!by.has(k)) by.set(k, { name: p.dept, people: [] });
+      by.get(k).people.push({ name: p.name, email: p.email, dept: p.dept });
+    }
+    return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
   // Display names for account ids and emails (quiz owners, hosts), so pages show "Priya R" and not "priya.r".
   async peopleNames() {
     const out = {};
@@ -632,12 +661,19 @@ export class HubCore {
   }
   currentUser(request) { return this.userFromToken(request.headers.get('x-host-token')); }
   // A session for a person signed in with Microsoft (or the local test sign-in). Their account, if any, notes it.
-  async personSession({ email, name, oid }, via) {
+  async personSession({ email, name, oid, dept, title }, via) {
     const id = await this.ctx.storage.get('uemail:' + email);
     const u = id ? await this.getUser(id) : null;
     if (u) await this.ctx.storage.put('user:' + u.id, { ...u, name: u.name || name, entraOid: oid || u.entraOid || '', lastSignIn: Date.now() });
     // Everyone who signs in can be found by name or email in the share window.
-    if (email) await this.ctx.storage.put('person:' + String(email).toLowerCase(), { email: String(email).toLowerCase(), name: name || '', at: Date.now() });
+    if (email) {
+      const em = String(email).toLowerCase();
+      const old = (await this.ctx.storage.get('person:' + em)) || {};
+      // The department and job title come from Entra ID at Microsoft sign-in; a sign-in without them keeps the last known.
+      const rec = { email: em, name: name || old.name || '', dept: dept || old.dept || '', title: title || old.title || '', at: Date.now() };
+      await this.ctx.storage.put('person:' + em, rec);
+      if (rec.dept) await this.deptSync(rec);
+    }
     return this.newSession(null, { email, name, oid: oid || '', via });
   }
   // A one-time link to choose a password: works once, for 7 days; a new one replaces any older one.
@@ -1383,17 +1419,31 @@ export class HubCore {
     if (p === '/api/groups' && m === 'GET') {
       const map = await this.ctx.storage.list({ prefix: 'group:' });
       return json([...map.values()].sort((a, b) => a.name.localeCompare(b.name))
-        .map((gr) => ({ id: gr.id, name: gr.name, count: gr.emails.length, updatedAt: gr.updatedAt, updatedBy: gr.updatedBy, teams: !!gr.teamsUrl })));
+        .map((gr) => ({ id: gr.id, name: gr.name, count: gr.emails.length, updatedAt: gr.updatedAt, updatedBy: gr.updatedBy, teams: !!gr.teamsUrl, deptSync: gr.deptSync || '' })));
     }
+    // Departments seen at Microsoft sign-in (Groups → Add a department).
+    if (p === '/api/departments' && m === 'GET') return json((await this.departments()).map((d) => ({ name: d.name, count: d.people.length, people: d.people })));
+    // A group "in step with" a department: its people are everyone known to be in that department, plus anyone added by
+    // hand whose department is not known; people known to be in another department are left out.
+    const inStep = async (emails, dept) => {
+      if (!dept) return emails;
+      const d = (await this.departments()).find((x) => x.name.toLowerCase() === dept.toLowerCase());
+      const known = new Map();
+      for (const p of (await this.ctx.storage.list({ prefix: 'person:' })).values()) if (p && p.dept) known.set(p.email, p.dept.toLowerCase());
+      const keep = emails.filter((e) => !known.has(String(e.email).toLowerCase()) || known.get(String(e.email).toLowerCase()) === dept.toLowerCase());
+      const have = new Set(keep.map((e) => String(e.email).toLowerCase()));
+      return [...keep, ...((d && d.people) || []).filter((x) => !have.has(x.email))];
+    };
     if (p === '/api/groups' && m === 'POST') {
       const b = await body();
       const name = str(b.name, 60);
-      const emails = rosterFrom(b);
+      const deptSync = str(b.deptSync, 80);
+      const emails = await inStep(rosterFrom(b), deptSync);
       if (!name) return json({ error: 'Give the group a name' }, 400);
       if (!emails.length) return json({ error: 'Add at least one email address' }, 400);
       const teamsUrl = str(b.teamsUrl, 2000);
       if (teamsUrl && teamsUrlProblem(teamsUrl)) return json({ error: 'Teams chat: ' + teamsUrlProblem(teamsUrl) }, 400);
-      const gr = { id: crypto.randomUUID(), name, emails, teamsUrl, updatedAt: Date.now(), updatedBy: me.id };
+      const gr = { id: crypto.randomUUID(), name, emails, teamsUrl, deptSync, updatedAt: Date.now(), updatedBy: me.id };
       await this.ctx.storage.put('group:' + gr.id, gr);
       this.groupIdx = null;
       return json({ ok: true, id: gr.id });
@@ -1405,12 +1455,13 @@ export class HubCore {
       if (m === 'PUT') {
         const b = await body();
         const name = str(b.name, 60);
-        const emails = rosterFrom(b);
+        const deptSync = b.deptSync === undefined ? gr.deptSync || '' : str(b.deptSync, 80);
+        const emails = await inStep(rosterFrom(b), deptSync);
         if (!name) return json({ error: 'Give the group a name' }, 400);
         if (!emails.length) return json({ error: 'Add at least one email address' }, 400);
         const teamsUrl = b.teamsUrl === undefined ? gr.teamsUrl || '' : str(b.teamsUrl, 2000);
         if (teamsUrl && teamsUrlProblem(teamsUrl)) return json({ error: 'Teams chat: ' + teamsUrlProblem(teamsUrl) }, 400);
-        await this.ctx.storage.put('group:' + gr.id, { ...gr, name, emails, teamsUrl, updatedAt: Date.now(), updatedBy: me.id });
+        await this.ctx.storage.put('group:' + gr.id, { ...gr, name, emails, teamsUrl, deptSync, updatedAt: Date.now(), updatedBy: me.id });
         this.groupIdx = null;
         return json({ ok: true });
       }
