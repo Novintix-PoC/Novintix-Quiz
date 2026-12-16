@@ -27,7 +27,6 @@ import { createAzureAI } from './src/azure-openai.js';
 import { moveAccounts } from './src/accounts.js';
 import { createMyResults } from './src/my-results.js';
 import { createNotifier } from './src/notify.js';
-import { createAliases } from './src/aliases.js';
 import { readable as backupSheets, zipFiles } from './src/backup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -146,18 +145,6 @@ async function start() {
   });
   app.get('/me', requireAuth, (_req, _res, next) => next()); // signed in: the page itself is sent below, with the others
 
-
-  // Link old players (admin): names typed before Microsoft sign-in, linked to people (src/aliases.js).
-  const aliases = createAliases(store, { people: () => hub.people(), domain: process.env.ALLOWED_EMAIL_DOMAIN || '' });
-  app.get('/api/admin/aliases', adminOnly, async (_req, res) => res.json(await aliases.overview()));
-  app.post('/api/admin/aliases', adminOnly, jsonBody, async (req, res) => {
-    const me = await whoIs(req);
-    const r = await aliases.link(req.body && req.body.key, req.body && req.body.email, me && me.email);
-    myResults.forget();
-    res.status(r.error ? 400 : 200).json(r);
-  });
-  app.post('/api/admin/aliases/exact', adminOnly, async (req, res) => { const me = await whoIs(req); const r = await aliases.linkExact(me && me.email); myResults.forget(); res.json(r); });
-  app.delete('/api/admin/aliases', adminOnly, async (req, res) => { const r = await aliases.unlink(String(req.query.key || '')); myResults.forget(); res.json(r); });
 
   // Backup (admin): every record (the app's /api/admin/export), plus these two: readable sheets for Excel, and a .zip
   // of the uploaded pictures and music (src/backup.js).

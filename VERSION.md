@@ -14,7 +14,20 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-1600 — current benchmark (built locally, not deployed)
+## 2026.12.16-1615 — current benchmark (built locally, not deployed)
+
+Link old players removed (the linking is done)
+- **Menu → Link old players is removed,** with its page, styles and admin routes. The admin finished linking on 16 Dec 2026.
+- **The links themselves stay** (alias:... records) and keep working. My results and every Dashboard still count a linked old name as that person.
+- **There is no Undo any more.** A wrong link would need a change by hand.
+- **Includes 2026.12.16-1600:** the delete section removed from Backup.
+
+Checks
+- **Rewritten:** 4 linking checks. They confirm the routes are gone, and that a linked old game still shows in My results, its answers open, and a Dashboard counts it as the person.
+- **All other checks pass again.**
+- **In a browser:** every menu item was opened as admin, host, L&D coordinator and L&D lead, with no page errors.
+
+## 2026.12.16-1600 — built locally, not deployed (replaced by the build above before deploying)
 
 The one-time clean-up is done
 - **"Delete old data of retired features" is removed** from Menu → Backup, with its server routes. The admin deleted that data on 16 Dec 2026 with build 2026.12.16-1530.

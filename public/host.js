@@ -177,7 +177,6 @@ let shuffleDraft = null;
       admin ? h('div', { class: 'menu-sec' }, 'Admin') : null,
       admin ? menuItem(current, 'hostreq', 'Host requests', '🙋', showHostRequests) : null,
       admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
-      admin ? menuItem(current, 'link', 'Link old players', '🔗', showLinkPlayers) : null,
       admin ? menuItem(current, 'backup', 'Backup', '💾', showBackup) : null,
       admin ? menuItem(current, 'notify', 'Teams alerts', '🔔', showNotify) : null,
       h('div', { class: 'menu-sec' }, 'Account'),
@@ -1629,60 +1628,6 @@ let shuffleDraft = null;
           (b) => busy(b, 'Preparing…', async () => { const sheets = await api('GET', '/api/admin/backup/sheets'); const X = await QL.need('QXlsx', '/xlsx-io.js'); X.saveFile(X.workbook(sheets), `quiz-live-readable-${day}.xlsx`); })),
         card('🖼', 'Pictures and music', 'Every picture used in quizzes and every music file, as one .zip.', '⬇ Download pictures and music (.zip)',
           (b) => busy(b, 'Packing…', () => fetchFile('/api/admin/backup/files', `quiz-live-pictures-and-music-${day}.zip`)))));
-  }
-
-  // Admin only: link names that players typed before Microsoft sign-in to the people they are, so My results and every
-  // Dashboard count their old games as theirs. Nothing in the old results changes; each link can be undone.
-  async function showLinkPlayers() {
-    app.classList.remove('live-mode');
-    mount(app, h('p', { class: 'muted' }, 'Loading…'));
-    let data;
-    try { data = await api('GET', '/api/admin/aliases'); } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); return; }
-    const when = (t) => (t ? new Date(t).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : '');
-    const games = (r) => `${r.games} ${r.games === 1 ? 'game' : 'games'}${r.last ? ' · last ' + when(r.last) : ''}`;
-    const link = async (key, email) => { try { await api('POST', '/api/admin/aliases', { key, email }); QL.toast('Linked'); showLinkPlayers(); } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); } };
-    const old = (r) => h('div', { class: 'lk-old' }, h('b', null, r.name || '(no name)'), h('small', null, `${r.email || 'no email typed'} · ${games(r)}`));
-    // Choose someone else: a search box over everyone who has signed in, every account and everyone in a group.
-    const chooser = (r, box) => {
-      const input = h('input', { type: 'search', placeholder: 'Type their name or work email', autocomplete: 'off' });
-      const out = h('div', { class: 'sh-found' });
-      let t = 0;
-      input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => {
-        const q = input.value.trim(); if (!q) { out.replaceChildren(); return; }
-        let list = []; try { list = await api('GET', '/api/people?q=' + encodeURIComponent(q)); } catch {}
-        const rows = list.slice(0, 6).map((p) => h('button', { type: 'button', class: 'sh-row sh-add', onclick: () => link(r.key, p.email) },
-          h('div', { class: 'sh-txt' }, h('b', null, p.name || p.email), p.name ? h('small', null, p.email) : null), h('span', { class: 'sh-plus' }, 'Link')));
-        if (!rows.length && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q)) rows.push(h('button', { type: 'button', class: 'sh-row sh-add', onclick: () => link(r.key, q.toLowerCase()) }, h('div', { class: 'sh-txt' }, h('b', null, q)), h('span', { class: 'sh-plus' }, 'Link')));
-        out.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small', style: 'margin:0' }, 'Nobody found. Type their full work email.')]));
-      }, 180); });
-      box.replaceChildren(input, out);
-      input.focus();
-    };
-    const openRow = (r) => {
-      const pick = h('div', { class: 'lk-pick' });
-      const s2 = r.suggest;
-      const body = h('div', { class: 'lk-acts' },
-        s2 ? h('span', { class: 'lk-sug' + (s2.exact ? ' exact' : '') }, `→ ${s2.name || s2.email}`, h('small', null, `${s2.email}${s2.exact ? ' · same name' : ' · similar name'}`)) : h('span', { class: 'muted small' }, 'No suggestion'),
-        s2 ? h('button', { class: 'primary', onclick: () => link(r.key, s2.email) }, 'Link') : null,
-        h('button', { onclick: () => chooser(r, pick) }, s2 ? 'Someone else…' : 'Choose person…'));
-      return h('div', { class: 'card lk-row' }, h('div', { class: 'lk-line' }, old(r), body), pick);
-    };
-    const exactN = data.open.filter((r) => r.suggest && r.suggest.exact).length;
-    const byPerson = new Map();
-    for (const r of data.linked) { const k = r.to.email; if (!byPerson.has(k)) byPerson.set(k, { to: r.to, rows: [] }); byPerson.get(k).rows.push(r); }
-    mount(app,
-      pageHead({ current: 'link', title: 'Link old players', sub: 'Before Microsoft sign-in, players typed their own names. Link each old name to the person, once, so My results and every Dashboard count their old games as theirs.' }),
-      h('div', { class: 'stack' },
-        h('div', { class: 'card stack' },
-          h('p', { style: 'margin:0' }, data.open.length ? `${data.open.length} old ${data.open.length === 1 ? 'name needs' : 'names need'} linking.` : 'Every old name is linked. 🎉', ' ',
-            h('span', { class: 'muted small' }, 'Players who typed their correct work email are already counted and are not listed. The old results are not changed: each link can be undone.')),
-          exactN ? h('div', null, h('button', { class: 'primary', onclick: async (e) => { e.target.disabled = true; try { const r = await api('POST', '/api/admin/aliases/exact'); QL.toast(`Linked ${r.linked}`); } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); } showLinkPlayers(); } }, exactN === 1 ? 'Link the 1 exact match' : `Link all ${exactN} exact matches`)) : null),
-        data.open.length ? h('h3', { style: 'margin:8px 0 0' }, 'To link') : null,
-        ...data.open.map(openRow),
-        byPerson.size ? h('h3', { style: 'margin:8px 0 0' }, `Linked (${data.linked.length})`) : null,
-        ...[...byPerson.values()].map(({ to, rows }) => h('div', { class: 'card lk-row' },
-          h('div', { class: 'lk-to' }, h('b', null, to.name || to.email), h('small', null, to.email)),
-          ...rows.map((r) => h('div', { class: 'lk-line' }, old(r), h('button', { class: 'ghost', onclick: async () => { try { await api('DELETE', '/api/admin/aliases?key=' + encodeURIComponent(r.key)); QL.toast('Link removed'); showLinkPlayers(); } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); } } }, 'Undo')))))));
   }
 
   // Admin only: Teams alerts. A Teams channel workflow's web address; the app posts a card there when someone asks for something.
