@@ -14,7 +14,26 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-1615 — current benchmark (built locally, not deployed)
+## 2026.12.16.1413 — current benchmark (built locally, not deployed)
+
+Correct build time, a new number format, and a fix to the deploy file
+- **Build numbers now use the format YYYY.MM.DD.HHMM** (this one: 2026.12.16.1413), taken from the clock in IST when the build is packaged.
+  - **Why the change:** with dots all the way, it sorts after every older number. That includes today's mislabelled 2026.12.16-1615, so the deploy file accepts it now.
+  - **The footer** shows the real time: "Live build 2026.12.16.1413 · 16 Dec 2026, 2:13 pm IST".
+- **Deploy to Azure.bat now offers the build you downloaded last,** whatever its number. Before, it took the highest number, which is how a mislabelled build could block a correct one.
+  - **It shows** both numbers (the build in Downloads and the one in the folder).
+  - **A lower number** gets a warning before you type Y.
+  - **It still stops** if the build is the same as on GitHub.
+- **The site is the same as 2026.12.16-1615.** No other change.
+
+## 2026.12.16-1410 — not deployed (the deploy file refused it: its number was lower than the mislabelled 1615)
+
+Correct build number and time
+- **Same as 2026.12.16-1615,** with the right build number and time in the footer.
+- **Today's labels ran ahead of the real time.** Builds 1500, 1530, 1600 and 1615 were typed by hand and given times later than when they were made; 1615 was made at about 2:05 pm. From this build on, the number and time come from the clock (IST) when the build is packaged.
+- **No change to the site.**
+
+## 2026.12.16-1615 — deployed (its label was ahead of the real time: it was built at about 2:05 pm)
 
 Link old players removed (the linking is done)
 - **Menu → Link old players is removed,** with its page, styles and admin routes. The admin finished linking on 16 Dec 2026.

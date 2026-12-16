@@ -35,16 +35,19 @@ if (-not $downloads -or -not (Test-Path $downloads)) { $downloads = Join-Path $e
 $here = $null
 if (Test-Path 'public/version.json') { try { $here = (Get-Content 'public/version.json' -Raw | ConvertFrom-Json).version } catch { } }
 $newest = $null
+# The build you downloaded last (by the time the file arrived), whatever its number.
 if (Test-Path $downloads) {
-  foreach ($z in (Get-ChildItem -Path $downloads -Filter 'novintix-quiz-azure-*.zip' -File -ErrorAction SilentlyContinue)) {
+  $zips = Get-ChildItem -Path $downloads -Filter 'novintix-quiz-azure-*.zip' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+  foreach ($z in $zips) {
     $v = Get-ZipVersion $z.FullName
-    if ($v -and $v.version -and (-not $newest -or [string]::CompareOrdinal($v.version, $newest.Info.version) -gt 0)) { $newest = @{ File = $z; Info = $v } }
+    if ($v -and $v.version) { $newest = @{ File = $z; Info = $v }; break }
   }
 }
-if ($newest -and (-not $here -or [string]::CompareOrdinal($newest.Info.version, $here) -gt 0)) {
-  Say "A newer build is in your Downloads: $($newest.File.Name)" 'White'
+if ($newest -and (-not $here -or $newest.Info.version -ne $here)) {
+  Say "The build you downloaded last: $($newest.File.Name)" 'White'
   Say "  $($newest.Info.version)  ($($newest.Info.summary))"
   Say "  This folder has: $here"
+  if ($here -and [string]::CompareOrdinal($newest.Info.version, $here) -lt 0) { Say '  Note: its number is lower than the one in this folder. Put it in only if it is the build you mean to send.' 'Yellow' }
   $put = Read-Host 'Put it in this folder now? (everything here is replaced except .git and .env) Type Y and press Enter'
   if ($put -match '^[Yy]') {
     $keep = @('.git', '.env', '.deploy-url')
