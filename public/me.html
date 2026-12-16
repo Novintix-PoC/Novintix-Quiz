@@ -33,6 +33,9 @@
     .q .t { font-weight: 600; }
     .q .a { color: var(--muted); font-size: .9rem; margin-top: 4px; }
     .q .why { color: var(--muted); font-size: .86rem; margin-top: 4px; font-style: italic; }
+    .dash-shared { margin-top: 18px; padding: 16px 20px; }
+    .dash-shared h2 { font-size: 1.05rem; margin: 0 0 8px; }
+    .dash-list { display: flex; gap: 8px; flex-wrap: wrap; }
     .top-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
   </style>
 </head>
@@ -43,6 +46,10 @@
     <h1>Everything you have done</h1>
     <p class="who" id="who">Loading…</p>
     <div class="top-actions"><a class="button btn" href="/">← Home</a><button class="btn" type="button" id="out">Sign out</button></div>
+    <section class="card dash-shared" id="dash" hidden>
+      <h2>📈 Dashboards shared with you</h2>
+      <div id="dash-list" class="dash-list"></div>
+    </section>
     <div class="tabs" id="tabs" role="group" aria-label="Show"></div>
     <div class="list" id="list"></div>
   </main>
@@ -124,6 +131,12 @@ document.getElementById('out').onclick = async () => {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Could not load your results.');
     items = j.items || [];
+    // Dashboard series shared with this person (by email or group): view them on the host page.
+    fetch('/api/dashboard/series?shared=1', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : [])).then((list) => {
+      if (!Array.isArray(list) || !list.length) return;
+      document.getElementById('dash-list').innerHTML = list.map((x) => `<a class="button btn" href="/host?view=dashboard">${esc(x.name)} →</a>`).join('');
+      document.getElementById('dash').hidden = false;
+    }).catch(() => {});
     document.getElementById('who').textContent = `Signed in with Microsoft as ${j.name ? j.name + ' · ' : ''}${j.email}`;
     render();
   } catch (e) {

@@ -44,17 +44,20 @@ export function createHandover({ randHex }) {
 
   // Moves one item from `from` to `to`. Returns the item as it is now (new id for a bank), or null if it is gone.
   async function move(store, item, from, to) {
+    // The new owner is no longer in the share list, by account id or by email.
+    const toUser = await store.get('user:' + to);
+    const notTo = (x) => x !== to && !(toUser && toUser.email && x === String(toUser.email).toLowerCase());
     if (item.kind === 'quiz') {
       const q = await store.get('quiz:' + item.id);
       if (!q || q.owner !== from) return null;
-      await store.put('quiz:' + q.id, { ...q, owner: to, assignedTo: (q.assignedTo || []).filter((x) => x !== to) });
+      await store.put('quiz:' + q.id, { ...q, owner: to, assignedTo: (q.assignedTo || []).filter(notTo) });
       for (const [k, a] of await store.list({ prefix: 'qb:attempt:' })) if (a && a.quizId === q.id && a.owner === from) await store.put(k, { ...a, owner: to });
       return { kind: 'quiz', id: q.id, title: q.title || item.title };
     }
     if (item.kind === 'contest') {
       const c = await store.get('ct:c:' + item.id);
       if (!c || c.owner !== from) return null;
-      await store.put('ct:c:' + c.id, { ...c, owner: to, assignedTo: (c.assignedTo || []).filter((x) => x !== to) });
+      await store.put('ct:c:' + c.id, { ...c, owner: to, assignedTo: (c.assignedTo || []).filter(notTo) });
       for (const [k, l] of await store.list({ prefix: 'ct:l:' })) if (l && l.contestId === c.id && l.owner === from) await store.put(k, { ...l, owner: to });
       return { kind: 'contest', id: c.id, title: c.title || item.title };
     }
@@ -69,7 +72,7 @@ export function createHandover({ randHex }) {
       const name = bk.id === MAIN ? `Question bank (${from})` : bk.name;
       const qs = await store.get(BANK(from, bk.id));
       await store.put(BANK(to, nid), qs || { questions: [] });
-      await store.put(BANKS(to), { banks: [...toBanks, { ...bk, id: nid, name, assignedTo: (bk.assignedTo || []).filter((x) => x !== to) }] });
+      await store.put(BANKS(to), { banks: [...toBanks, { ...bk, id: nid, name, assignedTo: (bk.assignedTo || []).filter(notTo) }] });
       // The source: a moved main bank is emptied (every account keeps one); any other bank is removed.
       if (bk.id === MAIN) await store.delete(BANK(from, MAIN));
       else await store.delete(BANK(from, bk.id));

@@ -20,6 +20,7 @@
  *   ct:by:<launch>:<email>   the submission id for that email in that launch
  *   ct:migrated:v2, v3       one-time conversions (v3: old Scenario Challenge results deleted, scenarios converted)
  */
+import { isShared } from './sharing.js';
 import { createCultureInsights } from './culture-insights.js';
 
 export function createContest(h) {
@@ -107,7 +108,7 @@ export function createContest(h) {
   const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(CODE_LEN)), (b) => CODE_ALPHA[b % CODE_ALPHA.length]).join('');
   const isOwner = (c, me) => !!me && (me.role === 'admin' || c.owner === me.id);
   // A host the owner or the admin assigned the challenge to: can launch it and run its launches, but not edit it.
-  const isAssigned = (c, me) => !!me && Array.isArray(c && c.assignedTo) && c.assignedTo.includes(me.id);
+  const isAssigned = (c, me) => !!me && !!me.id && isShared(c && c.assignedTo, me);
   const canUse = (c, me) => isOwner(c, me) || isAssigned(c, me);
 
   // 'before' the opening time, 'open', or 'closed' (after the closing time, or closed by the owner).
@@ -806,7 +807,7 @@ ${s.timedOut ? `<p style="margin:8px 0 0;color:#B42318;font-weight:700">⏱ The 
     await store.delete(L(l.id));
   }
 
-  async function hostRoute({ store, me, url, p, m, body, hostIds, env }) {
+  async function hostRoute({ store, me, url, p, m, body, hostIds, share, env }) {
     let mm;
     await migrate(store);
     // A launch is open to the challenge's owner, the admin, the host who launched it and hosts the challenge is assigned to.
@@ -1065,9 +1066,10 @@ ${s.timedOut ? `<p style="margin:8px 0 0;color:#B42318;font-weight:700">⏱ The 
       if (sub === '/assign' && m === 'POST') {
         if (!isOwner(c, me)) return editOnly();
         const b = await body();
-        const ids = new Set(hostIds ? await hostIds() : []);
-        c.assignedTo = [...new Set((Array.isArray(b.hosts) ? b.hosts : []).map((x) => String(x || '').trim().toLowerCase()))].filter((x) => x !== c.owner && ids.has(x));
+        const before = c.assignedTo || [];
+        c.assignedTo = share ? await share.clean(b.shares || b.hosts, c.owner) : [];
         await store.put(C(c.id), c);
+        if (share) await share.tell(before, c.assignedTo, { what: 'Crossroads check', title: c.title, link: '/host?view=contests' });
         return json({ ok: true, assignedTo: c.assignedTo });
       }
       if (sub === '/launches' && m === 'POST') {

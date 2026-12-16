@@ -4,6 +4,7 @@
  *  2. Once only: admins and hosts from the old `roles` collection (the 14 Dec Azure build) become accounts here.
  *     After that, Menu → Manage hosts is the one place to add, change or remove them.
  *  3. INITIAL_ADMIN_EMAIL always has an admin account (made if missing; an existing account is left as it is).
+ *  4. Once only: share lists that name older account ids ("priya.r") name their work email instead (sharing.js).
  */
 export const idFromEmail = (email) => {
   const local = String(email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '');
@@ -55,4 +56,40 @@ export async function moveAccounts(store, db, initialAdminEmail) {
   }
   // 3. the first admin
   if (initialAdminEmail) await ensureAccount(store, initialAdminEmail, 'admin');
+  // 4. share lists by email, once
+  if (!(await store.get('migrate:shares-v1'))) {
+    const n = await sharesToEmails(store);
+    await store.put('migrate:shares-v1', { at: Date.now(), changed: n });
+    if (n) console.log(`[Accounts] ${n} share lists now name work emails`);
+  }
+}
+
+// Quizzes, Crossroads checks, question banks and Dashboard series: account ids in their share lists become emails.
+// An id with no email is kept as it is (it still works for that account).
+export async function sharesToEmails(store) {
+  const emails = new Map();
+  for (const u of (await store.list({ prefix: 'user:' })).values()) if (u && u.id && u.email) emails.set(u.id, String(u.email).toLowerCase());
+  const conv = (list) => {
+    if (!Array.isArray(list) || !list.length) return null;
+    const next = [...new Set(list.map((x) => (typeof x === 'string' && !x.includes('@') && !x.startsWith('group:') && emails.has(x) ? emails.get(x) : x)))];
+    return next.join('\n') === list.join('\n') ? null : next;
+  };
+  let n = 0;
+  for (const prefix of ['quiz:', 'ct:c:']) {
+    for (const [k, v] of await store.list({ prefix })) {
+      const next = v && conv(v.assignedTo);
+      if (next) { await store.put(k, { ...v, assignedTo: next }); n++; }
+    }
+  }
+  for (const [k, v] of await store.list({ prefix: 'qb:banks:' })) {
+    if (!v || !Array.isArray(v.banks)) continue;
+    let changed = false;
+    const banks = v.banks.map((b) => { const next = conv(b.assignedTo); if (next) { changed = true; n++; return { ...b, assignedTo: next }; } return b; });
+    if (changed) await store.put(k, { ...v, banks });
+  }
+  for (const [k, v] of await store.list({ prefix: 'dash:series:' })) {
+    const next = v && conv(v.sharedWith);
+    if (next) { await store.put(k, { ...v, sharedWith: next }); n++; }
+  }
+  return n;
 }

@@ -40,12 +40,12 @@
     // "Yours", or who owns it; and the hosts it is assigned to.
     function ownerBadge(c) {
       if (c.mine) return c.assignedTo && c.assignedTo.length ? h('span', { class: 'badge own', title: 'Shared with ' + c.assignedTo.join(', ') }, `Yours · shared with ${c.assignedTo.length}`) : null;
-      return h('span', { class: 'badge assigned' }, c.canEdit ? `Owner: ${c.owner}` : `Shared with you · owner: ${c.owner}`);
+      return h('span', { class: 'badge assigned' }, c.canEdit ? `Owner: ${QL.nameOf(c.owner)}` : `Shared with you · owner: ${QL.nameOf(c.owner)}`);
     }
     // Owner or admin: assign the check to hosts, who can then launch it and run its launches.
     const assignBtn = (c, done) => (ctx.assignDialog ? h('button', { title: 'Let other hosts launch this check', onclick: () => ctx.assignDialog({ what: `"${c.title}"`, owner: c.owner, current: c.assignedTo || [],
-      note: 'Ticked hosts can launch this check, run its launches and see the results and dashboard. Only the owner and the admin can edit or delete the check.',
-      save: (hosts) => api('POST', `/api/contests/${c.id}/assign`, { hosts }), done }) }, '🤝 Assign') : null);
+      note: 'They can launch this check, run its launches and see the results and dashboard. Only the owner and the admin can edit or delete it. It works for hosts; anyone else gets it as soon as they have hosting access.',
+      save: (shares) => api('POST', `/api/contests/${c.id}/assign`, { shares }), done }) }, `🤝 Share${(c.assignedTo || []).length ? ` (${c.assignedTo.length})` : ''}`) : null);
     async function list() {
       stopRefresh();
       app.classList.remove('live-mode');
@@ -99,7 +99,7 @@
           c.canEdit ? h('button', { onclick: () => edit(id) }, 'Edit content') : null,
           c.canEdit ? assignBtn(c, () => contestPage(id)) : null,
           !c.canEdit ? null : h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, c.launches.length ? `Delete the check, its ${plural(c.launches.length, 'launch', 'launches')} and all responses?` : 'Delete this check?', async () => { try { await api('DELETE', `/api/contests/${id}`); QL.toast('Check deleted'); list(); } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); } }) }, '🗑 Delete')].filter(Boolean) }),
-        c.mine ? null : h('p', { class: 'muted small', style: 'margin:0' }, c.canEdit ? `Owner: ${c.owner}. As the admin you can edit, assign and delete it.` : `Shared with you by ${c.owner}. You can launch it and run its launches; only the owner and the admin can change the content.`),
+        c.mine ? null : h('p', { class: 'muted small', style: 'margin:0' }, c.canEdit ? `Owner: ${QL.nameOf(c.owner)}. As the admin you can edit, share and delete it.` : `Shared with you by ${QL.nameOf(c.owner)}. You can launch it and run its launches; only the owner and the admin can change the content.`),
         c.canEdit && c.scenarios.some((x) => x.check) ? h('p', { class: 'ct-lock', style: 'margin:0' }, `⚠ ${plural(c.scenarios.filter((x) => x.check).length, 'scenario')} converted from the old Scenario Challenge still need their levels checked. `, h('button', { onclick: () => { editFilter = { principle: '', check: true }; edit(id); } }, 'Check them')) : null,
         h('div', { class: 'card stack' },
           h('h3', { class: 'card-h', style: 'margin:0' }, `Launches (${c.launches.length})`),
@@ -639,7 +639,7 @@
           h('tbody', null, list.map((r) => h('tr', null,
             h('td', null, r.name), h('td', null, r.email), h('td', null, r.empId), h('td', null, QL.fmtIST(r.at)),
             h('td', null, h('span', { class: `ct-st ct-st-${r.status === 'approved' ? 'submitted' : r.status === 'pending' ? 'draft' : 'none'}` }, ST[r.status] || r.status),
-              r.decidedBy ? h('div', { class: 'muted small' }, `by ${r.decidedBy}`) : null),
+              r.decidedBy ? h('div', { class: 'muted small' }, `by ${QL.nameOf(r.decidedBy)}`) : null),
             h('td', null, h('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' },
               r.status !== 'approved' ? h('button', { class: 'primary', onclick: () => act(r, 'approve') }, 'Approve') : null,
               r.status === 'pending' ? h('button', { onclick: () => act(r, 'decline') }, 'Decline') : null,

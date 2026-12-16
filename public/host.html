@@ -383,6 +383,22 @@
     .teams-dlg { position: fixed; z-index: 60; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; margin: 0; }
     .teams-groups { max-height: 220px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
     .gx-teams summary { cursor: pointer; font-weight: 600; }
+    /* The share window */
+    .sh-box { max-width: 560px; }
+    .sh-list, .sh-found { display: grid; gap: 6px; max-height: 34vh; overflow: auto; }
+    .sh-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; width: 100%; }
+    .sh-add { cursor: pointer; font: inherit; color: inherit; min-height: 0; justify-content: flex-start; }
+    .sh-add:hover { border-color: var(--accent); }
+    .sh-who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+    .sh-ico { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; flex: none; }
+    .sh-txt { display: grid; min-width: 0; }
+    .sh-txt b, .sh-txt small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sh-txt small { color: var(--muted); }
+    .sh-badge { margin-left: auto; font-size: .76rem; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+    .sh-badge.host { background: var(--accent-soft); color: var(--accent); }
+    .sh-badge.wait { background: var(--warn-soft); color: var(--warn-text); }
+    .sh-plus { font-weight: 700; color: var(--link); white-space: nowrap; font-size: .86rem; }
+    .sh-x { padding: 4px 9px; min-height: 0; }
     .menu-panel { position: fixed; top: 0; left: 0; bottom: 0; width: min(330px, 88vw); z-index: 51; background: var(--surface); box-shadow: var(--shadow); border-right: 1px solid var(--line); padding: 16px 14px 24px; overflow: auto; display: flex; flex-direction: column; gap: 2px; animation: menu-in .18s ease-out; }
     @keyframes menu-in { from { transform: translateX(-100%); } to { transform: none; } }
     @media (prefers-reduced-motion: reduce) { .menu-panel { animation: none; } }

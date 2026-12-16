@@ -140,9 +140,22 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     return out;
   }
 
+  // Something was shared with these people: a personal message to each, if the players workflow is set up.
+  async function sharedWith({ people, what, title, link, by }) {
+    const s = await get();
+    if (!s.players || !people.length) return { skipped: true };
+    const head = `${by} shared ${what === 'dashboard' ? 'a Dashboard' : 'a ' + what} with you`;
+    const c = card(head, [['Name', title], ['What you can do', { dashboard: 'View its rankings', quiz: 'Launch it and run its Quiz Battle', 'question bank': 'Run Knowledge Tests from it', 'Crossroads check': 'Launch it' }[what] || 'Open it']], site() ? site() + link : '', 'Open Quiz Live');
+    const list = people.slice(0, 1000);
+    const res = await post(s.players, { ...c, recipients: list, card: c.attachments[0].content, title: head, link: site() ? site() + link : '' });
+    await record('share', `${head}: ${title} (${list.length} ${list.length === 1 ? 'person' : 'people'})`, res);
+    return res;
+  }
+
   return {
     after,
     announce,
+    sharedWith,
     site,
     seen(origin) { if (origin && !local(origin) && /^https?:\/\//.test(origin)) learned = origin.replace(/\/+$/, ''); },
     async playersSet() { return !!(await get()).players; },

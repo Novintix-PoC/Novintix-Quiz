@@ -163,7 +163,7 @@ let shuffleDraft = null;
       h('div', { class: 'menu-sec' }, 'Account'),
       me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
       out('Sign out')];
-    if (me && me.role === 'member') return [menuItem(current, 'myrequests', 'My requests', '🙋', () => showMyRequests()), out('Sign out')];
+    if (me && me.role === 'member') return [menuItem(current, 'myrequests', 'My requests', '🙋', () => showMyRequests()), me.dashShared > 0 ? menuItem(current, 'dashboard', 'Dashboard', '📈', showDashboard) : null, out('Sign out')].filter(Boolean);
     return [
       h('div', { class: 'menu-sec' }, 'Quizzes'),
       menuItem(current, 'quizzes', 'Quizzes', '📚', showHome),
@@ -189,7 +189,7 @@ let shuffleDraft = null;
   const whoLine = () => {
     if (!me) return '';
     if (isLd()) return me.role === 'ldlead' ? 'L&D lead' : 'L&D coordinator';
-    if (me.role === 'member') return 'Requesting to host';
+    if (me.role === 'member') return me.dashShared > 0 ? 'Dashboard viewer' : 'Requesting to host';
     return me.role === 'admin' ? 'Admin' : me.limited && me.access ? `Host until ${QL.fmtIST(me.access.until)}` : 'Host';
   };
   function openMenu(current) {
@@ -503,7 +503,7 @@ let shuffleDraft = null;
       } else {
         panel = selectableCard({
           kind: 'game', heading: 'Quiz Battles', intro: 'Every finished Quiz Battle is saved automatically. Times are India time (IST).', emptyText: 'No saved games in this date range.',
-          rows: shownPast.map((r) => ({ id: r.id, title: r.title, info: `${QL.fmtIST(r.savedAt)} · ${r.players} players · host: ${r.host || r.owner || '—'}`, canDelete: r.canDelete })),
+          rows: shownPast.map((r) => ({ id: r.id, title: r.title, info: `${QL.fmtIST(r.savedAt)} · ${r.players} players · host: ${QL.nameOf(r.host || r.owner) || '—'}`, canDelete: r.canDelete })),
           openRow: (id) => showResult(id, showHistory), deletePath: '/api/results', reload: showHistory,
         });
       }
@@ -1147,7 +1147,7 @@ let shuffleDraft = null;
     }) }, '🗑 Delete');
     mount(app,
       subHead({ back, title: r.title, actions: [h('button', { onclick: () => openResultReport(r) }, '📄 Report (PDF)'), h('button', { onclick: () => downloadResultCsv(r) }, '⬇ Download CSV'), r.canDelete ? del : null] }),
-      h('p', { class: 'muted small' }, `Game ${r.code} · ran ${QL.fmtIST(r.startedAt)} · ended ${r.endedAt ? QL.fmtIST(r.endedAt) : '—'} · saved ${QL.fmtIST(r.savedAt)} · host: ${r.host || r.owner || '—'}`),
+      h('p', { class: 'muted small' }, `Game ${r.code} · ran ${QL.fmtIST(r.startedAt)} · ended ${r.endedAt ? QL.fmtIST(r.endedAt) : '—'} · saved ${QL.fmtIST(r.savedAt)} · host: ${QL.nameOf(r.host || r.owner) || '—'}`),
       r.totalMinutes ? h('p', { class: 'small' }, r.endedByTime ? h('span', { class: 'tclock red', style: 'animation:none' }, `⏱ Ended by the ${r.totalMinutes}-minute total game time after ${r.endedByTime.after} of ${r.endedByTime.of} questions`) : h('span', { class: 'tclock' }, `⏱ Finished within the ${r.totalMinutes}-minute total game time`)) : null,
       r.roster ? h('div', { class: 'card stack' },
         h('h2', null, `Joined: ${r.roster.joined} of ${r.roster.total} on the list`),
@@ -1232,7 +1232,7 @@ let shuffleDraft = null;
     const search = h('input', { type: 'search', value: libQuery, placeholder: 'Search by name, question or answer', 'aria-label': 'Search quizzes by name, question or answer', oninput: (e) => { libQuery = e.target.value.trim().toLowerCase(); paint(); } });
     const ownerSel = admin && owners.length > 1
       ? h('select', { 'aria-label': 'Filter by host', onchange: (e) => { libOwner = e.target.value; paint(); } },
-        h('option', { value: 'all' }, 'All hosts'), ...owners.map((o) => h('option', { value: o, selected: libOwner === o }, `Owner: ${o}`)))
+        h('option', { value: 'all' }, 'All hosts'), ...owners.map((o) => h('option', { value: o, selected: libOwner === o }, `Owner: ${QL.nameOf(o)}`)))
       : null;
     const sortSel = h('select', { 'aria-label': 'Sort quizzes', onchange: (e) => { libSort = e.target.value; paint(); } },
       ...[['updated', 'Recently edited'], ['name', 'Name A–Z'], ['name-desc', 'Name Z–A'], ['questions', 'Most questions'], ['questions-asc', 'Fewest questions']]
@@ -1308,7 +1308,7 @@ let shuffleDraft = null;
   function quizGrid(shown, admin, onPick) {
     return h('div', { class: 'qgrid' }, shown.map((q) => h('div', { class: `qcard ${q.mine ? 'mine' : 'shared'}` },
       h('div', { class: 'qcard-top' },
-        h('span', { class: `badge ${q.mine ? 'own' : 'assigned'}` }, q.mine ? 'Yours' : `Owner: ${q.owner || 'admin'}`),
+        h('span', { class: `badge ${q.mine ? 'own' : 'assigned'}` }, q.mine ? 'Yours' : `Owner: ${q.owner ? QL.nameOf(q.owner) : 'admin'}`),
         h('label', { class: 'check qpick-wrap' }, pickBox(q, onPick), ' Select')),
       h('h3', { class: 'qcard-title' }, q.title),
       h('div', { class: 'muted small' }, `${q.count} question${q.count === 1 ? '' : 's'} · edited ${new Date(q.updatedAt).toLocaleDateString()}`),
@@ -1316,7 +1316,7 @@ let shuffleDraft = null;
       h('div', { class: 'qcard-actions' },
         h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
         q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
-        q.mine || admin ? h('button', { onclick: () => showShare(q) }, '🤝 Assign') : null),
+        q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null),
       h('div', { class: 'qcard-foot' }, ...practiceControls(q)))));
   }
 
@@ -1329,7 +1329,7 @@ let shuffleDraft = null;
         admin || !q.mine ? ` · owner: ${q.owner || 'admin'}` : '',
         q.mine && q.assignedTo.length ? ` · shared with ${q.assignedTo.join(', ')}` : '')),
       q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
-      q.mine || admin ? h('button', { onclick: () => showShare(q) }, '🤝 Assign') : null,
+      q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null,
       h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
       ...practiceControls(q))));
   }
@@ -1365,28 +1365,14 @@ let shuffleDraft = null;
     showHome();
   }
 
-  // Assign a quiz you own to other hosts: they can launch and run it, but only you can edit it.
-  async function showShare(q) {
-    app.classList.remove('live-mode');
-    let hosts = [];
-    try { hosts = await api('GET', '/api/hosts'); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
-    const picked = new Set(q.assignedTo || []);
-    const boxes = hosts.filter((x) => x.id !== q.owner).map((x) => h('label', { class: 'check' },
-      h('input', { type: 'checkbox', value: x.id, checked: picked.has(x.id), onchange: (e) => (e.target.checked ? picked.add(x.id) : picked.delete(x.id)) }), x.id));
-    mount(app, h('div', { class: 'narrow', style: 'margin:6vh auto 0' },
-      h('div', { class: 'card stack' },
-        h('h2', null, `Assign "${q.title}"`),
-        h('p', { class: 'muted' }, 'Ticked hosts can launch this quiz and run its Quiz Battle. Only you can edit it.'),
-        boxes.length ? h('div', { class: 'stack' }, boxes) : h('p', { class: 'muted' }, 'No other hosts yet. The admin can add them under Manage hosts.'),
-        h('div', { class: 'ctl' },
-          h('button', { class: 'primary', onclick: async () => {
-            try { await api('POST', `/api/quizzes/${q.id}/assign`, { hosts: [...picked] }); QL.toast('Assignments saved'); showHome(); }
-            catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); }
-          } }, 'Save'),
-          h('button', { onclick: showHome }, 'Cancel')))));
+  // Share a quiz you own: the people it is shared with can launch and run it, but only you can edit it.
+  function showShare(q) {
+    assignDialog({ what: `"${q.title}"`, owner: q.owner, current: q.assignedTo || [],
+      note: 'They can launch this quiz, run its Quiz Battle and see its results. Only you (and the admin) can edit it. It works for hosts; anyone else gets it as soon as they have hosting access.',
+      save: (shares) => api('POST', `/api/quizzes/${q.id}/assign`, { shares }), done: showHome });
   }
 
-  // Assign something (a question bank, a Quality Culture Check) to hosts, in a dialog over the current page.
+  // (Below: the Dashboard series prompt at the end of a game, then the share window.)
   // save(hosts) stores the list; done() refreshes the page underneath.
   // End of a live game (admin): a popup asks "Add this game to a Dashboard series?" once, when the game ends. The end
   // screen only keeps a small "📈 Add to a series" button (or what was decided), so the page stays short.
@@ -1458,28 +1444,89 @@ let shuffleDraft = null;
     return line;
   }
 
-  async function assignDialog({ what, owner, current, note, save, done }) {
-    let hosts = [];
-    try { hosts = await api('GET', '/api/hosts'); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
-    const picked = new Set(current || []);
-    const ov = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Assign ${what}` });
-    const close = () => ov.remove();
+  // The share window (quizzes, question banks, Crossroads checks, Dashboard series). People are found by name or work
+  // email (anyone who has signed in, every account, everyone in a group), or typed as an email; a whole Group can be
+  // added too. kind 'run': only hosts can use it (others are told it works once they get access); kind 'view': anyone.
+  // save(list) stores the list of emails and "group:<id>"; done() refreshes the page underneath.
+  async function assignDialog({ what, owner, current, note, save, done, kind = 'run' }) {
+    let groups = [], ownerEmail = '';
+    const shown = new Map(); // key -> { kind, name, email, role, until, count }
+    try {
+      const [gs, resolved] = await Promise.all([api('GET', '/api/groups'), api('POST', '/api/people/resolve', { keys: [...(current || []), ...(owner ? [owner] : [])] })]);
+      groups = gs;
+      for (const x of resolved) {
+        if (owner && x.key === String(owner).toLowerCase()) { ownerEmail = x.email; continue; }
+        shown.set(x.email && x.kind === 'person' ? x.email : x.key, x);
+      }
+    } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    const ov = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Share ${what}` });
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
     const msg = h('p', { class: 'err small', role: 'alert' }, '');
-    const boxes = hosts.filter((x) => x.id !== owner).map((x) => h('label', { class: 'check' },
-      h('input', { type: 'checkbox', value: x.id, checked: picked.has(x.id), onchange: (e) => (e.target.checked ? picked.add(x.id) : picked.delete(x.id)) }), ' ', x.id));
+    const fmtDate = (t) => new Date(t).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+    const badge = (x) => {
+      if (x.kind === 'group') return h('span', { class: 'sh-badge' }, `Group · ${x.count} ${x.count === 1 ? 'person' : 'people'}`);
+      if (x.role === 'admin') return h('span', { class: 'sh-badge' }, 'Admin');
+      if (x.role === 'host') return h('span', { class: 'sh-badge host' }, x.until ? `Host until ${fmtDate(x.until)}` : 'Host');
+      if (x.role === 'ld' || x.role === 'ldlead') return h('span', { class: 'sh-badge' }, 'L&D');
+      return kind === 'run' ? h('span', { class: 'sh-badge wait', title: 'They can use it as soon as the admin gives them hosting access.' }, 'Not a host yet') : null;
+    };
+    const who = (x) => h('div', { class: 'sh-who' },
+      h('span', { class: 'sh-ico', 'aria-hidden': 'true' }, x.kind === 'group' ? '👥' : (x.name || x.email || '?').trim().charAt(0).toUpperCase()),
+      h('div', { class: 'sh-txt' }, h('b', null, x.kind === 'group' ? x.name : x.name || x.email), x.kind === 'group' ? null : x.name && x.email ? h('small', null, x.email) : null),
+      badge(x));
+    const list = h('div', { class: 'sh-list' });
+    const paintList = () => {
+      const rows = [...shown.entries()].map(([k, x]) => h('div', { class: 'sh-row' }, who(x),
+        h('button', { class: 'ghost sh-x', 'aria-label': `Remove ${x.name || x.email}`, title: 'Remove', onclick: () => { shown.delete(k); paintList(); paintFound(); } }, '✕')));
+      list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small', style: 'margin:0' }, 'Not shared with anyone yet.')]));
+    };
+    const search = h('input', { type: 'search', placeholder: 'Type a name or work email', autocomplete: 'off', 'aria-label': 'Find a person' });
+    const found = h('div', { class: 'sh-found' });
+    let people = [], timer = 0;
+    const isOwner = (email) => ownerEmail && email === ownerEmail;
+    const paintFound = () => {
+      const q = search.value.trim().toLowerCase();
+      if (!q) { found.replaceChildren(); return; }
+      const rows = people.filter((x) => !shown.has(x.email) && !isOwner(x.email)).slice(0, 8).map((x) => h('button', { type: 'button', class: 'sh-row sh-add', onclick: () => { shown.set(x.email, { kind: 'person', ...x }); search.value = ''; paintFound(); paintList(); search.focus(); } }, who({ kind: 'person', ...x }), h('span', { class: 'sh-plus' }, '+ Add')));
+      const typed = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q) && !people.some((x) => x.email === q) && !shown.has(q) && !isOwner(q);
+      if (typed) rows.push(h('button', { type: 'button', class: 'sh-row sh-add', onclick: () => { shown.set(q, { kind: 'person', email: q, name: '', role: '' }); search.value = ''; paintFound(); paintList(); } }, who({ kind: 'person', email: q, name: '', role: '' }), h('span', { class: 'sh-plus' }, '+ Add')));
+      found.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small', style: 'margin:4px 0 0' }, 'Nobody found. Type their full work email to add them.')]));
+    };
+    search.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const q = search.value.trim();
+        if (!q) { people = []; paintFound(); return; }
+        try { people = await api('GET', '/api/people?q=' + encodeURIComponent(q)); } catch { people = []; }
+        paintFound();
+      }, 180);
+    });
+    const groupSel = h('select', { 'aria-label': 'Add a group', onchange: () => {
+      const g = groups.find((x) => x.id === groupSel.value);
+      if (g) { shown.set('group:' + g.id, { key: 'group:' + g.id, kind: 'group', name: g.name, count: g.count }); paintList(); }
+      groupSel.value = '';
+    } }, h('option', { value: '' }, groups.length ? 'Add a whole group…' : 'No groups yet'), ...groups.map((g) => h('option', { value: g.id }, `${g.name} (${g.count})`)));
     const go = h('button', { class: 'primary', onclick: async () => {
       go.disabled = true; msg.textContent = '';
-      try { await save([...picked]); close(); QL.toast('Assignments saved'); if (done) done(); }
+      const keys = [...shown.entries()].map(([k, x]) => (x.kind === 'group' ? x.key || k : x.email || k));
+      try { await save(keys); close(); QL.toast(keys.length ? `Shared with ${keys.length} ${keys.length === 1 ? 'person or group' : 'people and groups'}` : 'Not shared with anyone now'); if (done) done(); }
       catch (e) { go.disabled = false; if (e.message !== 'AUTH') msg.textContent = e.message; }
     } }, 'Save');
     ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
-    ov.append(h('div', { class: 'card stack qb-modal-box' },
-      h('h3', { class: 'card-h' }, `Assign ${what}`),
+    document.addEventListener('keydown', onKey);
+    ov.append(h('div', { class: 'card stack qb-modal-box sh-box' },
+      h('h3', { class: 'card-h', style: 'margin:0' }, `🤝 Share ${what}`),
       h('p', { class: 'muted small', style: 'margin:0' }, note),
-      boxes.length ? h('div', { class: 'stack', style: 'max-height:50vh;overflow:auto' }, boxes) : h('p', { class: 'muted' }, 'No other hosts yet. The admin can add them under Manage hosts.'),
+      h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Add people'), search, found),
+      h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Or a group'), groupSel,
+        h('p', { class: 'muted small', style: 'margin:0' }, 'Everyone in the group, as it is now: people added to the group later get it too.')),
+      h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Shared with'), list),
       msg,
-      h('div', { class: 'row' }, h('button', { onclick: close }, 'Cancel'), go)));
+      h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' }, h('button', { onclick: close }, 'Cancel'), go)));
     document.body.append(ov);
+    paintList();
+    search.focus();
   }
 
   // Change your own password.
@@ -2541,7 +2588,7 @@ let shuffleDraft = null;
             h('input', { type: 'text', value: x.name, maxlength: 60, 'aria-label': 'New name for ' + x.name }),
             h('button', { class: 'primary', type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => { renaming = null; drawTracks(); } }, 'Cancel'))
           : h('div', null, h('div', { class: 'ml-name' }, x.name),
-            h('div', { class: 'muted small' }, `${fmtSize(x.size)} · added by ${x.addedBy} · ${QL.fmtIST(x.addedAt)}`));
+            h('div', { class: 'muted small' }, `${fmtSize(x.size)} · added by ${QL.nameOf(x.addedBy)} · ${QL.fmtIST(x.addedAt)}`));
         return h('div', { class: 'ml-row' + (playing ? ' playing' : ''), 'data-pv-row': x.value },
           h('button', { class: 'ml-play', 'data-pv': x.value, 'data-pv-kind': 'play', 'aria-label': 'Play or pause ' + x.name, title: 'Play or pause', onclick: () => pvPlay(x.value) }, pvIcon(x.value)),
           h('div', { class: 'ml-main' }, nameCell, h('div', { class: 'ml-bar', 'aria-hidden': 'true' }, h('i', { 'data-pv-bar': x.value }))),
@@ -3220,7 +3267,7 @@ let shuffleDraft = null;
           <button class="cta" data-act="launch" data-id="${esc(b.id)}">Launch</button>
           <button data-act="link" data-id="${esc(b.id)}" ${t ? '' : 'disabled title="Launch this bank first to get its link"'}>Copy link</button>
           ${t ? `<button data-act="teams" data-id="${esc(b.id)}" title="Message the test's groups in Teams">📣 Teams</button>` : ''}
-          ${canEdit ? `<button data-act="assign" data-id="${esc(b.id)}" title="Let other hosts run this bank's Knowledge Test">🤝 Assign</button>` : ''}
+          ${canEdit ? `<button data-act="assign" data-id="${esc(b.id)}" title="Let others run this bank's Knowledge Test">🤝 Share${(b.assignedTo || []).length ? ` (${b.assignedTo.length})` : ''}</button>` : ''}
           <button class="ghost" data-act="export" data-id="${esc(b.id)}">Export</button>
         </div>
       </div>`;
@@ -3485,8 +3532,8 @@ let shuffleDraft = null;
       else if (b.dataset.act === 'teams') { const t = testForBank(id); if (t) teamsDialog({ kind: 'test', code: t.code, title: t.title || 'The test', groupIds: t.groupIds || [] }); }
       else if (b.dataset.act === 'export') exportBank(id);
       else if (b.dataset.act === 'assign') { const bk = findBank(id); if (bk) assignDialog({ what: `the bank "${bk.name}"`, owner: bk.owner, current: bk.assignedTo || [],
-        note: 'Ticked hosts can launch this bank’s Knowledge Test, change its test settings, copy its link and see its results. Only the owner and the admin can edit the questions or delete results.',
-        save: (hosts) => qapi(`/api/qbank/banks/${encodeURIComponent(id)}/assign`, { method: 'POST', body: { hosts } }), done: refreshBankList }); }
+        note: 'They can launch this bank’s Knowledge Test, change its test settings, copy its link and see its results. Only the owner and the admin can edit the questions or delete results. It works for hosts; anyone else gets it as soon as they have hosting access.',
+        save: (shares) => qapi(`/api/qbank/banks/${encodeURIComponent(id)}/assign`, { method: 'POST', body: { shares } }), done: refreshBankList }); }
     };
     document.getElementById('edit-back').onclick = closeBankEdit;
     document.getElementById('edit-rename').onclick = renameBank;
@@ -3513,6 +3560,8 @@ let shuffleDraft = null;
     // Already signed in with Microsoft on this browser (another tab, or a player page): use that sign-in here too.
     if (!token) { try { const r = await fetch('/auth/token', { cache: 'no-store' }); if (r.ok) { const j = await r.json(); if (j.token) { token = j.token; session.set('ql:token', token); } } } catch { /* not signed in */ } }
     if (wantsRequest()) { if (token) showMyRequests('new'); else getHostReq().pubPage(); return; }
+    // Names for account ids and emails (owners, hosts), so pages show "Priya R" and not "priya.r".
+    if (token) { try { const n = await Promise.race([api('GET', '/api/people/names'), new Promise((r) => setTimeout(() => r(null), 2500))]); if (n) QL.names = n; } catch {} }
     if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'contests') showContests(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
   })();
 })();

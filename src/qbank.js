@@ -19,6 +19,7 @@
  *   qb:retakeof:<test>:<email>  the open retake request id for that email
  */
 import { createPersonalFeedback } from './personal-feedback.js';
+import { isShared } from './sharing.js';
 
 export function createQbank(h) {
   const { normalizeQuiz, str, json, randHex, clampInt, normText } = h;
@@ -572,7 +573,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     return null;
   }
 
-  async function hostRoute({ store, me, request, url, p, m, body, hostIds }) {
+  async function hostRoute({ store, me, request, url, p, m, body, hostIds, share }) {
     let mm;
     const isAdmin = me.role === 'admin';
     // A bank is named by its id for your own banks, and by "<owner>:<id>" for someone else's.
@@ -586,7 +587,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       const banks = await bankList(store, owner);
       const bk = banks.find((b) => b.id === id);
       if (!bk) return null;
-      const level = isAdmin || owner === me.id ? 'edit' : (bk.assignedTo || []).includes(me.id) ? 'use' : null;
+      const level = isAdmin || owner === me.id ? 'edit' : isShared(bk.assignedTo, me) ? 'use' : null;
       return level ? { owner, id: bk.id, bk, banks, level } : null;
     }
     const testAccess = (t) => (t ? bankAccess(`${t.owner}:${t.bankId || MAIN}`) : null);
@@ -643,9 +644,10 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       if (!a) return json({ error: 'Bank not found' }, 404);
       if (a.level !== 'edit') return editOnly();
       const b = await body();
-      const ids = new Set(hostIds ? await hostIds() : []);
-      a.bk.assignedTo = [...new Set((Array.isArray(b.hosts) ? b.hosts : []).map((x) => String(x || '').trim().toLowerCase()))].filter((x) => x !== a.owner && ids.has(x));
+      const before = a.bk.assignedTo || [];
+      a.bk.assignedTo = share ? await share.clean(b.shares || b.hosts, a.owner) : [];
       await store.put(BANKS(a.owner), { banks: a.banks });
+      if (share) await share.tell(before, a.bk.assignedTo, { what: 'question bank', title: a.bk.name, link: '/host?view=qbank' });
       return json({ ok: true, assignedTo: a.bk.assignedTo });
     }
     if ((mm = p.match(/^\/api\/qbank\/banks\/([^/]+)$/)) && m === 'DELETE') {

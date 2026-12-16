@@ -1,6 +1,9 @@
 /* Quiz Live — shared browser helpers (DOM, storage, clock sync, Microsoft Teams). */
 (function () {
   const QL = {};
+  // Display names for account ids and emails (filled in by the host page from /api/people/names).
+  QL.names = {};
+  QL.nameOf = (id) => (id ? QL.names[String(id).toLowerCase()] || QL.names[id] || id : '');
 
   QL.$ = (sel, root = document) => root.querySelector(sel);
   const SVG_TAGS = new Set(['svg', 'path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'line', 'g']);

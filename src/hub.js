@@ -14,6 +14,7 @@ import { createHandover } from './handover.js';
 import { createHostRequests, accessState } from './host-requests.js';
 import { createCourses } from './courses.js';
 import { checkUrl as teamsUrlProblem } from './notify.js';
+import { isShared, isGroupKey, looksLikeEmail, emailsOf } from './sharing.js';
 
 const EMIT_THROTTLE_MS = 200; // batch live updates when many players answer at once
 const MAX_PLAYERS = 1000;
@@ -532,7 +533,85 @@ export class HubCore {
     return [...users.values()].some((u) => u.role === 'admin');
   }
   getUser(id) { return id ? this.ctx.storage.get('user:' + id) : null; }
+  // Who is signed in, with the keys that shared things can name them by (account id, email, groups): see sharing.js.
   async userFromToken(token) {
+    const me = await this.personFromToken(token);
+    if (me) Object.defineProperty(me, 'keys', { value: await this.shareKeys(me), enumerable: false });
+    return me;
+  }
+  // Which Groups each email is in, kept for 30 seconds (and dropped when a group changes).
+  async groupsOf(email) {
+    if (!this.groupIdx || Date.now() - this.groupIdx.at > 30000) {
+      const by = new Map();
+      for (const gr of (await this.ctx.storage.list({ prefix: 'group:' })).values()) for (const e of gr.emails || []) {
+        const em = String(e.email || '').toLowerCase(); if (!em) continue;
+        if (!by.has(em)) by.set(em, []); by.get(em).push(gr.id);
+      }
+      this.groupIdx = { at: Date.now(), by };
+    }
+    return this.groupIdx.by.get(String(email || '').toLowerCase()) || [];
+  }
+  async shareKeys(me) {
+    const keys = new Set();
+    if (me.id) keys.add(String(me.id).toLowerCase());
+    if (me.email) { keys.add(me.email.toLowerCase()); for (const g of await this.groupsOf(me.email)) keys.add('group:' + g); }
+    return keys;
+  }
+  // A share list as saved: work emails (of the company domain), existing groups, and older account ids changed to their email.
+  // The owner is left out.
+  async cleanShares(list, ownerId) {
+    const out = new Set();
+    const dom = String(this.env.ALLOWED_EMAIL_DOMAIN || '').toLowerCase();
+    for (const raw of (Array.isArray(list) ? list : []).slice(0, 300)) {
+      const x = String(raw || '').trim().toLowerCase();
+      if (!x || x.length > 160) continue;
+      if (isGroupKey(x)) { if (await this.ctx.storage.get(x)) out.add(x); continue; }
+      if (x.includes('@')) { if (looksLikeEmail(x) && (!dom || x.endsWith('@' + dom))) out.add(x); continue; }
+      const u = await this.getUser(x);
+      if (u) out.add(u.email ? u.email.toLowerCase() : u.id);
+    }
+    const owner = ownerId ? await this.getUser(ownerId) : null;
+    if (owner) { out.delete(owner.id); if (owner.email) out.delete(owner.email.toLowerCase()); }
+    if (ownerId) out.delete(String(ownerId).toLowerCase());
+    return [...out];
+  }
+  // After a share list is saved: tell the people newly added, in Teams, if personal messages are set up.
+  async tellShared(before, after, { what, title, link, by }) {
+    if (!this.env.TEAMS || !this.env.TEAMS.sharedWith) return;
+    const old = await emailsOf(this.ctx.storage, before || []);
+    const now = await emailsOf(this.ctx.storage, after || []);
+    const fresh = [...now].filter(([e]) => !old.has(e) && e !== String(by.email || '').toLowerCase()).map(([email, name]) => ({ email, name }));
+    if (fresh.length) this.env.TEAMS.sharedWith({ people: fresh, what, title, link, by: by.name || by.email || by.id }).catch((e) => console.error('[teams share]', e.message));
+  }
+  // Display names for account ids and emails (quiz owners, hosts), so pages show "Priya R" and not "priya.r".
+  async peopleNames() {
+    const out = {};
+    for (const p of (await this.ctx.storage.list({ prefix: 'person:' })).values()) if (p.name) out[p.email] = p.name;
+    for (const u of (await this.ctx.storage.list({ prefix: 'user:' })).values()) {
+      const n = u.name || (u.email && out[u.email.toLowerCase()]) || '';
+      if (n) { out[u.id] = n; if (u.email) out[u.email.toLowerCase()] = n; }
+    }
+    return out;
+  }
+  // The people the share window can find: everyone who has signed in, every account, and everyone in a group.
+  async people() {
+    const by = new Map();
+    const add = (email, name, extra = {}) => {
+      const e = String(email || '').toLowerCase(); if (!looksLikeEmail(e)) return;
+      const cur = by.get(e) || { email: e, name: '', role: '', until: 0 };
+      by.set(e, { ...cur, name: cur.name || name || '', ...extra });
+    };
+    for (const gr of (await this.ctx.storage.list({ prefix: 'group:' })).values()) for (const x of gr.emails || []) add(x.email, x.name);
+    for (const p of (await this.ctx.storage.list({ prefix: 'person:' })).values()) add(p.email, p.name);
+    for (const u of (await this.ctx.storage.list({ prefix: 'user:' })).values()) {
+      if (!u.email) continue;
+      const st = accessState(u);
+      const role = u.role === 'host' && (st === 'upcoming' || st === 'ended') ? '' : u.role;
+      add(u.email, u.name, { ...(u.name ? { name: u.name } : {}), role, until: u.access && st === 'active' ? u.access.until : 0, id: u.id });
+    }
+    return by;
+  }
+  async personFromToken(token) {
     if (!token || typeof token !== 'string' || token.length > 100) return null;
     const s = await this.ctx.storage.get('session:' + token);
     if (!s) return null;
@@ -556,6 +635,8 @@ export class HubCore {
     const id = await this.ctx.storage.get('uemail:' + email);
     const u = id ? await this.getUser(id) : null;
     if (u) await this.ctx.storage.put('user:' + u.id, { ...u, name: u.name || name, entraOid: oid || u.entraOid || '', lastSignIn: Date.now() });
+    // Everyone who signs in can be found by name or email in the share window.
+    if (email) await this.ctx.storage.put('person:' + String(email).toLowerCase(), { email: String(email).toLowerCase(), name: name || '', at: Date.now() });
     return this.newSession(null, { email, name, oid: oid || '', via });
   }
   // A one-time link to choose a password: works once, for 7 days; a new one replaces any older one.
@@ -592,9 +673,9 @@ export class HubCore {
 
   // Who may see or edit a quiz, and who may run a live game made from it.
   // Someone without an account here (a signed-in member) has no id, and so no rights over any content.
-  canSee(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || (q.assignedTo || []).includes(me.id)); }
+  canSee(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || isShared(q.assignedTo, me)); }
   canEdit(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id); }
-  canRunGame(g, me) { return !!me.id && ['admin', 'host'].includes(me.role) && (me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || (g.assignedTo || []).includes(me.id)); }
+  canRunGame(g, me) { return !!me.id && ['admin', 'host'].includes(me.role) && (me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || isShared(g.assignedTo, me)); }
 
   async listQuizzes(me) {
     const map = await this.ctx.storage.list({ prefix: 'quiz:' });
@@ -854,6 +935,8 @@ export class HubCore {
     if (!me) return json({ error: 'Please sign in' }, 401);
     const forbidden = () => json({ error: 'Only the admin can do that' }, 403);
     // Ids of the hosts content can be assigned to: hosts with no time limit (time-limited hosts see only their own).
+    // Sharing (sharing.js): clean a share list and tell newly added people in Teams.
+    const share = { clean: (list, owner) => this.cleanShares(list, owner), tell: (before, after, o) => this.tellShared(before, after, { ...o, by: me }) };
     const hostIds = async () => [...(await this.ctx.storage.list({ prefix: 'user:' })).values()].filter((u) => u.role === 'host' && !u.access).map((u) => u.id);
     if (p.startsWith('/api/host-requests') || p.startsWith('/api/host-access')) {
       const r = await this.hreq.route({ store: this.ctx.storage, me, p, m, body, hostIds, makeSetPw: this.entra.configured(this.env) ? null : (uid) => this.makeSetPw(uid) });
@@ -864,8 +947,12 @@ export class HubCore {
     if ((me.role === 'ld' || me.role === 'ldlead') && !(p === '/api/auth/me' || p === '/api/me/password')) return json({ error: 'L&D accounts work on courses only.' }, 403);
     // People signed in with Microsoft who are not hosts (or whose access has not started or has ended): only their requests.
     if (me.role === 'member') {
-      if (p === '/api/auth/me' && m === 'GET') return json(me);
-      return json({ error: me.hostAccess === 'ended' ? 'Your hosting access has ended. You can ask for more time.' : me.hostAccess === 'upcoming' ? 'Your hosting access has not started yet.' : 'You do not have host access. Ask to host a contest.', member: true }, 403);
+      // Dashboard series shared with them (by email or group) they can view, like a host can.
+      const dashShared = async () => [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter((x) => isShared(x.sharedWith, me)).length;
+      if (p === '/api/auth/me' && m === 'GET') return json({ ...me, dashShared: await dashShared() });
+      if (p === '/api/people/names' && m === 'GET') return json(await this.peopleNames());
+      const dashView = m === 'GET' && (p === '/api/dashboard/series' || /^\/api\/dashboard\/series\/[\w-]{36}(\/data|\/insights)?$/.test(p));
+      if (!dashView) return json({ error: me.hostAccess === 'ended' ? 'Your hosting access has ended. You can ask for more time.' : me.hostAccess === 'upcoming' ? 'Your hosting access has not started yet.' : 'You do not have host access. Ask to host a contest.', member: true }, 403);
     }
     // Data export (admin): every stored record as one JSON line each ({ k, v }), binary data as base64. Used to move
     // the data to another server (Azure) and as a backup. Sessions are left out (everyone signs in again).
@@ -907,11 +994,11 @@ export class HubCore {
     }
     if (p.startsWith('/api/panel/admin')) { const r = await this.pn.hostRoute({ store: this.ctx.storage, me, p, m, body }); if (r) return r; } // ONE-OFF panel
     if (p.startsWith('/api/qbank')) {
-      const r = await this.qb.hostRoute({ store: this.ctx.storage, me, request, url, p, m, body, hostIds });
+      const r = await this.qb.hostRoute({ store: this.ctx.storage, me, request, url, p, m, body, hostIds, share });
       if (r) return r;
     }
     if (p.startsWith('/api/contests')) {
-      const r = await this.ct.hostRoute({ store: this.ctx.storage, me, url, p, m, body, hostIds, env: this.env });
+      const r = await this.ct.hostRoute({ store: this.ctx.storage, me, url, p, m, body, hostIds, share, env: this.env });
       if (r) return r;
     }
 
@@ -920,7 +1007,7 @@ export class HubCore {
       const u = await this.getUser(me.id);
       const extra = { hasPassword: !!(u && u.hash), access: u && u.access ? { from: u.access.from, until: u.access.until } : null, master: me.role === 'admin', entra: this.entra.configured(this.env) };
       if (me.role === 'admin') return json({ ...me, ...extra });
-      const shared = [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter((x) => (x.sharedWith || []).includes(me.id)).length;
+      const shared = [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter((x) => isShared(x.sharedWith, me)).length;
       return json({ ...me, ...extra, dashShared: shared });
     }
     if (p === '/api/me/password' && m === 'POST') {
@@ -1024,7 +1111,8 @@ export class HubCore {
         if (c && (c.owner === user.id || (c.testers || []).includes(user.id))) await this.ctx.storage.put(k, { ...c, owner: c.owner === user.id ? me.id : c.owner, testers: (c.testers || []).filter((x) => x !== user.id) });
       }
       const all = await this.ctx.storage.list({ prefix: 'quiz:' });
-      for (const [k, q] of all) if ((q.assignedTo || []).includes(user.id)) await this.ctx.storage.put(k, { ...q, assignedTo: q.assignedTo.filter((x) => x !== user.id) });
+      const gone = new Set([user.id, String(user.email || '').toLowerCase()].filter(Boolean));
+      for (const [k, q] of all) if ((q.assignedTo || []).some((x) => gone.has(x))) await this.ctx.storage.put(k, { ...q, assignedTo: q.assignedTo.filter((x) => !gone.has(x)) });
       if (user.email) await this.ctx.storage.delete('uemail:' + user.email);
       await this.ctx.storage.delete('user:' + user.id);
       return json({ ok: true });
@@ -1285,10 +1373,9 @@ export class HubCore {
       if (!q || !this.canSee(q, me)) return json({ error: 'Quiz not found' }, 404);
       if (!this.canEdit(q, me)) return json({ error: 'Only the owner can share this quiz' }, 403);
       const b = await body();
-      const wanted = [...new Set((Array.isArray(b.hosts) ? b.hosts : []).map(normId).filter(Boolean))].filter((x) => x !== q.owner);
-      const valid = [];
-      for (const id of wanted) { const u = await this.getUser(id); if (u && u.role === 'host') valid.push(id); }
+      const valid = await this.cleanShares(b.shares || b.hosts, q.owner);
       await this.ctx.storage.put('quiz:' + q.id, { ...q, assignedTo: valid });
+      await this.tellShared(q.assignedTo, valid, { what: 'quiz', title: q.title, link: '/host', by: me });
       return json({ ok: true, assignedTo: valid });
     }
     // Groups: named lists of work emails. Any host can create, edit and use them.
@@ -1307,6 +1394,7 @@ export class HubCore {
       if (teamsUrl && teamsUrlProblem(teamsUrl)) return json({ error: 'Teams chat: ' + teamsUrlProblem(teamsUrl) }, 400);
       const gr = { id: crypto.randomUUID(), name, emails, teamsUrl, updatedAt: Date.now(), updatedBy: me.id };
       await this.ctx.storage.put('group:' + gr.id, gr);
+      this.groupIdx = null;
       return json({ ok: true, id: gr.id });
     }
     if ((mm = p.match(/^\/api\/groups\/([\w-]+)$/))) {
@@ -1322,12 +1410,36 @@ export class HubCore {
         const teamsUrl = b.teamsUrl === undefined ? gr.teamsUrl || '' : str(b.teamsUrl, 2000);
         if (teamsUrl && teamsUrlProblem(teamsUrl)) return json({ error: 'Teams chat: ' + teamsUrlProblem(teamsUrl) }, 400);
         await this.ctx.storage.put('group:' + gr.id, { ...gr, name, emails, teamsUrl, updatedAt: Date.now(), updatedBy: me.id });
+        this.groupIdx = null;
         return json({ ok: true });
       }
       if (m === 'DELETE') {
         await this.ctx.storage.delete('group:' + gr.id);
+        this.groupIdx = null;
         return json({ ok: true });
       }
+    }
+    // The share window: find people by name or email, and show who a share list names.
+    if (p === '/api/people' && m === 'GET') {
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+      const list = [...(await this.people()).values()].filter((x) => !q || x.email.includes(q) || x.name.toLowerCase().includes(q))
+        .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email)).slice(0, 30);
+      return json(list.map(({ id, ...x }) => x));
+    }
+    if (p === '/api/people/names' && m === 'GET') return json(await this.peopleNames());
+    if (p === '/api/people/resolve' && m === 'POST') {
+      const b = await body();
+      const all = await this.people();
+      const out = [];
+      for (const raw of (Array.isArray(b.keys) ? b.keys : []).slice(0, 300)) {
+        const k = String(raw || '').toLowerCase();
+        if (isGroupKey(k)) { const gr = await this.ctx.storage.get(k); out.push({ key: k, kind: 'group', name: gr ? gr.name : 'A deleted group', count: gr ? (gr.emails || []).length : 0, gone: !gr }); continue; }
+        let email = k;
+        if (!k.includes('@')) { const u = await this.getUser(k); email = u && u.email ? u.email.toLowerCase() : ''; if (!email) { out.push({ key: k, kind: 'person', email: '', name: (u && u.name) || k, role: u ? u.role : '' }); continue; } }
+        const x = all.get(email) || { email, name: '', role: '', until: 0 };
+        out.push({ key: k, kind: 'person', email, name: x.name, role: x.role, until: x.until });
+      }
+      return json(out);
     }
     // Tell people in Teams that a Quiz Battle, Knowledge Test or Self Assessment is open (src/notify.js).
     if (p === '/api/teams/status' && m === 'GET') return json({ personal: !!(this.env.TEAMS && (await this.env.TEAMS.playersSet())) });
@@ -1355,7 +1467,7 @@ export class HubCore {
         if (!t) return json({ error: 'Test not found' }, 404);
         const idx = (await this.ctx.storage.get('qb:banks:' + t.owner)) || { banks: [] };
         const bk = idx.banks.find((x) => x.id === (t.bankId || 'main'));
-        if (!(me.role === 'admin' || t.owner === me.id || (bk && (bk.assignedTo || []).includes(me.id)))) return json({ error: 'Test not found' }, 404);
+        if (!(me.role === 'admin' || t.owner === me.id || (bk && isShared(bk.assignedTo, me)))) return json({ error: 'Test not found' }, 404);
         if (t.closesAt && t.closesAt <= Date.now()) return json({ error: 'This test has closed.' }, 409);
         what = { kindLabel: 'Knowledge Test', title: t.title, code: t.code, link: `${base}/play?code=${t.code}`, minutes: t.totalMinutes || 0 };
         groupIds = t.groupIds || [];
@@ -1468,7 +1580,7 @@ export class HubCore {
       const SERIES = (id) => 'dash:series:' + id;
       // The admin manages series. A host can only view the series the admin has shared with them (list, page, data).
       const admin = me.role === 'admin';
-      const sharedWithMe = (x) => admin || (x.sharedWith || []).includes(me.id);
+      const sharedWithMe = (x) => admin || isShared(x.sharedWith, me);
       if (!admin) {
         const view = m === 'GET' && (p === '/api/dashboard/series' || /^\/api\/dashboard\/series\/[\w-]{36}(\/data|\/insights)?$/.test(p));
         if (!view) return forbidden();
@@ -1489,7 +1601,8 @@ export class HubCore {
         return json({ battles, self });
       }
       if (p === '/api/dashboard/series' && m === 'GET') {
-        const list = [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter(sharedWithMe);
+        // ?shared=1: only the series shared with this person (the My results page), even for the admin.
+        const list = [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter(url.searchParams.get('shared') === '1' ? (x) => isShared(x.sharedWith, me) : sharedWithMe);
         return json(list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((x) => ({ id: x.id, name: x.name, battles: x.battleIds.length, self: x.includeSelf ? x.selfQuizIds.length : 0, method: x.method, updatedAt: x.updatedAt, sharedWith: admin ? x.sharedWith || [] : undefined, battleIds: admin ? x.battleIds : undefined })));
       }
       const clean = (b, old = {}) => {
@@ -1562,8 +1675,15 @@ export class HubCore {
       if ((mm = p.match(/^\/api\/dashboard\/series\/([\w-]{36})(\/data)?$/))) {
         const x = await this.ctx.storage.get(SERIES(mm[1]));
         if (!x || !sharedWithMe(x)) return json({ error: 'Series not found' }, 404);
-        if (!mm[2] && m === 'GET') return json(x);
-        if (!mm[2] && m === 'PUT') { const next = clean(await body(), x); await this.ctx.storage.put(SERIES(x.id), next); return json(next); }
+        if (!mm[2] && m === 'GET') return json(admin ? x : { ...x, sharedWith: undefined });
+        if (!mm[2] && m === 'PUT') {
+          const b = await body();
+          const next = clean(b, x);
+          if (Array.isArray(b.sharedWith)) next.sharedWith = await this.cleanShares(b.sharedWith, null);
+          await this.ctx.storage.put(SERIES(x.id), next);
+          if (Array.isArray(b.sharedWith)) await this.tellShared(x.sharedWith, next.sharedWith, { what: 'dashboard', title: next.name, link: '/host?view=dashboard', by: me });
+          return json(next);
+        }
         if (!mm[2] && m === 'DELETE') { await this.ctx.storage.delete(SERIES(x.id)); return json({ ok: true }); }
         if (mm[2] && m === 'GET') {
           // Every event in the series, oldest first, and each person's result in each event. The page ranks them.
@@ -2267,9 +2387,9 @@ export class HubCore {
     };
   }
 
-  canSeeResult(r, me) { return !!me.id && (me.role === 'admin' || r.owner === me.id || r.host === me.id || (r.assignedTo || []).includes(me.id)); }
+  canSeeResult(r, me) { return !!me.id && (me.role === 'admin' || r.owner === me.id || r.host === me.id || isShared(r.assignedTo, me)); }
   canDeleteResult(r, me) { return me.role === 'admin' || r.owner === me.id || r.host === me.id; }
-  canSeePractice(r, me) { return !!me.id && (me.role === 'admin' || r.owner === me.id || (r.assignedTo || []).includes(me.id)); }
+  canSeePractice(r, me) { return !!me.id && (me.role === 'admin' || r.owner === me.id || isShared(r.assignedTo, me)); }
   canDeletePractice(r, me) { return me.role === 'admin' || r.owner === me.id; }
 
   // ------------------------------------------------ download a player's own report

@@ -74,8 +74,8 @@
       : 'Series the admin has shared with you. You can look, switch the ranking method, open the presentation view and download Excel; changes are not saved.';
     // Share a series with hosts (view only). Uses the same host picker as sharing quizzes.
     const share = (x, done) => ctx.assignDialog({ what: `"${x.name}"`, owner: null, current: x.sharedWith || [],
-      note: 'Ticked hosts see this series under Dashboard. They can view it, use the presentation view and download Excel, but cannot change it.',
-      save: (hosts) => api('PUT', `/api/dashboard/series/${x.id}`, { ...x, sharedWith: hosts }), done });
+      note: 'Anyone at the company you add can view this series: hosts under Dashboard, everyone else from My results. They can use the presentation view and download Excel, but cannot change it.', kind: 'view',
+      save: (shares) => api('PUT', `/api/dashboard/series/${x.id}`, { ...x, sharedWith: shares }), done });
     const toast = (e) => { if (e && e.message !== 'AUTH') QL.toast(e.message || String(e)); };
 
     async function list() {

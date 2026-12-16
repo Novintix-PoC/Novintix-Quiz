@@ -14,7 +14,42 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-0010 — current benchmark (built locally, not deployed)
+## 2026.12.16-1030 — current benchmark (built locally, not deployed)
+
+Sharing by Microsoft identity
+- **One 🤝 Share window everywhere,** for quizzes, question banks, Crossroads checks and Dashboard series. "Assign" is now called "Share" and shows how many people have it, for example "🤝 Share (3)".
+  - **Find people** by typing a name or work email. It searches everyone who has signed in, every account, and everyone in a group. Each person shows their name, email and a badge: Admin, Host, Host until <date>, L&D, or "Not a host yet".
+  - **Add by email:** you can type any company email, even for someone who has never signed in.
+  - **Add a whole Group.** The group counts as it is at the time: people added to it later get the share too, and people taken out lose it.
+  - **"Shared with"** lists everyone with ✕ to remove them.
+- **Shares are kept by work email** (and "group:<id>"), not by the old account ids. Anyone outside the company domain is refused.
+  - **Not a host yet:** a quiz, bank or Crossroads check shared with someone who is not a host works the moment the admin gives them access, with no need to share again.
+  - **Access ends:** it stops while their hosting access is over, and comes back if they get access again.
+- **Existing shares changed once, at start-up,** from account ids ("priya.r") to work emails, for quizzes, Crossroads checks, question banks and Dashboard series. An id with no email is kept and still works.
+- **Dashboards for anyone at Novintix:**
+  - The admin can share a series with any work email or group, including managers who do not host.
+  - **Where they find it:** on My results under "📈 Dashboards shared with you", and a Dashboard menu item on the host page.
+  - **What they can do:** view the rankings, use the presentation view, read the team insights and download Excel. They cannot change anything, see who else it is shared with, or use any host page.
+- **Teams message when something is shared with you:** "Priya R shared a quiz with you" (or a question bank, a Crossroads check, a Dashboard), with an Open button.
+  - **Who gets it:** only people newly added, including the people in a newly added group. Saving the same list again sends nothing.
+  - It needs the personal-messages workflow (Menu → Teams alerts, section 3). Without it, nothing is sent.
+- **Names instead of account ids:** quiz owners, hosts on results, Crossroads owners and decisions, and music "added by" show the person's name.
+- **Handing content to another host,** and removing a host, also clear their email from share lists.
+
+Checks
+- **New:** 26 checks for sharing. They cover:
+  - old ids becoming emails
+  - people search, names, and who may search
+  - what is kept and what is refused when saving
+  - a share working once someone is made a host
+  - group shares added and removed
+  - a shared host launching the quiz
+  - a dashboard viewed by a non-host who cannot change it
+  - Teams messages only to newly added people
+- **Earlier checks all pass again:** 31, 30, 13, 24, 8, 10 and 7.
+- **In a browser:** the share window (search, add by email, badges, group), My results with shared dashboards, and a non-host opening a series. No page errors.
+
+## 2026.12.16-0010 — built locally, not deployed (replaced by the build above before deploying)
 
 Brand colours, chosen answers, and a stylesheet fix
 - **"Send request" is in brand navy now (it was black).** So is "Add host" in Manage hosts. In dark mode both are brand orange, like every main button.
