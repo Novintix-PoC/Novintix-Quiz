@@ -14,7 +14,19 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-1530 — current benchmark (built locally, not deployed)
+## 2026.12.16-1600 — current benchmark (built locally, not deployed)
+
+The one-time clean-up is done
+- **"Delete old data of retired features" is removed** from Menu → Backup, with its server routes. The admin deleted that data on 16 Dec 2026 with build 2026.12.16-1530.
+- **Backup page wording:** it now describes only what is there: the full backup, a readable Excel of Quiz Battle, Knowledge Test and Self Assessment results, and pictures and music.
+- **Nothing else changed.**
+
+Checks
+- **New:** 3 checks (the delete routes are gone; the backups still download).
+- **All other checks pass again:** 31, 28, 13, 24, 26, 14, 10, 28, 8, 14 and 5.
+- **In a browser:** the Backup page shows the three downloads only, with no page errors.
+
+## 2026.12.16-1530 — deployed (the old Crossroads, Panel, Courses and Team insights data was deleted with it)
 
 Delete the old data of retired features for good
 - **Menu → Backup** has a new last section, **"🧹 Delete old data of retired features"**.

@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.16-1530",
-  "built": "16 Dec 2026, 3:30 pm IST",
-  "summary": "Delete the old data of retired features for good (Menu → Backup)"
+  "version": "2026.12.16-1600",
+  "built": "16 Dec 2026, 4:00 pm IST",
+  "summary": "Old retired data deleted: the one-time delete section removed from Backup"
 }

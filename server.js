@@ -29,7 +29,6 @@ import { createMyResults } from './src/my-results.js';
 import { createNotifier } from './src/notify.js';
 import { createAliases } from './src/aliases.js';
 import { readable as backupSheets, zipFiles } from './src/backup.js';
-import { retiredCounts, deleteRetired } from './src/retired.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -166,20 +165,6 @@ async function start() {
   app.get('/api/admin/backup/files', adminOnly, async (_req, res) => {
     try { await zipFiles(UPLOAD_DIR, res, `quiz-live-pictures-and-music-${new Date().toISOString().slice(0, 10)}.zip`); }
     catch (e) { console.error('[backup files]', e); if (!res.headersSent) res.status(500).json({ error: 'Could not pack the files.' }); else res.end(); }
-  });
-
-  // The retired features' data (admin): how much there is, and deleting it for good. The admin must type DELETE.
-  app.get('/api/admin/retired', adminOnly, async (_req, res) => res.json(await retiredCounts(store)));
-  app.post('/api/admin/retired/delete', adminOnly, jsonBody, async (req, res) => {
-    if (!req.body || req.body.confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm.' });
-    try {
-      const me = await whoIs(req);
-      const n = await deleteRetired(store);
-      await store.put('log:retired-deleted:' + Date.now(), { at: Date.now(), by: me && me.email, records: n });
-      myResults.forget();
-      console.log(`[Retired] ${n} records of retired features deleted by ${me && me.email}`);
-      res.json({ ok: true, deleted: n });
-    } catch (e) { console.error('[retired]', e); res.status(500).json({ error: 'Could not delete everything. Try again.' }); }
   });
 
   // Teams alerts (admin): the channel's workflow address, which events, a test message and the recent log.

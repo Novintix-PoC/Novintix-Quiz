@@ -1598,7 +1598,7 @@ let shuffleDraft = null;
   window.QLTeamsDialog = teamsDialog;
 
   // Admin only: download everything to keep on your own drive. The full backup holds every record and can restore the
-  // site; the Excel file is the readable version (results, and all Crossroads and Courses data); the .zip holds the
+  // site; the Excel file is the readable version (results); the .zip holds the
   // uploaded pictures and music.
   function showBackup() {
     app.classList.remove('live-mode');
@@ -1620,34 +1620,15 @@ let shuffleDraft = null;
       const btn = h('button', { class: 'primary', onclick: (e) => run(e.currentTarget) }, label);
       return h('div', { class: 'card stack' }, h('h3', { style: 'margin:0' }, `${icon} ${title}`), h('p', { class: 'muted small', style: 'margin:0' }, text), h('div', null, btn));
     };
-    const retiredBox = h('div', { class: 'card stack rt-box' }, h('p', { class: 'muted small', style: 'margin:0' }, 'Checking old data…'));
     mount(app,
       pageHead({ current: 'backup', title: 'Backup', sub: 'Download everything to keep on your own drive. Do this before big changes, and now and then. Keep the files somewhere safe: they hold people\'s names, emails and results.' }),
       h('div', { class: 'narrow stack' },
-        card('🗄', 'Full backup', 'Every record: quizzes, results, tests, Self Assessments, groups, hosts, settings, and the old Crossroads and Courses data. One file that can restore the site. Not meant for reading.', '⬇ Download full backup (.ndjson)',
+        card('🗄', 'Full backup', 'Every record: quizzes, results, tests, Self Assessments, groups, hosts, dashboards and settings. One file that can restore the site. Not meant for reading.', '⬇ Download full backup (.ndjson)',
           (b) => busy(b, 'Preparing…', () => fetchFile('/api/admin/export', `quiz-live-export-${day}.ndjson`))),
-        card('📊', 'Readable Excel', 'Quiz Battle results, Knowledge Test and Self Assessment results, and every Crossroads and Courses record, one sheet each. For reading and keeping.', '⬇ Download Excel (.xlsx)',
+        card('📊', 'Readable Excel', 'Quiz Battle results, and Knowledge Test and Self Assessment results, one sheet each. For reading and keeping.', '⬇ Download Excel (.xlsx)',
           (b) => busy(b, 'Preparing…', async () => { const sheets = await api('GET', '/api/admin/backup/sheets'); const X = await QL.need('QXlsx', '/xlsx-io.js'); X.saveFile(X.workbook(sheets), `quiz-live-readable-${day}.xlsx`); })),
         card('🖼', 'Pictures and music', 'Every picture used in quizzes and every music file, as one .zip.', '⬇ Download pictures and music (.zip)',
-          (b) => busy(b, 'Packing…', () => fetchFile('/api/admin/backup/files', `quiz-live-pictures-and-music-${day}.zip`))),
-        retiredBox));
-    // Delete the retired features' data for good (after downloading the backups above).
-    api('GET', '/api/admin/retired').then((r) => {
-      if (!r.total) { retiredBox.replaceChildren(h('h3', { style: 'margin:0' }, '🧹 Old data of retired features'), h('p', { class: 'muted small', style: 'margin:0' }, 'None left: nothing from Crossroads, Panel, Courses or Team insights is stored.')); return; }
-      const word = h('input', { type: 'text', placeholder: 'Type DELETE', autocomplete: 'off', 'aria-label': 'Type DELETE to confirm', style: 'max-width:200px' });
-      const msg = h('p', { class: 'err small', role: 'alert', style: 'margin:0' });
-      const go = h('button', { class: 'danger', disabled: true, onclick: async () => {
-        go.disabled = true; go.textContent = 'Deleting…'; msg.textContent = '';
-        try { const x = await api('POST', '/api/admin/retired/delete', { confirm: word.value.trim() }); QL.toast(`Deleted ${x.deleted} old records`); showBackup(); }
-        catch (ex) { if (ex.message !== 'AUTH') msg.textContent = ex.message; go.disabled = false; go.textContent = 'Delete for good'; }
-      } }, 'Delete for good');
-      word.addEventListener('input', () => { go.disabled = word.value.trim() !== 'DELETE'; });
-      retiredBox.replaceChildren(
-        h('h3', { style: 'margin:0' }, '🧹 Delete old data of retired features'),
-        h('p', { class: 'small', style: 'margin:0' }, 'These features were removed from the site, but their records are still stored. Deleting them removes people\'s names, emails and answers that are no longer needed. This cannot be undone: download the Full backup and the Readable Excel above first.'),
-        h('ul', { class: 'small', style: 'margin:0;padding-left:20px' }, ...r.groups.filter((g) => g.count).map((g) => h('li', null, `${g.label}: ${g.count} ${g.count === 1 ? 'record' : 'records'}`))),
-        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, word, go), msg);
-    }).catch(() => { retiredBox.replaceChildren(h('p', { class: 'muted small', style: 'margin:0' }, 'Could not check the old data.')); });
+          (b) => busy(b, 'Packing…', () => fetchFile('/api/admin/backup/files', `quiz-live-pictures-and-music-${day}.zip`)))));
   }
 
   // Admin only: link names that players typed before Microsoft sign-in to the people they are, so My results and every
