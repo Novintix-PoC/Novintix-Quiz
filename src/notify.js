@@ -11,6 +11,7 @@ const KEY = 'notify:teams';
 export const EVENTS = {
   hostreq: 'New host requests (and requests for more hosting time)',
   retake: 'Retake requests (Knowledge Tests and Self Assessments)',
+  health: 'System warnings (storage over 80%, database not answering, many errors)',
 };
 const HOSTS = ['.logic.azure.com', '.powerplatform.com', '.powerautomate.com', '.api.powerplatform.com', '.webhook.office.com'];
 
@@ -29,7 +30,8 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
   const local = (u) => /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(u);
   let learned = '';
   const site = () => (configured && !local(configured) ? configured : learned || configured);
-  const get = async () => ({ url: '', on: { hostreq: true, retake: true }, log: [], ...((await store.get(KEY)) || {}) });
+  // New kinds of alert are on unless the admin turned them off (settings saved before a kind existed do not name it).
+  const get = async () => { const v = (await store.get(KEY)) || {}; return { url: '', log: [], ...v, on: { hostreq: true, retake: true, health: true, ...(v.on || {}) } }; };
 
   function card(title, facts, link, linkText) {
     const body = [
@@ -137,9 +139,13 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     return res;
   }
 
+  // A warning from System status (src/status.js), to the admin's channel.
+  async function health(title, facts = []) { return send('health', `⚠️ ${title}`, [...facts, ['Checked', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST']], '/host?view=status', 'Open System status'); }
+
   return {
     after,
     announce,
+    health,
     sharedWith,
     site,
     seen(origin) { if (origin && !local(origin) && /^https?:\/\//.test(origin)) learned = origin.replace(/\/+$/, ''); },

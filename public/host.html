@@ -286,6 +286,26 @@
     .gx-teams summary { cursor: pointer; font-weight: 600; }
     .gx-dept { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
     .gx-dept select { max-width: 420px; }
+    /* System status */
+    .st-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+    .st-tile { display: grid; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); border-left: 6px solid var(--line); }
+    .st-tile.good { border-left-color: var(--good); } .st-tile.warn { border-left-color: var(--warn); } .st-tile.bad { border-left-color: var(--bad); } .st-tile.unknown { border-left-color: var(--line-strong); }
+    .st-tile .st-l { font-size: .8rem; color: var(--muted); font-weight: 600; }
+    .st-tile b { font-size: 1.35rem; font-family: var(--font-head); }
+    .st-tile small { color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+    .st-bar { height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+    .st-bar i { display: block; height: 100%; background: var(--good); border-radius: 99px; }
+    .st-bar i.warn { background: var(--warn); } .st-bar i.bad { background: var(--bad); }
+    .st-chart-wrap { overflow-x: auto; }
+    .st-chart { width: 100%; max-width: 760px; height: auto; }
+    .st-chart .ax { stroke: var(--line-strong); }
+    .st-chart .lb { fill: var(--muted); font-size: 11px; }
+    .st-chart path { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+    .st-chart .l1, .st-key.l1 { stroke: var(--brand-navy); background: var(--brand-navy); }
+    .st-chart .l2, .st-key.l2 { stroke: var(--brand-orange); background: var(--brand-orange); }
+    :root[data-theme="dark"] .st-chart .l1, :root[data-theme="dark"] .st-key.l1 { stroke: #9CC7E0; background: #9CC7E0; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .st-chart .l1, :root:not([data-theme="light"]) .st-key.l1 { stroke: #9CC7E0; background: #9CC7E0; } }
+    .st-key { display: inline-block; width: 14px; height: 4px; border-radius: 2px; vertical-align: middle; }
     /* The share window */
     .sh-box { max-width: 560px; }
     .sh-list, .sh-found { display: grid; gap: 6px; max-height: 34vh; overflow: auto; }

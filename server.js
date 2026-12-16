@@ -28,11 +28,13 @@ import { moveAccounts } from './src/accounts.js';
 import { createMyResults } from './src/my-results.js';
 import { createNotifier } from './src/notify.js';
 import { readable as backupSheets, zipFiles } from './src/backup.js';
+import { createStatus } from './src/status.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.resolve(__dirname, process.env.UPLOAD_DIR || './uploads');
 const IS_PROD = process.env.NODE_ENV === 'production';
+const VERSION_TEXT = (() => { try { return JSON.parse(fs.readFileSync(new URL('./public/version.json', import.meta.url), 'utf8')).version || ''; } catch { return ''; } })();
 const TEST_SIGNIN = !IS_PROD && process.env.TEST_SIGNIN === '1';
 // Players sign in with Microsoft before joining (on whenever Microsoft sign-in is set up; PLAYER_SIGNIN=0 turns it off).
 const PLAYER_SIGNIN = (entraConfigured() || TEST_SIGNIN) && process.env.PLAYER_SIGNIN !== '0';
@@ -153,6 +155,14 @@ async function start() {
     try { await zipFiles(UPLOAD_DIR, res, `quiz-live-pictures-and-music-${new Date().toISOString().slice(0, 10)}.zip`); }
     catch (e) { console.error('[backup files]', e); if (!res.headersSent) res.status(500).json({ error: 'Could not pack the files.' }); else res.end(); }
   });
+
+  // System status (admin): health, storage and its trend, and warnings to Teams (src/status.js).
+  const status = createStatus({ db, store, uploadDir: UPLOAD_DIR, hub, wss, notifier, version: VERSION_TEXT });
+  status.start();
+  app.get('/api/admin/status', adminOnly, async (_req, res) => { try { res.json({ ...(await status.report()), trend: await status.trend() }); } catch (e) { console.error('[status]', e); res.status(500).json({ error: 'Could not read the status.' }); } });
+  // Take a snapshot now (it also checks the warnings), instead of waiting for the hourly one.
+  app.post('/api/admin/status/snapshot', adminOnly, async (_req, res) => { await status.snapshot(); res.json({ ok: true }); });
+  app.put('/api/admin/status/settings', adminOnly, jsonBody, async (req, res) => { const r = await status.saveSettings(req.body || {}); res.status(r.error ? 400 : 200).json(r); });
 
   // Teams alerts (admin): the channel's workflow address, which events, a test message and the recent log.
   app.get('/api/admin/notify', adminOnly, async (_req, res) => res.json(await notifier.settings()));

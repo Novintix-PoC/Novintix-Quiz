@@ -178,6 +178,7 @@ let shuffleDraft = null;
       admin ? menuItem(current, 'hostreq', 'Host requests', '🙋', showHostRequests) : null,
       admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
       admin ? menuItem(current, 'backup', 'Backup', '💾', showBackup) : null,
+      admin ? menuItem(current, 'status', 'System status', '🩺', showStatus) : null,
       admin ? menuItem(current, 'notify', 'Teams alerts', '🔔', showNotify) : null,
       h('div', { class: 'menu-sec' }, 'Account'),
       // Only for hosts whose access is for a time (to ask for more time). The admin and hosts with full access do not need it.
@@ -1595,6 +1596,80 @@ let shuffleDraft = null;
     paint();
   }
   window.QLTeamsDialog = teamsDialog;
+
+  // Admin only: System status. Is the site healthy, and how much storage does it use (database and the App Service
+  // disk), with the trend over the last 90 days. The limits are set here (the Atlas tier and the App Service plan).
+  async function showStatus() {
+    app.classList.remove('live-mode');
+    if (!me || me.role !== 'admin') return showHome();
+    mount(app, pageHead({ current: 'status', title: 'System status', sub: 'Checking…' }));
+    let r;
+    try { r = await api('GET', '/api/admin/status'); } catch (ex) { if (ex.message !== 'AUTH') mount(app, pageHead({ current: 'status', title: 'System status', sub: '' }), h('p', { class: 'err' }, ex.message)); return; }
+    const MB = 1048576;
+    const size = (b) => (b == null ? '—' : b >= 1073741824 ? `${(b / 1073741824).toFixed(2)} GB` : b >= MB ? `${(b / MB).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+    const ago = (s) => { const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60); return d ? `${d} d ${hh} h` : hh ? `${hh} h ${mm} min` : `${mm} min`; };
+    const tile = (t) => h('div', { class: `st-tile ${t.state}` }, h('span', { class: 'st-l' }, t.label), h('b', null, t.value), h('small', null, t.key === 'site' ? `up ${ago(r.server.upSeconds)}` : t.note));
+    const bar = (pct) => h('div', { class: 'st-bar', role: 'img', 'aria-label': pct == null ? 'No limit set' : `${pct}% used` }, h('i', { style: `width:${Math.min(100, pct || 0)}%`, class: pct >= 90 ? 'bad' : pct >= 80 ? 'warn' : '' }));
+    const table = (head, rows) => h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, head.some(Boolean) ? h('thead', null, h('tr', null, ...head.map((x, i) => h('th', { style: i ? 'text-align:right' : '' }, x)))) : null,
+      h('tbody', null, ...rows.map((row) => h('tr', null, ...row.map((x, i) => h('td', { style: i ? 'text-align:right' : '' }, x)))))));
+    // Trend: database and files, MB, one point an hour (90 days kept).
+    const trendChart = () => {
+      const pts = r.trend || [];
+      if (pts.length < 2) return h('p', { class: 'muted small', style: 'margin:0' }, 'The trend starts filling in now: one point every hour, kept for 90 days.');
+      const W = 640, H = 180, P = 34;
+      const t0 = pts[0].at, t1 = pts[pts.length - 1].at || t0 + 1;
+      const max = Math.max(1, ...pts.map((p) => Math.max(p.dbMB || 0, p.filesMB || 0))) * 1.15;
+      const x = (t) => P + ((t - t0) / Math.max(1, t1 - t0)) * (W - P - 10), y = (v) => H - 22 - (v / max) * (H - 40);
+      const line = (k) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.at).toFixed(1)},${y(p[k] || 0).toFixed(1)}`).join(' ');
+      const day = (t) => new Date(t).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+      const svg = `<svg viewBox="0 0 ${W} ${H}" class="st-chart" role="img" aria-label="Storage over time">
+        <line x1="${P}" y1="${H - 22}" x2="${W - 10}" y2="${H - 22}" class="ax"/><text x="${P - 4}" y="${y(max / 1.15) + 4}" text-anchor="end" class="lb">${(max / 1.15).toFixed(1)} MB</text><text x="${P - 4}" y="${H - 18}" text-anchor="end" class="lb">0</text>
+        <text x="${P}" y="${H - 4}" class="lb">${day(t0)}</text><text x="${W - 10}" y="${H - 4}" text-anchor="end" class="lb">${day(t1)}</text>
+        <path d="${line('dbMB')}" class="l1"/><path d="${line('filesMB')}" class="l2"/></svg>`;
+      const box = h('div', { class: 'st-chart-wrap' }); box.innerHTML = svg;
+      return h('div', { class: 'stack', style: 'gap:6px' }, box, h('p', { class: 'small', style: 'margin:0' }, h('span', { class: 'st-key l1' }), ' Database  ', h('span', { class: 'st-key l2' }), ' Pictures and music'));
+    };
+    const set = r.settings;
+    const dbIn = h('input', { type: 'number', min: 0, step: 1, value: set.dbLimitMB || '', placeholder: 'e.g. 512', style: 'max-width:140px' });
+    const preset = h('select', { 'aria-label': 'MongoDB Atlas tier', onchange: (e) => { if (e.target.value) dbIn.value = e.target.value; } },
+      h('option', { value: '' }, 'Atlas tier…'), ...[['512', 'M0 (free) · 512 MB'], ['2048', 'M2 · 2 GB'], ['5120', 'M5 · 5 GB'], ['10240', 'M10 · 10 GB'], ['20480', 'M20 · 20 GB']].map(([v, l]) => h('option', { value: v }, l)));
+    const diskIn = h('input', { type: 'number', min: 1, step: 1, value: set.diskLimitMB, style: 'max-width:140px' });
+    const memIn = h('input', { type: 'number', min: 128, step: 1, value: set.memLimitMB, style: 'max-width:140px' });
+    const err = h('p', { class: 'err', style: 'margin:0' });
+    const d = r.database || {};
+    mount(app,
+      pageHead({ current: 'status', title: 'System status', sub: `Checked ${QL.fmtIST(r.at)} · build ${r.server.version || '—'}`, actions: [h('button', { onclick: showStatus }, '↻ Refresh')] }),
+      h('div', { class: 'stack' },
+        h('div', { class: 'st-tiles' }, ...r.tiles.map(tile)),
+        h('div', { class: 'card stack' },
+          h('h3', { style: 'margin:0' }, '🗄 Database (MongoDB Atlas)'),
+          h('p', { style: 'margin:0' }, h('b', null, size(d.usedBytes)), set.dbLimitMB ? ` of ${set.dbLimitMB} MB (${r.pct.db}%)` : ' used · set the limit below to see the %', h('span', { class: 'muted small' }, ` · data ${size(d.dataBytes)}, indexes ${size(d.indexBytes)}`)),
+          bar(r.pct.db),
+          d.error ? h('p', { class: 'err' }, d.error) : table(['What', 'Records', 'Size'], (d.kinds || []).slice(0, 14).map((k) => [k.label, String(k.count), size(k.bytes)])
+            .concat((d.collections || []).filter((c) => c.name !== 'kv_store').map((c) => [c.name.replace(/^[a-z]/, (m) => m.toUpperCase()) + ' (collection)', String(c.count), size(c.bytes)])))),
+        h('div', { class: 'card stack' },
+          h('h3', { style: 'margin:0' }, '🖼 Pictures and music (App Service disk)'),
+          h('p', { style: 'margin:0' }, h('b', null, size(r.files.usedBytes)), set.diskLimitMB ? ` of ${(set.diskLimitMB / 1024).toFixed(1)} GB (${r.pct.disk}%)` : '',
+            h('span', { class: 'muted small' }, ` · pictures ${size(r.files.pictures.bytes)} (${r.files.pictures.files} files), music ${size(r.files.music.bytes)} (${r.files.music.files} files)${r.files.freeBytes != null ? ` · the disk reports ${size(r.files.freeBytes)} free` : ''}`)),
+          bar(r.pct.disk)),
+        h('div', { class: 'card stack' }, h('h3', { style: 'margin:0' }, '📈 Storage over time'), trendChart()),
+        h('div', { class: 'card stack' },
+          h('h3', { style: 'margin:0' }, '🖥 Server'),
+          table(['', ''], [
+            ['Up for', ago(r.server.upSeconds)], ['Memory', `${size(r.server.rssBytes)} of ${set.memLimitMB} MB (${r.pct.mem}%)`],
+            ['Processor load (1 min)', `${r.server.load.toFixed(2)} on ${r.server.cpus} ${r.server.cpus === 1 ? 'core' : 'cores'}`],
+            ['Live games / players / connections', `${r.server.games} / ${r.server.players} / ${r.server.connections}`],
+            ['Database response', r.ping.ok ? `${r.ping.ms} ms` : 'not answering'], ['Errors in the last hour', String(r.server.errorsLastHour)], ['Node.js', r.server.node]])),
+        h('form', { class: 'card stack', onsubmit: async (e) => { e.preventDefault(); err.textContent = '';
+            try { await api('PUT', '/api/admin/status/settings', { dbLimitMB: dbIn.value === '' ? 0 : Number(dbIn.value), diskLimitMB: Number(diskIn.value), memLimitMB: Number(memIn.value) }); QL.toast('Saved'); showStatus(); }
+            catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; } } },
+          h('h3', { style: 'margin:0' }, '⚙ Limits'),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'For the percentages and the warnings. Ask IT for the MongoDB Atlas tier. Basic B1 gives 10 GB of disk (10240 MB) and 1.75 GB of memory (1792 MB).'),
+          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:end' }, h('div', null, h('label', null, 'Database limit (MB)'), h('div', { class: 'row', style: 'gap:6px' }, dbIn, preset))),
+          h('div', { class: 'row', style: 'gap:16px;flex-wrap:wrap' }, h('div', null, h('label', null, 'File storage limit (MB)'), diskIn), h('div', null, h('label', null, 'Memory (MB)'), memIn)),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'Warnings go to your Teams alerts channel when storage passes 80%, the database stops answering, or there are more than 20 errors in an hour; each at most once a day. Turn them on or off in Menu → Teams alerts ("System warnings").'),
+          err, h('div', null, h('button', { class: 'primary', type: 'submit' }, 'Save limits')))));
+  }
 
   // Admin only: download everything to keep on your own drive. The full backup holds every record and can restore the
   // site; the Excel file is the readable version (results); the .zip holds the
@@ -3564,6 +3639,6 @@ let shuffleDraft = null;
     if (wantsRequest()) { if (token) showMyRequests('new'); else getHostReq().pubPage(); return; }
     // Names for account ids and emails (owners, hosts), so pages show "Priya R" and not "priya.r".
     if (token) { try { const n = await Promise.race([api('GET', '/api/people/names'), new Promise((r) => setTimeout(() => r(null), 2500))]); if (n) QL.names = n; } catch {} }
-    if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
+    if (token && param('view') === 'status') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showStatus(); })(); else if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
   })();
 })();

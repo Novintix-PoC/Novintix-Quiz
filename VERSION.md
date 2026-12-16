@@ -14,7 +14,51 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16.1413 — current benchmark (built locally, not deployed)
+## 2026.12.16.1425 — current benchmark (built locally, not deployed)
+
+System status (admin)
+- **New: Menu → System status (🩺).** It shows whether the site is healthy and how much storage it uses. Refresh reads it again.
+  - **Tiles:** green, amber or red for:
+    - the site (up, and for how long)
+    - the database (answering, in ms)
+    - database storage and pictures and music (% of the limit)
+    - memory (% of the plan's)
+    - errors in the last hour
+    - live games, players and connections
+  - **Database (MongoDB Atlas):**
+    - **Size used** (data plus indexes) against the limit, with a bar.
+    - **A table by kind of record**, such as accounts, sessions, people, question banks and logs, with records and size.
+    - **Each collection** (quizzes, results, attempts and so on).
+  - **Pictures and music (App Service disk):** size and number of files of each, against the limit, and the disk's free space where the disk reports it.
+  - **Storage over time:** a chart of database and file storage. A point is kept every hour for 90 days (status:snap:...).
+  - **Server:**
+    - up time, and memory against the plan
+    - processor load and cores
+    - live games, players and connections
+    - database response, errors in the last hour, and the Node.js version
+  - **Limits:** the database limit (an Atlas tier list: M0 512 MB, M2, M5, M10, M20, or any number), file storage (default 10240 MB for B1) and memory (default 1792 MB for B1).
+- **Teams warnings:**
+  - **When:** storage passes 80%, the database stops answering, or there are more than 20 errors in an hour.
+  - **Where:** the admin's Teams alerts channel, with an "Open System status" button, at most once a day for each problem.
+  - **Switch:** a new switch in Menu → Teams alerts, "System warnings", on by default (also for settings saved before it existed).
+- **Not shown:** Azure's own figures (plan-wide CPU, requests, billing) need IT to give the app a Reader role. They are not shown.
+
+Checks
+- **New:** 13 checks. They cover:
+  - admin only
+  - the tiles
+  - database size, kinds and collections
+  - pictures and music
+  - no % until a limit is set
+  - limits checked and saved
+  - the % shown
+  - a Teams warning when the database passes 80%, and not sent twice in a day
+  - the trend snapshot
+  - a red tile
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 8, 14 and 5.
+- **In a browser:** the page as admin, with no page errors.
+
+## 2026.12.16.1413 — deployed
 
 Correct build time, a new number format, and a fix to the deploy file
 - **Build numbers now use the format YYYY.MM.DD.HHMM** (this one: 2026.12.16.1413), taken from the clock in IST when the build is packaged.
