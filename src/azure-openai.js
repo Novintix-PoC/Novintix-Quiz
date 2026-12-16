@@ -5,7 +5,7 @@
  *   big (Team / Crossroads insights) → AZURE_OPENAI_DEPLOYMENT_BIG, small (personal feedback) → AZURE_OPENAI_DEPLOYMENT_SMALL.
  * Auth: AZURE_OPENAI_API_KEY for now (managed identity in phase 2).
  */
-import { MODELS } from './insights.js';
+import { MODELS } from './ai.js';
 
 export function createAzureAI(env) {
   const endpoint = String(env.AZURE_OPENAI_ENDPOINT || '').replace(/\/$/, '');

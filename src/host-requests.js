@@ -14,7 +14,7 @@
  *
  * Storage: hostreq:<id> (requests), user:<id>.access = { from, until, requestId, ended }, user:<id>.handover = [items]
  */
-export const HOST_REQUEST_TYPES = { live: 'Live quiz (Quiz Battle)', self: 'Self Assessment', test: 'Knowledge Test', crossroads: 'Crossroads check', other: 'Not sure yet' };
+export const HOST_REQUEST_TYPES = { live: 'Live quiz (Quiz Battle)', self: 'Self Assessment', test: 'Knowledge Test', crossroads: 'Crossroads check (retired)', other: 'Not sure yet' };
 export const HOST_REQUEST_HELP = { questions: 'Writing the questions', setup: 'Setting it up', running: 'Running it live', results: 'Results and reports' };
 const OPEN = ['pending', 'info'];
 const MAX_WINDOW = 180 * 24 * 3600e3; // at most about six months of access at a time

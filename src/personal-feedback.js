@@ -5,7 +5,7 @@
  * Sent to the model: the quiz title, the questions, the person's answers, the correct answers and the explanations.
  * Not sent: the person's name or email.
  */
-import { runAI, MODELS } from './insights.js';
+import { runAI, MODELS } from './ai.js';
 
 export function createPersonalFeedback({ str }) {
   const cut = (t, n = 220) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };

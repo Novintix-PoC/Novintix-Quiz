@@ -221,7 +221,6 @@
   }
 
   function leaderboardView(final) {
-    if (st.race && st.race.on) return window.QLRace.raceView(st, final);
     const top = st.top || [];
     if (!final) {
       const ten = top.slice(0, 10);
@@ -263,8 +262,7 @@
     const phase = st.state === 'question' ? (QL.now() < st.readyUntil ? 'ready' : 'q') + (st.paused ? 'p' : '') : st.state;
     // In the lobby the names are shown by the chips (updated in tick), so joins must not re-mount the card.
     const topSig = st.state === 'lobby' ? '' : (st.top || []).map((p) => `${p.id}:${p.score}`).join(',');
-    const raceSig = st.race && st.race.on ? 'race:' + st.race.theme : 'podium';
-    const key = [phase, st.qIndex, (st.history || []).length, topSig, raceSig, st.clock ? st.clock.ms : 0, !!st.endedByTime].join('|');
+    const key = [phase, st.qIndex, (st.history || []).length, topSig, st.clock ? st.clock.ms : 0, !!st.endedByTime].join('|');
     if (force || key !== screenKey) {
       screenKey = key;
       let main;

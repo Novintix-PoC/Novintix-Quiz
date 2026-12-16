@@ -183,6 +183,7 @@
       // While the player is away from the window, nothing is put on the page; it is drawn when they come back.
       if (window.QLGuard && QLGuard.away) { QLGuard.deferred = render; return; }
       clearInterval(timer);
+      document.body.classList.toggle('in-game', !state.done); // no moving background while answering
       if (state.done && course) {
         plain();
         store.del(attKey());

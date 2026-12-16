@@ -6,13 +6,11 @@
   const entryCode = (QL.param('code') || '').trim();
   // 10 characters: a question-bank test (CODE). 8 characters: a self assessment quiz (lowercase link code).
   // Both are self-paced: the attempt runs in qbank-play.js, and the waiting lobby is this page's own lobby (QLSoloLobby below).
-  // 7 characters: a contest (contest-play.js draws all its screens).
-  // ?ld=<32 characters>: a try of an L&D course's module quiz or final test (the person is already known).
-  const ldKey = (QL.param('ld') || '').trim().toLowerCase();
-  const soloEntry = /^[a-f0-9]{32}$/.test(ldKey) ? { key: ldKey, mode: 'course' }
+  // (7-character Crossroads codes and ?ld= course links belong to features that were retired: they get a short note.)
+  const retired = QL.param('ld') ? 'Courses are no longer run on this site.' : entryCode.length === 7 ? 'Crossroads checks are no longer run on this site.' : '';
+  const soloEntry = retired ? null
     : entryCode.length === 10 ? { key: entryCode.toUpperCase(), mode: 'test' }
-    : entryCode.length === 8 ? { key: entryCode.toLowerCase(), mode: 'self' }
-    : entryCode.length === 7 ? { key: entryCode.toUpperCase(), mode: 'contest' } : null;
+    : entryCode.length === 8 ? { key: entryCode.toLowerCase(), mode: 'self' } : null;
   const socket = io({ autoConnect: false });
 
   // The code comes from ?code=. Older pretty links (/<quiz-title>/<CODE>) still open: the Worker turns them into ?code=.
@@ -575,23 +573,16 @@
   function leaderboard(final) {
     const myId = you && you.id;
     const mainEl = document.querySelector('main.play');
-    if (mainEl) mainEl.classList.toggle('wide', !!(st.race && st.race.on)); // the race track and scores need room
     return h('div', { class: 'stack' },
       final && you ? h('div', { class: 'card hero' },
         h('div', { class: 'emoji' }, you.rank === 1 ? '🏆' : you.rank <= 3 ? '🥇' : '🎊'),
         h('h2', null, `You finished #${you.rank} of ${you.of}`),
         h('div', { class: 'pts' }, `${QL.fmtNum(you.score)} points`)) : null,
-      st.race && st.race.on && window.QLRace ? h('div', { class: 'race-2col' },
-        window.QLRace.raceView(st, final),
-        h('div', { class: 'card race-scores' },
-          h('h2', null, final ? 'Final scores' : 'Scores'),
-          h('ol', { class: 'lb' }, (st.top || []).slice(0, 10).map((p) =>
-            h('li', { class: p.id === myId ? 'me' : '' }, h('span', { class: 'rk', 'data-r': p.rank }, p.rank), h('span', { class: 'nm' }, p.name), h('span', { class: 'sc' }, QL.fmtNum(p.score))))))) : h('div', { class: 'card' },
+      h('div', { class: 'card' },
         h('h2', null, final ? 'Final standings' : 'Leaderboard'),
         h('ol', { class: 'lb' }, (st.top || []).slice(0, final ? 10 : 5).map((p) =>
           h('li', { class: p.id === myId ? 'me' : '' }, h('span', { class: 'rk', 'data-r': p.rank }, p.rank), h('span', { class: 'nm' }, p.name), h('span', { class: 'sc' }, QL.fmtNum(p.score))))),
-        !st.race?.on && !final && you && you.rank > 5 ? h('p', { class: 'muted center' }, `You're #${you.rank} with ${QL.fmtNum(you.score)} points`) : null),
-      st.race && st.race.on && !final && you && you.rank > 0 ? h('p', { class: 'muted center' }, `You're #${you.rank} with ${QL.fmtNum(you.score)} points`) : null,
+        !final && you && you.rank > 5 ? h('p', { class: 'muted center' }, `You're #${you.rank} with ${QL.fmtNum(you.score)} points`) : null),
       final && you ? h('div', { class: 'card center stack' },
         h('h3', { style: 'margin:0' }, 'Your report'),
         h('p', { class: 'muted small', style: 'margin:0' }, 'Your answers, the correct answers and your points. Open it and choose Save as PDF.'),
@@ -739,10 +730,12 @@
     if (soloEntry) return; // a self-paced quiz or test draws its own screens (qbank-play.js)
     const ph = joined ? phase() : 'join';
     document.body.classList.toggle('nocopy', NOCOPY_PHASES.includes(ph));
+    // During the game the moving background shapes are switched off: smoother on phones, longer battery.
+    document.body.classList.toggle('in-game', !['join', 'lobby', 'ended'].includes(ph));
     if (document.body.classList.contains('nocopy') && !guard.away && sidePanelOpen()) guard.leave('panel');
     if (guard.away) return; // the question stays off the page until the player comes back
     const lastSig = you && you.last ? `${you.last.qIndex}:${you.last.correct}:${you.rank}` : '';
-    const key = [ph, st && st.qIndex, kicked, joinError, joining, ph === 'reveal' || ph === 'ended' || ph === 'leaderboard' ? lastSig : '', st && st.race && st.race.on ? 'race:' + st.race.theme + ':' + (st.top || []).map((p) => p.score).join(',') : '', st && st.clock ? st.clock.ms : 0].join('|');
+    const key = [ph, st && st.qIndex, kicked, joinError, joining, ph === 'reveal' || ph === 'ended' || ph === 'leaderboard' ? lastSig : '', st && st.clock ? st.clock.ms : 0].join('|');
     if (force || key !== screenKey) {
       screenKey = key;
       let view;
@@ -805,12 +798,14 @@
     if (bar) { bar.firstChild.style.width = `${Math.min(100, (left / total) * 100)}%`; bar.classList.toggle('low', left < 5000); }
     if (tl) tl.textContent = `${Math.ceil(left / 1000)}s`;
   }
-  setInterval(() => render(), 150);
+  // The timer and counters update 4 times a second; nothing runs while the page is in the background.
+  setInterval(() => { if (!document.hidden) render(); }, 250);
 
   // ------------------------------------------------ start
   (async () => {
-    if (soloEntry && soloEntry.mode === 'contest') { window.contestRun(soloEntry.key); return; }
-    if (soloEntry) { window.qbankRun(soloEntry.key, soloEntry.mode); return; }
+    if (retired) { mount(app, simpleHero('ℹ️', 'This link is no longer used', retired)); return; }
+    // A self-paced Knowledge Test or Self Assessment: its player is loaded only when needed.
+    if (soloEntry) { try { await QL.load('/qbank-play.js'); window.qbankRun(soloEntry.key, soloEntry.mode); } catch (e) { mount(app, simpleHero('⚠️', 'The test did not load', e.message)); } return; }
     const ctx = await QL.teams;
     if (ctx && !param('name') && !store.get('ql:name')) name = QL.teamsName(ctx);
     render(true);

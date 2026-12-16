@@ -1,7 +1,7 @@
 /**
  * My results: everything one person (by their Microsoft email) has done, for the /me page.
- *   Quiz Battles (saved games they played), Knowledge Tests, Self Assessments, course tests (and certificates),
- *   Crossroads checks. Each with its date, score and a link to the personal report.
+ *   Quiz Battles (saved games they played), Knowledge Tests and Self Assessments, each with its date, score and a
+ *   link to the personal report. (Course tests and Crossroads checks were retired; their data stays stored.)
  * Old games played under a typed name count for the person the admin linked that name to (aliases.js).
  * The stored records are read once a minute into a small index by email, not on every visit.
  */
@@ -29,31 +29,15 @@ export function createMyResults(store) {
         add(who, { kind: 'battle', id: r.id, title: r.title || 'Quiz Battle', at: r.endedAt || r.savedAt || 0, rank: pl.rank, of: r.players.length, score: pl.score, right: pl.correctCount || 0, total, pct: pctOf(pl.correctCount || 0, total), finished: !!r.finished });
       }
     }
-    // Knowledge Tests, Self Assessments and course tests.
-    const courses = new Map();
+    // Knowledge Tests and Self Assessments (course tests are left out: Courses were retired).
     for (const [, a] of await store.list({ prefix: 'qb:attempt:' })) {
-      if (!a || !a.done || a.ldTest) continue; // pilot tries of a course are not results
+      if (!a || !a.done || a.source === 'course') continue;
       const who = whose(a.email, a.name);
       if (!who) continue;
       const total = (a.questions || []).length;
       const right = (a.answers || []).filter((x) => x && x.correct).length;
-      const kind = a.source === 'self' ? 'self' : a.source === 'course' ? 'course' : 'test';
-      const item = { kind, id: a.id, title: a.title || '', at: a.finishedAt || a.startedAt || 0, right, total, pct: pctOf(right, total), report: `/api/qbank/a/${a.id}/report` };
-      if (kind === 'course') {
-        let c = courses.get(a.courseId);
-        if (c === undefined) { c = a.courseId ? (await store.get('ld:course:' + a.courseId)) || null : null; courses.set(a.courseId, c); }
-        if (c) { item.title = c.title || item.title; item.part = a.ldKind === 'final' ? 'Final test' : 'Module quiz'; }
-        if (c && a.ldKind === 'final') { item.passMark = c.final && c.final.passMark; item.passed = item.pct >= (item.passMark || 0); if (item.passed) item.certificate = `/api/ld/cert/${a.id}`; }
-      }
+      const item = { kind: a.source === 'self' ? 'self' : 'test', id: a.id, title: a.title || '', at: a.finishedAt || a.startedAt || 0, right, total, pct: pctOf(right, total), report: `/api/qbank/a/${a.id}/report` };
       add(who, item);
-    }
-    // Crossroads checks.
-    const launches = new Map();
-    for (const [, sub] of await store.list({ prefix: 'ct:sub:' })) {
-      if (!sub || !sub.email || sub.status !== 'submitted') continue;
-      let l = launches.get(sub.contestId);
-      if (l === undefined) { l = (await store.get('ct:l:' + sub.contestId)) || null; launches.set(sub.contestId, l); }
-      add(sub.email, { kind: 'crossroads', id: sub.id, title: (l && l.title) || 'Crossroads check', at: sub.submittedAt || 0, report: `/api/contest/s/${sub.id}/report` });
     }
     for (const list of by.values()) list.sort((x, y) => y.at - x.at);
     return by;

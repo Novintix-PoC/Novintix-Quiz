@@ -39,7 +39,7 @@ export function createAliases(store, { people, domain = '' }) {
       by.set(k, cur);
     };
     for (const [, r] of await store.list({ prefix: 'result:' })) for (const p of (r && r.players) || []) add(p.email, p.name, r.endedAt || r.savedAt);
-    for (const [, a] of await store.list({ prefix: 'qb:attempt:' })) if (a && a.done && !a.ldTest) add(a.email, a.name, a.finishedAt || a.startedAt);
+    for (const [, a] of await store.list({ prefix: 'qb:attempt:' })) if (a && a.done && a.source !== 'course') add(a.email, a.name, a.finishedAt || a.startedAt);
     return by;
   }
   // A suggested person: the same name, or the same part before the @ (kathir.n@gmail.com → kathir.n@novintix.com).

@@ -4,6 +4,20 @@
   // Display names for account ids and emails (filled in by the host page from /api/people/names).
   QL.names = {};
   QL.nameOf = (id) => (id ? QL.names[String(id).toLowerCase()] || QL.names[id] || id : '');
+  // Load a script once, when it is first needed (with the build's version, so browsers keep it until the next deploy).
+  // QL.need('QXlsx', '/xlsx-io.js') resolves to window.QXlsx.
+  const loading = new Map();
+  QL.ver = (document.querySelector('meta[name="ql-ver"]') || {}).content || '';
+  QL.load = (src) => {
+    if (!loading.has(src)) loading.set(src, new Promise((ok, fail) => {
+      const s = document.createElement('script');
+      s.src = src + (QL.ver ? (src.includes('?') ? '&' : '?') + 'v=' + QL.ver : '');
+      s.onload = () => ok(); s.onerror = () => { loading.delete(src); fail(new Error('Could not load part of the page. Check your connection and try again.')); };
+      document.head.append(s);
+    }));
+    return loading.get(src);
+  };
+  QL.need = async (name, src) => { if (!window[name]) await QL.load(src); return window[name]; };
 
   QL.$ = (sel, root = document) => root.querySelector(sel);
   const SVG_TAGS = new Set(['svg', 'path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'line', 'g']);

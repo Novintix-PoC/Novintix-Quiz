@@ -55,12 +55,14 @@ Players open **/me** (or "My results" on the home page) and sign in with Microso
 - **Players see "Microsoft sign-in is not set up":** the App Service settings are missing the `ENTRA_*` values. Send this to whoever manages Azure.
 - **To go back to the previous build:** on GitHub, open the previous commit and choose **Revert**, or ask for help. The live data in MongoDB is not changed by deploying.
 
-## For whoever manages Azure (nothing needs changing for this build)
-The App Service must keep:
+## For whoever manages Azure
+The App Service plan must be **Basic (B1) or higher**. The Free plan allows only 5 live connections, so only about
+3 players could join a game. The App Service must keep:
 - Node 24 LTS
 - startup command `npm start`
-- **Web sockets: On**
-- **Instance count: 1**
+- **Web sockets: On** (live games)
+- **Always On: On** (no slow first start in the morning)
+- **Instance count: 1** (a live game lives in one server's memory; never scale out)
 - **HTTPS only: On**
 
 It also needs these settings: `MONGODB_URI`, `SESSION_SECRET`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `ENTRA_REDIRECT_URI` (`https://<site>/auth/redirect`), `BASE_URL`, `INITIAL_ADMIN_EMAIL`, `UPLOAD_DIR=/home/uploads`.

@@ -10,7 +10,7 @@ let shuffleDraft = null;
   const mount = (root, ...kids) => { pvStop(); QL.mount(root, ...kids); if (window.QLNotify) QLNotify.soon(); };
   const app = document.getElementById('app');
   // Notifications: a bell in the top bar with everything waiting for this host (or, for the admin, for anyone):
-  // Knowledge Test and Self Assessment retake requests, and people asking to join a Crossroads launch.
+  // Knowledge Test and Self Assessment retake requests, and requests to host.
   // Clicking one opens the page where it is decided. It refreshes every minute and after every page change.
   window.QLNotify = (function notifications() {
     const brand = document.querySelector('header.brand');
@@ -38,17 +38,15 @@ let shuffleDraft = null;
       const get = (u) => fetch(u, { headers: { 'x-host-token': token } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       const member = me && me.role === 'member';
       const ldRole = me && (me.role === 'ld' || me.role === 'ldlead');
-      const [kt, sa, ct, hr, ld] = await Promise.all(member ? [null, null, null, get('/api/host-requests/notify'), null]
-        : ldRole ? [null, null, null, null, get('/api/ld/notify')]
-        : [get('/api/qbank/retakes'), get('/api/practice-retakes'), get('/api/contests/launches'), get('/api/host-requests/notify'), me && me.role === 'admin' ? get('/api/ld/notify') : null]);
-      if (kt === null && sa === null && ct === null && hr === null && ld === null) return; // signed out or offline: keep what is shown
+      const [kt, sa, hr] = await Promise.all(member ? [null, null, get('/api/host-requests/notify')]
+        : ldRole ? [get('/api/qbank/retakes'), null, null]
+        : [get('/api/qbank/retakes'), get('/api/practice-retakes'), get('/api/host-requests/notify')]);
+      if (kt === null && sa === null && hr === null) return; // signed out or offline: keep what is shown
       const next = [];
-      for (const x of ld || []) next.push({ icon: { approve: '🎓', returned: '↩', approved: '✅' }[x.kind] || '🎓', title: x.title, meta: x.meta, at: x.at, go: () => getLd().open(x.id, 'finish') });
       for (const x of hr || []) next.push({ icon: { admin: '🙋', assigned: '👤', mine: x.title.includes('not') ? '✖' : x.title.includes('information') ? '❓' : '✅', ending: '⏱' }[x.kind] || '🙋', title: x.title, meta: x.meta, at: x.kind === 'ending' ? 0 : x.at,
         go: () => (x.kind === 'admin' ? getHostReq().admin('requests') : getHostReq().mine()) });
       for (const r of kt || []) if (r.status === 'pending') next.push({ icon: '📝', title: `${r.name || r.email} asks to retake a Knowledge Test`, meta: `${r.title || 'Knowledge Test'} · ${r.email}`, at: r.at || 0, go: () => openResults('qb', 'qb-retakes') });
       for (const r of sa || []) next.push({ icon: '🔁', title: `${r.name || r.email} asks to retake a Self Assessment`, meta: `${r.title || 'Self Assessment'} · ${r.email}`, at: r.requestedAt || 0, go: () => openResults('practice', 'sa-retakes') });
-      for (const x of ct || []) if (x.requests > 0) next.push({ icon: '🔀', title: `${x.requests} ${x.requests === 1 ? 'person asks' : 'people ask'} to join a Crossroads check`, meta: `${x.title} · ${x.name}`, at: x.lastRequestAt || x.createdAt || 0, go: () => getContestUi().viewLaunch(x.id, 'requests', () => { resultsTab = 'contests'; showHistory(); }) });
       items = next.sort((a, b) => b.at - a.at);
       paint();
     }
@@ -65,7 +63,7 @@ let shuffleDraft = null;
           h('span', { class: 'nt-ic', 'aria-hidden': 'true' }, it.icon),
           h('span', { class: 'nt-t' }, h('b', null, it.title), h('span', { class: 'muted small' }, `${it.meta}${it.at ? ' · ' + ago(it.at) : ''}`)),
           h('span', { class: 'nt-go', 'aria-hidden': 'true' }, '›')))))
-          : h('p', { class: 'muted nt-empty' }, 'Nothing is waiting for you. Retake requests, requests to join a Crossroads check and requests to host will show up here.'));
+          : h('p', { class: 'muted nt-empty' }, 'Nothing is waiting for you. Retake requests and requests to host will show up here.'));
     }
     function toggle(force) {
       open = force === undefined ? !open : force;
@@ -159,16 +157,17 @@ let shuffleDraft = null;
     const out = (label) => h('button', { class: 'menu-item', onclick: () => go(signOut) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, '⏻'), label);
     if (isLd()) return [
       h('div', { class: 'menu-sec' }, 'Learning and development'),
-      menuItem(current, 'courses', 'Courses', '🎓', showCourses),
+      menuItem(current, 'qbank', 'Knowledge Tests', '🧮', () => showQbank()),
+      menuItem(current, 'results', 'Results', '📊', showHistory),
+      menuItem(current, 'groups', 'Groups', '👥', showGroups),
       h('div', { class: 'menu-sec' }, 'Account'),
-      me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
+      me.hasPassword && me.role === 'admin' ? menuItem(current, 'password', 'Change backup password', '🔑', showPassword) : null,
       out('Sign out')];
     if (me && me.role === 'member') return [menuItem(current, 'myrequests', 'My requests', '🙋', () => showMyRequests()), me.dashShared > 0 ? menuItem(current, 'dashboard', 'Dashboard', '📈', showDashboard) : null, out('Sign out')].filter(Boolean);
     return [
       h('div', { class: 'menu-sec' }, 'Quizzes'),
       menuItem(current, 'quizzes', 'Quizzes', '📚', showHome),
       menuItem(current, 'qbank', 'Knowledge Tests', '🧮', () => showQbank()),
-      menuItem(current, 'contests', 'Crossroads', '🔀', showContests),
       h('div', { class: 'menu-sec' }, 'Results'),
       menuItem(current, 'results', 'Results', '📊', showHistory),
       admin || (me && me.dashShared > 0) ? menuItem(current, 'dashboard', 'Dashboard', '📈', showDashboard) : null,
@@ -177,14 +176,14 @@ let shuffleDraft = null;
       menuItem(current, 'music', 'Music library', '🎵', showMusicLib),
       admin ? h('div', { class: 'menu-sec' }, 'Admin') : null,
       admin ? menuItem(current, 'hostreq', 'Host requests', '🙋', showHostRequests) : null,
-      admin ? menuItem(current, 'courses', 'Courses (L&D)', '🎓', showCourses) : null,
       admin ? menuItem(current, 'hosts', 'Manage hosts', '🧑‍💼', showHosts) : null,
       admin ? menuItem(current, 'link', 'Link old players', '🔗', showLinkPlayers) : null,
+      admin ? menuItem(current, 'backup', 'Backup', '💾', showBackup) : null,
       admin ? menuItem(current, 'notify', 'Teams alerts', '🔔', showNotify) : null,
       h('div', { class: 'menu-sec' }, 'Account'),
       // Only for hosts whose access is for a time (to ask for more time). The admin and hosts with full access do not need it.
       me && me.limited && !admin ? menuItem(current, 'myrequests', 'My access and requests', '🙋', () => showMyRequests()) : null,
-      me && me.hasPassword ? menuItem(current, 'password', 'Change password', '🔑', showPassword) : null,
+      me && me.hasPassword && me.role === 'admin' ? menuItem(current, 'password', 'Change backup password', '🔑', showPassword) : null,
       out('Sign out')];
   }
   const whoLine = () => {
@@ -244,10 +243,6 @@ let shuffleDraft = null;
       actions.length ? h('div', { class: 'page-actions' }, ...actions) : null);
   }
 
-  // ------------------------------------------------ contests (their screens are in contest-host.js)
-  let contestUi = null;
-  const getContestUi = () => (contestUi = contestUi || window.QLContestHost.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, token: () => token, assignDialog }));
-  function showContests() { getContestUi().list(); }
   // Requests to host a contest, and time-limited access (their screens are in host-requests.js).
   let hostReqUi = null;
   const getHostReq = () => (hostReqUi = hostReqUi || window.QLHostReq.create({ h, mount, app, api, pageHead, subHead, toMs, toLocal, getMe: () => me, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
@@ -258,15 +253,13 @@ let shuffleDraft = null;
     getHostReq().mine({ open });
   }
   function showHostRequests() { getHostReq().admin(); }
-  // L&D courses (their screens are in ld.js).
-  let ldUi = null;
-  const getLd = () => (ldUi = ldUi || window.QLCourses.create({ h, mount, app, api, pageHead, subHead, getMe: () => me, token: () => token, refreshBell: () => window.QLNotify && QLNotify.refresh() }));
+  // L&D coordinators and the L&D lead: Knowledge Tests only (Courses were retired).
   const isLd = () => me && (me.role === 'ld' || me.role === 'ldlead');
-  async function showCourses() { try { if (!me) me = await api('GET', '/api/auth/me'); } catch { return; } getLd().list(); }
   // Admin Dashboard: rankings across Quiz Battles (and Self Assessments).
   let dashUi = null;
-  function showDashboard() {
+  async function showDashboard() {
     if (!me || (me.role !== 'admin' && !(me.dashShared > 0))) return showHome();
+    try { await QL.load('/dashboard-host.js'); } catch (e) { QL.toast(e.message); return; }
     dashUi = dashUi || window.QLDashboard.create({ h, mount, app, api, pageHead, subHead, admin: me.role === 'admin', assignDialog });
     dashUi.list();
   }
@@ -298,36 +291,6 @@ let shuffleDraft = null;
   }
 
   // ------------------------------------------------ sign in (first time: create the admin account)
-  // Choosing a password from the one-time link the admin sent (new hosts, or a reset).
-  async function showSetPassword(t) {
-    app.classList.remove('live-mode');
-    mount(app, h('p', { class: 'muted' }, 'Checking your link…'));
-    let info;
-    try { const r = await fetch('/api/auth/set-password?t=' + encodeURIComponent(t)); info = await r.json(); if (!r.ok) throw new Error(info.error); }
-    catch (e) { mount(app, h('div', { class: 'narrow', style: 'margin:10vh auto 0' }, h('div', { class: 'card stack' }, h('h1', null, 'Link not valid'), h('p', { class: 'muted' }, e.message || 'Ask the admin for a new link.'), h('a', { class: 'btn', href: '/host' }, 'Go to sign-in')))); return; }
-    const pw = h('input', { type: 'password', autocomplete: 'new-password', id: 'sp1' }), pw2 = h('input', { type: 'password', autocomplete: 'new-password', id: 'sp2' });
-    const msg = h('p', { class: 'err', role: 'alert', style: 'margin:0' });
-    mount(app, h('div', { class: 'login-wrap' },
-      h('div', { class: 'login-intro' }, h('span', { class: 'kicker' }, 'Novintix · Quiz Live'), h('h1', null, `Welcome, ${String(info.name).split(' ')[0]}`),
-        h('p', null, 'Choose a password. From now on you sign in with your work email and this password.')),
-      h('div', { class: 'login-side' }, h('form', { class: 'card stack login-card', onsubmit: async (e) => {
-        e.preventDefault(); msg.textContent = '';
-        if (pw.value !== pw2.value) { msg.textContent = 'The two passwords do not match.'; return; }
-        try {
-          const r = await fetch('/api/auth/set-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t, password: pw.value }) });
-          const j = await r.json(); if (!r.ok) throw new Error(j.error);
-          token = j.token; me = null; session.set('ql:token', token);
-          const shapes = document.querySelector('body > .v2-shapes'); if (shapes && shapes.dataset.login) shapes.remove();
-          history.replaceState(null, '', '/host'); QL.toast('Password saved'); showHome();
-        } catch (ex) { msg.textContent = ex.message; }
-      } },
-        h('h2', null, 'Choose your password'),
-        h('div', null, h('label', null, 'Work email'), h('input', { type: 'text', value: info.email || info.id, disabled: true })),
-        h('div', null, h('label', { for: 'sp1' }, 'New password (8 characters or more)'), pw),
-        h('div', null, h('label', { for: 'sp2' }, 'Type it again'), pw2),
-        msg, h('button', { class: 'primary big full', type: 'submit' }, 'Save and sign in')))));
-    pw.focus();
-  }
   // The request form is wanted: /request, or /host?view=request.
   const wantsRequest = () => param('view') === 'request' || /^\/request\/?$/.test(location.pathname);
   async function showLogin(msg, purpose) {
@@ -377,7 +340,7 @@ let shuffleDraft = null;
       h('h1', null, setup ? 'Set up Quiz Live' : requesting ? 'Host a contest for your team' : 'Welcome back'),
       h('p', null, setup ? 'First time only: create the admin account that adds hosts and approves requests.'
         : requesting ? 'Sign in, tell the admin what you would like to run and when. Once approved, you host it for that time.'
-        : 'Run live quiz battles, knowledge tests, Crossroads checks and courses, and see how your teams are doing.'),
+        : 'Run live quiz battles, Knowledge Tests and Self Assessments, and see how your teams are doing.'),
       setup ? null : h('ul', { class: 'login-points' },
         h('li', null, h('span', { 'aria-hidden': 'true' }, '⚡'), 'Live battles with a big-screen board'),
         h('li', null, h('span', { 'aria-hidden': 'true' }, '📊'), 'Results, insights and reports'),
@@ -411,7 +374,7 @@ let shuffleDraft = null;
     try {
       if (!me) me = await api('GET', '/api/auth/me');
       if (me.role === 'member') return getHostReq().mine();
-      if (isLd()) return getLd().list();
+      if (isLd()) return showQbank();
       [list, active] = await Promise.all([api('GET', '/api/quizzes'), api('GET', '/api/games/active')]);
     } catch (e) { if (e.message !== 'AUTH') mount(app, h('p', { class: 'err' }, e.message)); return; }
 
@@ -452,7 +415,7 @@ let shuffleDraft = null;
       else cards.replaceChildren(...shown.map(card));
     };
     mount(app,
-      pageHead({ current: 'groups', title: 'Groups', sub: 'Lists of people for quizzes that need only certain people. Interview candidates can be added with their own (non-work) emails: they can take only the Knowledge Tests and Crossroads checks that use their group.', actions: [h('button', { class: 'primary', onclick: () => showGroup(null) }, '+ New group')] }),
+      pageHead({ current: 'groups', title: 'Groups', sub: 'Lists of people for quizzes that need only certain people. Interview candidates can be added with their own (non-work) emails: they can take only the Knowledge Tests that use their group.', actions: [h('button', { class: 'primary', onclick: () => showGroup(null) }, '+ New group')] }),
       groups.length ? h('input', { type: 'search', class: 'gsearch', placeholder: 'Search groups', 'aria-label': 'Search groups', oninput: (e) => { query = e.target.value.trim().toLowerCase(); paint(); } }) : null,
       cards);
     paint();
@@ -464,7 +427,9 @@ let shuffleDraft = null;
     history.replaceState(null, '', location.pathname);
     mount(app, h('p', { class: 'muted' }, 'Loading…'));
     let past = [], attempts = [], retakes = [], qbList = [], qbRetakes = [];
-    try { [past, attempts, retakes] = await Promise.all([api('GET', '/api/results'), api('GET', '/api/practice-attempts'), api('GET', '/api/practice-retakes').catch(() => [])]); }
+    // L&D accounts see only Knowledge Test results (they run no Quiz Battles or Self Assessments).
+    if (isLd()) resultsTab = 'qb';
+    try { if (!isLd()) [past, attempts, retakes] = await Promise.all([api('GET', '/api/results'), api('GET', '/api/practice-attempts'), api('GET', '/api/practice-retakes').catch(() => [])]); }
     catch (e) { if (e.message !== 'AUTH') mount(app, h('p', { class: 'err' }, e.message)); return; }
     qbList = await qbTestsWithAttempts();
     qbRetakes = await api('GET', '/api/qbank/retakes').catch(() => []);
@@ -477,8 +442,8 @@ let shuffleDraft = null;
     const fromIn = dateField('Hosted from', '', (v) => { histFrom = v; render(); });
     const toIn = dateField('Hosted to', '', (v) => { histTo = v; render(); });
     const clear = h('button', { onclick: () => { histFrom = histTo = ''; fromIn.set(''); toIn.set(''); render(); } }, 'Clear dates');
-    const tabs = [['live', 'Quiz Battles'], ['qb', 'Knowledge Tests'], ['practice', 'Self Assessment'], ['contests', 'Crossroads']];
-    const contestLaunches = await api('GET', '/api/contests/launches').catch(() => []);
+    const tabs = isLd() ? [['qb', 'Knowledge Tests']] : [['live', 'Quiz Battles'], ['qb', 'Knowledge Tests'], ['practice', 'Self Assessment']];
+    if (resultsTab === 'contests') resultsTab = 'live';
     const tabBar = h('div', { class: 'qb-tabs' }, tabs.map(([k, label]) => h('button', { onclick: () => { resultsTab = k; render(); } }, label)));
     // A row is filtered by the date it was hosted: the start of the game, or the save time if there is no start.
     const render = () => {
@@ -486,18 +451,7 @@ let shuffleDraft = null;
       const shownPast = past.filter((r) => inRange(r.startedAt || r.savedAt));
       const shownAtt = attempts.filter((x) => inRange(x.startedAt || x.savedAt));
       let panel;
-      if (resultsTab === 'contests') {
-        const rows = contestLaunches.filter((x) => inRange(x.opensAt || x.createdAt));
-        panel = h('div', { class: 'card stack' },
-          h('h3', { class: 'card-h' }, `Crossroads launches${rows.length ? ` (${rows.length})` : ''}`),
-          h('p', { class: 'muted small' }, 'Each launch of a Crossroads check, with its own responses, personal reports and dashboard. Open one, or download everything as Excel.'),
-          rows.length ? h('div', { class: 'qlist' }, ...rows.map((x) => h('div', { class: 'qrow' },
-            h('div', { class: 't' }, h('div', { class: 'qb-test-title' }, `${x.title} · ${x.name}`),
-              h('div', { class: 'muted small' }, `${x.state === 'closed' ? (x.published ? 'Results published' : 'Closed') : x.state === 'open' ? 'Open' : 'Scheduled'} · closes ${QL.fmtIST(x.closesAt)} · ${x.submitted} of ${x.invited} submitted`)),
-            h('div', { class: 'qb-row-actions' },
-              h('button', { class: 'primary', onclick: () => getContestUi().viewLaunch(x.id, 'responses', () => { resultsTab = 'contests'; showHistory(); }) }, 'Open'),
-              h('button', { title: 'Responses, levels and scenarios as an Excel file', onclick: () => getContestUi().exportLaunch(x.id) }, '⬇ Excel'))))) : h('p', { class: 'muted' }, 'No Crossroads launches in this date range.'));
-      } else if (resultsTab === 'qb') {
+      if (resultsTab === 'qb') {
         panel = qbResultsCard(qbList.filter((x) => inRange(x.createdAt)), qbRetakes);
       } else if (resultsTab === 'practice') {
         panel = h('div', { class: 'stack' }, retakesCard(retakes), selfAssessmentCard(shownAtt));
@@ -511,7 +465,7 @@ let shuffleDraft = null;
       body.replaceChildren(panel);
     };
     mount(app,
-      pageHead({ current: 'results', title: 'Results', sub: 'Quiz Battles, Knowledge Tests, Self Assessment and Crossroads. Tick rows to open reports, download CSV or delete.' }),
+      pageHead({ current: 'results', title: 'Results', sub: 'Quiz Battles, Knowledge Tests and Self Assessment. Tick rows to open reports, download CSV or delete.' }),
       tabBar,
       h('div', { class: 'libbar' }, h('label', { class: 'check' }, 'Hosted from ', fromIn.el), h('label', { class: 'check' }, 'to ', toIn.el), clear),
       body);
@@ -913,7 +867,7 @@ let shuffleDraft = null;
         if (seen.has(email)) return { state: 'dup', msg: `Same email as row ${seen.get(email) + 1}` };
         seen.set(email, i);
         // An email outside the work domain (an interview candidate, say): allowed, and only for what uses this group.
-        if (workDomain && !email.endsWith('@' + workDomain)) return { state: 'ok', ext: true, msg: `Outside @${workDomain}: can take only the Knowledge Tests and Crossroads checks that use this group` };
+        if (workDomain && !email.endsWith('@' + workDomain)) return { state: 'ok', ext: true, msg: `Outside @${workDomain}: can take only the Knowledge Tests that use this group` };
         return { state: 'ok' };
       });
     };
@@ -925,7 +879,7 @@ let shuffleDraft = null;
       const bad = states.filter((x) => x.state === 'bad' || x.state === 'dup').length;
       const ext = states.filter((x) => x.ext).length;
       summary.replaceChildren(...[h('b', null, `${ok} ${ok === 1 ? 'person' : 'people'}`),
-        ext ? h('span', { class: 'muted', title: 'Allowed only for the Knowledge Tests and Crossroads checks that use this group' }, ` · ${ext} outside @${workDomain} (for interviews)`) : null, bad ? h('span', { class: 'gx-bad' }, ` · ${bad} row${bad === 1 ? '' : 's'} to fix`) : h('span', { class: 'muted' }, ' · no problems')].filter(Boolean));
+        ext ? h('span', { class: 'muted', title: 'Allowed only for the Knowledge Tests that use this group' }, ` · ${ext} outside @${workDomain} (for interviews)`) : null, bad ? h('span', { class: 'gx-bad' }, ` · ${bad} row${bad === 1 ? '' : 's'} to fix`) : h('span', { class: 'muted' }, ' · no problems')].filter(Boolean));
     }
     function refreshStates() {
       const states = check();
@@ -993,7 +947,7 @@ let shuffleDraft = null;
         { name: 'Group', rows: [['Name', 'Email', 'Department'], ['Asha Patel', 'asha.patel@novintix.com', 'Quality Assurance'], ['Ravi Kumar', 'ravi.kumar@novintix.com', 'Production']], widths: [32, 42, 28], freezeHeader: true,
           validations: [{ type: 'custom', formula1: 'AND(ISNUMBER(SEARCH("@",B2)),ISNUMBER(SEARCH(".",B2)),ISERROR(SEARCH(" ",B2)))', sqref: 'B2:B2001', title: 'Email', prompt: 'A work email, for example name@novintix.com', error: 'Enter a valid email address (with @, no spaces).' },
             { type: 'textLength', operator: 'lessThanOrEqual', formula1: '60', sqref: 'A2:A2001', title: 'Name', prompt: 'Optional. Up to 60 characters.', error: 'Keep the name to 60 characters.' }] },
-        { name: 'Help', rows: [['How to fill in the Group sheet'], ['One person per row: Name (optional), Email, and Department (optional; used to slice the Crossroads dashboard).'], ['Delete the two example rows, then import the file on the group page with "Import Excel".'], [`A group holds up to ${MAX_ROWS} people. Repeated emails are flagged so you can remove them.`]], widths: [100] },
+        { name: 'Help', rows: [['How to fill in the Group sheet'], ['One person per row: Name (optional), Email, and Department (optional; filled in from Entra ID when people sign in).'], ['Delete the two example rows, then import the file on the group page with "Import Excel".'], [`A group holds up to ${MAX_ROWS} people. Repeated emails are flagged so you can remove them.`]], widths: [100] },
       ]);
       QXlsx.saveFile(bytes, 'group-template.xlsx');
     }
@@ -1146,7 +1100,7 @@ let shuffleDraft = null;
           h('button', { onclick: () => fileIn.click() }, '⬆ Import Excel or CSV'),
           id ? h('button', { onclick: download }, '⬇ Download as Excel') : null,
           h('span', { class: 'spacer' }), search),
-        h('p', { class: 'muted small', style: 'margin:0' }, 'Type in the table, or copy rows in Excel (Name, Email and Department columns) and paste them into any cell. Department is optional; it slices the Crossroads dashboard. Enter moves to the next row. Rows marked ⚠ need fixing before you save; empty rows are ignored.'),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'Type in the table, or copy rows in Excel (Name, Email and Department columns) and paste them into any cell. Department is optional; it is filled in from Entra ID when people sign in. Enter moves to the next row. Rows marked ⚠ need fixing before you save; empty rows are ignored.'),
         h('div', { class: 'gx-wrap' }, h('table', { class: 'gx' },
           h('thead', null, h('tr', null, h('th', { class: 'gx-n' }, '#'), h('th', null, 'Name'), h('th', null, 'Email'), h('th', null, 'Department'), h('th', { class: 'gx-st' }, ''), h('th'))),
           tbody), deptList),
@@ -1483,7 +1437,7 @@ let shuffleDraft = null;
     return line;
   }
 
-  // The share window (quizzes, question banks, Crossroads checks, Dashboard series). People are found by name or work
+  // The share window (quizzes, question banks, Dashboard series). People are found by name or work
   // email (anyone who has signed in, every account, everyone in a group), or typed as an email; a whole Group can be
   // added too. kind 'run': only hosts can use it (others are told it works once they get access); kind 'view': anyone.
   // save(list) stores the list of emails and "group:<id>"; done() refreshes the page underneath.
@@ -1576,7 +1530,7 @@ let shuffleDraft = null;
     const nw2 = h('input', { type: 'password', autocomplete: 'new-password' });
     const err = h('p', { class: 'err' });
     mount(app,
-      pageHead({ current: 'password', title: 'Change password', sub: 'Use at least 8 characters.' }),
+      pageHead({ current: 'password', title: 'Change backup password', sub: 'The password for signing in when Microsoft is down. Use at least 12 characters.' }),
       h('div', { class: 'narrow' },
         h('form', { class: 'card stack', onsubmit: async (e) => {
           e.preventDefault(); err.textContent = '';
@@ -1642,6 +1596,40 @@ let shuffleDraft = null;
     paint();
   }
   window.QLTeamsDialog = teamsDialog;
+
+  // Admin only: download everything to keep on your own drive. The full backup holds every record and can restore the
+  // site; the Excel file is the readable version (results, and all Crossroads and Courses data); the .zip holds the
+  // uploaded pictures and music.
+  function showBackup() {
+    app.classList.remove('live-mode');
+    const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); };
+    const fileName = (r, fallback) => { const m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || ''); return m ? m[1] : fallback; };
+    const day = new Date().toISOString().slice(0, 10);
+    const busy = async (btn, label, work) => {
+      const old = btn.textContent; btn.disabled = true; btn.textContent = label;
+      try { await work(); } catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message || 'Download failed'); }
+      btn.disabled = false; btn.textContent = old;
+    };
+    const fetchFile = async (url, fallback) => {
+      const r = await fetch(url, { headers: { 'x-host-token': token } });
+      if (r.status === 401) throw new Error('AUTH');
+      if (!r.ok) { let m = 'Download failed'; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+      save(await r.blob(), fileName(r, fallback));
+    };
+    const card = (icon, title, text, label, run) => {
+      const btn = h('button', { class: 'primary', onclick: (e) => run(e.currentTarget) }, label);
+      return h('div', { class: 'card stack' }, h('h3', { style: 'margin:0' }, `${icon} ${title}`), h('p', { class: 'muted small', style: 'margin:0' }, text), h('div', null, btn));
+    };
+    mount(app,
+      pageHead({ current: 'backup', title: 'Backup', sub: 'Download everything to keep on your own drive. Do this before big changes, and now and then. Keep the files somewhere safe: they hold people\'s names, emails and results.' }),
+      h('div', { class: 'narrow stack' },
+        card('🗄', 'Full backup', 'Every record: quizzes, results, tests, Self Assessments, groups, hosts, settings, and the old Crossroads and Courses data. One file that can restore the site. Not meant for reading.', '⬇ Download full backup (.ndjson)',
+          (b) => busy(b, 'Preparing…', () => fetchFile('/api/admin/export', `quiz-live-export-${day}.ndjson`))),
+        card('📊', 'Readable Excel', 'Quiz Battle results, Knowledge Test and Self Assessment results, and every Crossroads and Courses record, one sheet each. For reading and keeping.', '⬇ Download Excel (.xlsx)',
+          (b) => busy(b, 'Preparing…', async () => { const sheets = await api('GET', '/api/admin/backup/sheets'); const X = await QL.need('QXlsx', '/xlsx-io.js'); X.saveFile(X.workbook(sheets), `quiz-live-readable-${day}.xlsx`); })),
+        card('🖼', 'Pictures and music', 'Every picture used in quizzes and every music file, as one .zip.', '⬇ Download pictures and music (.zip)',
+          (b) => busy(b, 'Packing…', () => fetchFile('/api/admin/backup/files', `quiz-live-pictures-and-music-${day}.zip`)))));
+  }
 
   // Admin only: link names that players typed before Microsoft sign-in to the people they are, so My results and every
   // Dashboard count their old games as theirs. Nothing in the old results changes; each link can be undone.
@@ -1801,19 +1789,18 @@ let shuffleDraft = null;
     const panel = (u) => {
       const admin = u.role === 'admin';
       const em = h('input', { type: 'email', value: u.email || '', placeholder: 'name@novintix.com', 'aria-label': `Company email of ${u.id}` });
-      const pw = h('input', { type: 'password', placeholder: admin ? '12 characters or more' : '8 characters or more', autocomplete: 'new-password', 'aria-label': `New password for ${u.id}` });
+      const pw = h('input', { type: 'password', placeholder: '12 characters or more', autocomplete: 'new-password', 'aria-label': `New password for ${u.id}` });
       const row = (label, ...kids) => h('div', { class: 'hp-row' }, h('label', null, label), h('div', { class: 'hp-ctl' }, ...kids));
       return h('div', { class: 'hp' },
         row('Company email', em, h('button', { onclick: async () => { try { await api('POST', `/api/users/${u.id}/email`, { email: em.value }); QL.toast(em.value ? 'Email linked' : 'Email removed'); showHosts(); } catch (e) { err(e); } } }, u.email ? 'Change' : 'Link')),
         !admin && !u.access ? row('What they do', h('select', { 'aria-label': `Role of ${u.id}`, onchange: async (e) => { try { await api('POST', `/api/users/${u.id}/role`, { role: e.target.value }); QL.toast(`Now ${ROLE_LABEL[e.target.value]}`); showHosts(); } catch (ex) { err(ex); } } },
           Object.entries(ROLE_LABEL).map(([v, l]) => { const o = h('option', { value: v }, l); if (u.role === v) o.selected = true; return o; }))) : null,
         u.access ? row('Hosting access', h('span', null, `${QL.fmtIST(u.access.from)} → ${QL.fmtIST(u.access.until)}`), h('button', { onclick: showHostRequests }, 'Open Host requests')) : null,
-        admin || (!entra && !u.access) ? row(admin ? 'Backup password' : 'Password', pw, h('button', { onclick: async () => { try { await api('POST', `/api/users/${u.id}/password`, { password: pw.value }); QL.toast('Password changed'); pw.value = ''; } catch (e) { err(e); } } }, 'Set')) : null,
+        admin ? row('Backup password', pw, h('button', { onclick: async () => { try { await api('POST', `/api/users/${u.id}/password`, { password: pw.value }); QL.toast('Password changed'); pw.value = ''; } catch (e) { err(e); } } }, 'Set')) : null,
         admin ? h('div', { class: 'hp-log' }, h('b', null, 'Backup sign-ins'), h('span', { class: 'muted small' }, ' · after 5 wrong passwords, sign-in pauses for 15 minutes'),
           log.length ? h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('tbody', null, log.slice(0, 10).map((x) => h('tr', null, h('td', null, QL.fmtIST(x.at)),
             h('td', null, x.ok ? h('span', { class: 'pill good' }, 'Signed in') : h('span', { class: 'pill bad' }, x.note || 'Failed')), h('td', { class: 'muted small' }, x.ip || '—'))))))
             : h('p', { class: 'muted small', style: 'margin:4px 0 0' }, 'None yet.')) : null,
-        !entra && !admin && u.email ? row('Or send a link', h('button', { onclick: async () => { try { const r = await api('POST', `/api/users/${u.id}/setpw-link`); getHostReq(); window.QLShowSetPwLink(location.origin + r.url, u.name || u.id, u.email); } catch (e) { err(e); } } }, '🔗 Link to choose a password'), h('span', { class: 'muted small' }, 'For new hosts or a forgotten password.')) : null,
         admin ? h('p', { class: 'muted small', style: 'margin:0' }, 'The master account cannot be deleted.')
           : h('div', { class: 'hp-row' }, h('span'), h('div', { class: 'hp-ctl' }, h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Delete ${u.id}?`, async () => {
             try { await api('DELETE', `/api/users/${u.id}`); QL.toast(`${u.id} deleted. What they made is now yours.`); hostsOpen = null; showHosts(); } catch (ex) { err(ex); }
@@ -1833,22 +1820,19 @@ let shuffleDraft = null;
     const addHost = () => {
       const em = h('input', { type: 'email', placeholder: 'name@novintix.com' }), nm = h('input', { type: 'text', placeholder: 'Their name' });
       const rl = h('select', null, Object.entries(ROLE_LABEL).map(([v, l]) => h('option', { value: v }, l)));
-      const pw = h('input', { type: 'password', placeholder: 'Leave empty to send them a link instead', autocomplete: 'new-password' });
       const msg = h('p', { class: 'err', role: 'alert', style: 'margin:0' });
       const box = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add host', onclick: (e) => { if (e.target === box) box.remove(); } },
         h('form', { class: 'qb-modal-box stack', style: 'max-width:460px', onsubmit: async (e) => {
           e.preventDefault(); msg.textContent = '';
           try {
-            const r = await api('POST', '/api/users', { email: em.value, name: nm.value, role: rl.value, password: entra ? '' : pw.value });
+            const r = await api('POST', '/api/users', { email: em.value, name: nm.value, role: rl.value });
             QL.toast(`${r.id} added`); box.remove(); hostsOpen = null; await showHosts();
-            if (r.setPasswordUrl) { getHostReq(); window.QLShowSetPwLink(location.origin + r.setPasswordUrl, nm.value || r.id, em.value); }
           }
           catch (ex) { if (ex.message !== 'AUTH') msg.textContent = ex.message; }
         } },
           h('h2', { style: 'margin:0' }, 'Add host'),
-          h('p', { class: 'muted small', style: 'margin:0' }, entra ? 'They sign in with Microsoft using this email.' : 'They sign in with this email. Leave the password empty and you get a link to send them, so they choose their own.'),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'They sign in with Microsoft using this email.'),
           h('div', null, h('label', null, 'Company email'), em), h('div', null, h('label', null, 'Name'), nm), h('div', null, h('label', null, 'What they do'), rl),
-          entra ? null : h('div', null, h('label', null, 'Password (optional)'), pw),
           msg,
           h('div', { class: 'row', style: 'gap:8px;justify-content:flex-end' }, h('button', { type: 'button', class: 'ghost', onclick: () => box.remove() }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Add'))));
       document.body.append(box); em.focus();
@@ -2911,22 +2895,6 @@ let shuffleDraft = null;
     } catch (x) { QL.toast(x.message || 'Could not add the file'); }
   }
 
-  // Race track for the board screen. Off keeps the podium; on shows the track during the leaderboard.
-  const RACE_THEME_LABELS = [['cars', '🏎️ Cars'], ['horses', '🐎 Horses'], ['runners', '🏃 Runners'], ['rockets', '🚀 Rockets'],['random','🎲 Random']];
-  function raceCard() {
-    const r = (hs && hs.race) || { on: false, theme: 'cars' };
-    const save = (next) => socket.emit('host:cmd', { cmd: 'race', on: next.on, theme: next.theme }, (res) => { if (!res || !res.ok) QL.toast((res && res.error) || 'Could not save the race track'); });
-    return h('div', { class: 'card stack race-card-host' },
-      h('h3', { class: 'card-h' }, '🏁 Race track'),
-      h('p', { class: 'muted small' }, 'Off: the board shows the podium. On: the board shows the race track with the top 10 racers.'),
-      h('label', { class: 'practice-switch music-switch', title: 'Show the race track on the board screen for this game' },
-        h('input', { type: 'checkbox', role: 'switch', checked: !!r.on, 'aria-label': 'Race track on for this game',
-          onchange: (e) => save({ on: e.target.checked, theme: r.theme }) }),
-        h('span', { class: 'track' }, h('i')),
-        h('span', { class: 'lbl' }, r.on ? 'Race track on for this game' : 'Race track off (podium shown)')),
-      h('div', { class: 'race-themes', role: 'radiogroup', 'aria-label': 'Race theme' },
-        RACE_THEME_LABELS.map(([id, label]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(r.theme === id), class: r.theme === id ? 'chip on' : 'chip', onclick: () => save({ on: !!r.on, theme: id }) }, label))));
-  }
 
   function musicCard() {
     const m = (hs && hs.music) || BUILTIN_MUSIC;
@@ -3065,7 +3033,7 @@ let shuffleDraft = null;
             h('button', { onclick: setStartTime }, hs.startAt ? 'Change' : 'Set'),
             hs.startAt ? h('button', { onclick: () => cmd('clearStart') }, 'Clear') : null),
           h('p', { class: 'muted small', style: 'margin:0' }, 'India time. Players see a countdown; nothing starts by itself.')) : null,
-        musicCard(), raceCard(),
+        musicCard(),
         s !== 'lobby' ? h('p', { class: 'muted small' }, 'Groups, total time and start time are set in the lobby, before the quiz starts.') : null);
     }
     const side = h('aside', { class: 'lv-side' },
@@ -3075,10 +3043,9 @@ let shuffleDraft = null;
     mount(app, bar, h('div', { class: 'lv-grid' }, h('section', { class: 'lv-main' }, main), side));
   }
 
-  // Quick switches in the control bar: groups (lobby only), music and race track on/off. Editing stays in Settings.
+  // Quick switches in the control bar: groups (lobby only) and music on/off. Editing stays in Settings.
   function quickToggles() {
     const m = (hs && hs.music) || BUILTIN_MUSIC;
-    const r = (hs && hs.race) || { on: false, theme: 'cars' };
     const sw = (on, label, title, onchange) => h('label', { class: `practice-switch music-switch lv-sw ${on ? 'on' : ''}`, title },
       h('input', { type: 'checkbox', role: 'switch', checked: !!on, 'aria-label': title, onchange }),
       h('span', { class: 'track' }, h('i')), h('span', { class: 'lbl' }, label));
@@ -3087,12 +3054,10 @@ let shuffleDraft = null;
       hs.state === 'lobby' ? h('button', { onclick: () => selectGroupsDialog(true), title: 'Choose the groups for this game and who can join' }, nGroups ? `👥 Groups (${nGroups})` : '👥 Select groups') : null,
       hs.state !== 'ended' ? sw(m.on, m.on ? '♪ Music on' : '♪ Music off', 'Music on the dashboard for this game',
         (e) => socket.emit('host:cmd', { cmd: 'music', settings: { ...m, on: e.target.checked }, profileId: hs.musicProfile || null }, (x) => { if (!x || !x.ok) QL.toast((x && x.error) || 'Could not save music'); })) : null,
-      hs.state !== 'ended' ? sw(r.on, r.on ? '🏁 Race track on' : '🏁 Race track off', 'Race track on the dashboard for this game',
-        (e) => socket.emit('host:cmd', { cmd: 'race', on: e.target.checked, theme: r.theme }, (x) => { if (!x || !x.ok) QL.toast((x && x.error) || 'Could not save the race track'); })) : null,
     ].filter(Boolean);
   }
 
-  // The top players: rank, name, score (host's view, no race track).
+  // The top players: rank, name, score (host's view).
   function standingsCard(title, n) {
     const top = (hs.players || []).slice().sort((a, b) => (a.rank || 0) - (b.rank || 0)).slice(0, n);
     return h('div', { class: 'card stack' }, h('h3', { class: 'card-h' }, `${title}${hs.players && hs.players.length > n ? ` · top ${n} of ${hs.players.length}` : ''}`),
@@ -3649,12 +3614,11 @@ let shuffleDraft = null;
     if (!meetingId && ctx && ctx.meeting && ctx.meeting.id) meetingId = ctx.meeting.id;
     const room = (param('room') || '').toUpperCase();
     if (room && store.get(`ql:host:${room}`)) return goLive(room);
-    if (param('setpw')) { showSetPassword(param('setpw')); return; }
     // Already signed in with Microsoft on this browser (another tab, or a player page): use that sign-in here too.
     if (!token) { try { const r = await fetch('/auth/token', { cache: 'no-store' }); if (r.ok) { const j = await r.json(); if (j.token) { token = j.token; session.set('ql:token', token); } } } catch { /* not signed in */ } }
     if (wantsRequest()) { if (token) showMyRequests('new'); else getHostReq().pubPage(); return; }
     // Names for account ids and emails (owners, hosts), so pages show "Priya R" and not "priya.r".
     if (token) { try { const n = await Promise.race([api('GET', '/api/people/names'), new Promise((r) => setTimeout(() => r(null), 2500))]); if (n) QL.names = n; } catch {} }
-    if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'contests') showContests(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
+    if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
   })();
 })();

@@ -576,6 +576,13 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
   async function hostRoute({ store, me, request, url, p, m, body, hostIds, share }) {
     let mm;
     const isAdmin = me.role === 'admin';
+    // The L&D lead manages every L&D coordinator's (and lead's) banks, tests and results like their own.
+    const ldOwners = new Map();
+    const isLdOwner = async (owner) => {
+      if (me.role !== 'ldlead') return false;
+      if (!ldOwners.has(owner)) { const u = await store.get('user:' + owner); ldOwners.set(owner, !!u && (u.role === 'ld' || u.role === 'ldlead')); }
+      return ldOwners.get(owner);
+    };
     // A bank is named by its id for your own banks, and by "<owner>:<id>" for someone else's.
     const parseRef = (ref) => { const s = String(ref || MAIN); const i = s.indexOf(':'); return i < 0 ? { owner: me.id, id: s } : { owner: s.slice(0, i), id: s.slice(i + 1) || MAIN }; };
     const refOf = (owner, id) => (owner === me.id ? (id || MAIN) : `${owner}:${id || MAIN}`);
@@ -587,7 +594,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       const banks = await bankList(store, owner);
       const bk = banks.find((b) => b.id === id);
       if (!bk) return null;
-      const level = isAdmin || owner === me.id ? 'edit' : isShared(bk.assignedTo, me) ? 'use' : null;
+      const level = isAdmin || owner === me.id || (await isLdOwner(owner)) ? 'edit' : isShared(bk.assignedTo, me) ? 'use' : null;
       return level ? { owner, id: bk.id, bk, banks, level } : null;
     }
     const testAccess = (t) => (t ? bankAccess(`${t.owner}:${t.bankId || MAIN}`) : null);
@@ -601,7 +608,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if (p === '/api/qbank/banks' && m === 'GET') {
       const owners = new Set([me.id]);
       for (const k of (await store.list({ prefix: 'qb:banks:' })).keys()) owners.add(k.slice('qb:banks:'.length));
-      if (isAdmin) for (const k of (await store.list({ prefix: 'qb:bank:' })).keys()) owners.add(k.slice('qb:bank:'.length).split(':')[0]);
+      if (isAdmin || me.role === 'ldlead') for (const k of (await store.list({ prefix: 'qb:bank:' })).keys()) owners.add(k.slice('qb:bank:'.length).split(':')[0]);
       const tests = await allTests();
       const out = [];
       for (const owner of owners) {

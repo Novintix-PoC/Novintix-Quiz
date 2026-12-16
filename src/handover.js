@@ -26,7 +26,7 @@ export function createHandover({ randHex }) {
   async function inventory(store, uid) {
     const out = [];
     for (const q of await values(store, 'quiz:')) if (q && q.owner === uid) out.push({ kind: 'quiz', id: q.id, title: q.title || 'Untitled quiz' });
-    for (const c of await values(store, 'ct:c:')) if (c && c.owner === uid) out.push({ kind: 'contest', id: c.id, title: c.title || 'Untitled check' });
+    // (Crossroads checks were retired: they are no longer listed to hand over.)
     const tests = (await values(store, 'qb:test:')).filter((t) => t && t.owner === uid);
     for (const bk of await bankList(store, uid)) {
       const qs = ((await store.get(BANK(uid, bk.id))) || {}).questions || [];

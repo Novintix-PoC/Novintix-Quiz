@@ -15,6 +15,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import compression from 'compression';
 import session from 'express-session';
 import MongoStoreSession from 'connect-mongo';
 import { WebSocketServer } from 'ws';
@@ -27,6 +28,7 @@ import { moveAccounts } from './src/accounts.js';
 import { createMyResults } from './src/my-results.js';
 import { createNotifier } from './src/notify.js';
 import { createAliases } from './src/aliases.js';
+import { readable as backupSheets, zipFiles } from './src/backup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -53,15 +55,18 @@ app.use((_req, res, next) => {
   if (IS_PROD) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
+// Pages, scripts, styles and API answers go out compressed (about 4 to 5 times smaller). Live game updates use the
+// WebSocket and are not affected.
+app.use(compression({ threshold: 1024 }));
 
 const clientIp = (req) => String(req.ip || req.socket.remoteAddress || 'local').replace(/^::ffff:/, '');
 // Headers a browser must never set itself (the server sets them).
 const STRIP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'cf-connecting-ip', 'x-verified-user', 'cookie']);
 // Player calls that carry a name and email: with someone signed in, their Microsoft name and email are used.
-const PLAYER_PATHS = [/^\/api\/practice-quiz\/[\w-]+\/(start|retake-request|retake-status)$/, /^\/api\/qbank\/t\/[\w-]+\/(start|retake|retake-request|retake-status)$/, /^\/api\/contest\/p\/[\w-]+\/(start|request)$/, /^\/api\/ld\/run\/[\w-]+\/start$/];
+const PLAYER_PATHS = [/^\/api\/practice-quiz\/[\w-]+\/(start|retake-request|retake-status)$/, /^\/api\/qbank\/t\/[\w-]+\/(start|retake|retake-request|retake-status)$/];
 const isPlayerPath = (p) => PLAYER_PATHS.some((re) => re.test(p));
 // Requests that the admin hears about in Teams (see src/notify.js).
-const ALERT_PATHS = /^\/api\/(host-requests(\/public)?|ld\/courses\/[\w-]+\/submit|practice-quiz\/[\w-]+\/retake-request|qbank\/t\/[\w-]+\/retake|contest\/p\/[A-Za-z0-9]{7}\/request)$/;
+const ALERT_PATHS = /^\/api\/(host-requests(\/public)?|practice-quiz\/[\w-]+\/retake-request|qbank\/t\/[\w-]+\/retake)$/;
 
 async function start() {
   if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) throw new Error('SESSION_SECRET must be set and be at least 32 characters long.');
@@ -86,15 +91,31 @@ async function start() {
     TEAMS: notifier, // its site() is the address for links in Teams messages // Teams messages when a quiz opens (src/notify.js)
   });
 
+  // Sign-in sessions live in MongoDB. Each is remembered here for 15 seconds, so a page and its API calls read the
+  // database once, not on every request; a change or sign-out forgets it at once.
+  const sessionStore = MongoStoreSession.create({ client: getClient(), collectionName: 'sessions', ttl: 60 * 60 * 24, autoRemove: 'native', touchAfter: 10 * 60 });
+  {
+    const seen = new Map();
+    const get = sessionStore.get.bind(sessionStore), set = sessionStore.set.bind(sessionStore), destroy = sessionStore.destroy.bind(sessionStore);
+    sessionStore.get = (sid, cb) => {
+      const c = seen.get(sid);
+      if (c && Date.now() - c.at < 15000) return cb(null, c.v ? JSON.parse(c.v) : c.v);
+      get(sid, (err, v) => { if (!err) { if (seen.size > 5000) seen.clear(); seen.set(sid, { at: Date.now(), v: v ? JSON.stringify(v) : v }); } cb(err, v); });
+    };
+    sessionStore.set = (sid, s, cb) => { seen.delete(sid); set(sid, s, cb); };
+    sessionStore.destroy = (sid, cb) => { seen.delete(sid); destroy(sid, cb); };
+  }
   const sessionMiddleware = session({
     name: 'quiz.sid',
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
-    store: MongoStoreSession.create({ client: getClient(), collectionName: 'sessions', ttl: 60 * 60 * 24, autoRemove: 'native' }),
+    store: sessionStore,
     cookie: { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 24 },
   });
-  app.use(sessionMiddleware);
+  // Files (scripts, styles, pictures, fonts) need no sign-in session: only pages, sign-in and the API read it.
+  const FILE = /\.(js|css|png|jpe?g|svg|ico|webp|gif|woff2?|ttf|json|mp3|ogg|wav)$/i;
+  app.use((req, res, next) => (FILE.test(req.path) && !req.path.startsWith('/api/') ? next() : sessionMiddleware(req, res, next)));
   const auth = createAuthRouter(hub, { testSignin: TEST_SIGNIN });
   app.use(auth);
 
@@ -112,7 +133,7 @@ async function start() {
   const whoIs = async (req) => { const t = req.get('x-host-token') || (await auth.tokenFor(req)); return t ? hub.userFromToken(t) : null; };
   const adminOnly = async (req, res, next) => { const me = await whoIs(req); if (!me || me.role !== 'admin' || !me.id) return res.status(403).json({ error: 'Only the admin can do that.' }); next(); };
 
-  // My results: a signed-in person's own Quiz Battles, tests, Self Assessments, courses and Crossroads checks.
+  // My results: a signed-in person's own Quiz Battles, Knowledge Tests and Self Assessments.
   app.get('/api/my/results', requireAuth, async (req, res) => {
     try { const u = req.session.user; res.json({ name: u.name || '', email: u.email, items: await myResults.list(u.email) }); }
     catch (e) { console.error('[my results]', e); res.status(500).json({ error: 'Could not load your results.' }); }
@@ -123,8 +144,8 @@ async function start() {
     if (!r) return res.status(404).json({ error: 'This result is not yours, or it was deleted.' });
     res.json(r);
   });
-  app.get('/me', requireAuth, (_req, res) => res.sendFile(path.join(__dirname, 'public', 'me.html')));
-  app.get('/me.html', (_req, res) => res.redirect('/me'));
+  app.get('/me', requireAuth, (_req, _res, next) => next()); // signed in: the page itself is sent below, with the others
+
 
   // Link old players (admin): names typed before Microsoft sign-in, linked to people (src/aliases.js).
   const aliases = createAliases(store, { people: () => hub.people(), domain: process.env.ALLOWED_EMAIL_DOMAIN || '' });
@@ -137,6 +158,14 @@ async function start() {
   });
   app.post('/api/admin/aliases/exact', adminOnly, async (req, res) => { const me = await whoIs(req); const r = await aliases.linkExact(me && me.email); myResults.forget(); res.json(r); });
   app.delete('/api/admin/aliases', adminOnly, async (req, res) => { const r = await aliases.unlink(String(req.query.key || '')); myResults.forget(); res.json(r); });
+
+  // Backup (admin): every record (the app's /api/admin/export), plus these two: readable sheets for Excel, and a .zip
+  // of the uploaded pictures and music (src/backup.js).
+  app.get('/api/admin/backup/sheets', adminOnly, async (_req, res) => { try { res.json(await backupSheets(store)); } catch (e) { console.error('[backup]', e); res.status(500).json({ error: 'Could not read the data.' }); } });
+  app.get('/api/admin/backup/files', adminOnly, async (_req, res) => {
+    try { await zipFiles(UPLOAD_DIR, res, `quiz-live-pictures-and-music-${new Date().toISOString().slice(0, 10)}.zip`); }
+    catch (e) { console.error('[backup files]', e); if (!res.headersSent) res.status(500).json({ error: 'Could not pack the files.' }); else res.end(); }
+  });
 
   // Teams alerts (admin): the channel's workflow address, which events, a test message and the recent log.
   app.get('/api/admin/notify', adminOnly, async (_req, res) => res.json(await notifier.settings()));
@@ -199,7 +228,31 @@ async function start() {
   });
   // Players sign in with Microsoft before the join page (the host page has its own sign-in, with the admin's backup).
   if (PLAYER_SIGNIN) app.get(['/play', '/play.html', '/qbank', '/qbank.html'], requireAuth);
-  app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], setHeaders: (res) => res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate') }));
+  // Pages carry the build's version on their scripts and styles (?v=<version>): a browser keeps those files for a year
+  // and fetches them again only after the next deploy. The pages themselves are always checked.
+  const PUBLIC = path.join(__dirname, 'public');
+  const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(PUBLIC, 'version.json'), 'utf8')).version || ''; } catch { return ''; } })();
+  const v = encodeURIComponent(VERSION || String(Date.now()));
+  const pages = new Map();
+  const versioned = (html) => html
+    .replace(/(<head[^>]*>)/i, `$1\n  <meta name="ql-ver" content="${v}">`)
+    .replace(/\b(src|href)="(\/[^"?#]+\.(?:js|css|png|svg|ico|webp))"/g, `$1="$2?v=${v}"`);
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    if (req.query.v) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    let p = req.path === '/' ? '/index.html' : req.path;
+    if (!path.extname(p)) p += '.html';
+    if (!p.endsWith('.html')) return next();
+    const file = path.join(PUBLIC, path.normalize(p));
+    if (!file.startsWith(PUBLIC + path.sep)) return next();
+    let html = pages.get(file);
+    if (html === undefined) { try { html = versioned(fs.readFileSync(file, 'utf8')); } catch { html = null; } pages.set(file, html); }
+    if (html === null) return next();
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(html);
+  });
+  app.use(express.static(PUBLIC, { extensions: ['html'], cacheControl: false, setHeaders: (res) => { if (!res.getHeader('Cache-Control')) res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate'); } }));
 
   // Live connections. Signed-in players are joined under their Microsoft name and email.
   server.on('upgrade', (request, socket, head) => {

@@ -6,7 +6,7 @@
  */
 window.QLHostReq = (function () {
   const TYPES = [['live', 'Live quiz', 'Quiz Battle in a meeting, with a live leaderboard'], ['self', 'Self Assessment', 'People take it on their own, any time'],
-    ['test', 'Knowledge Test', 'A scored test from a question bank'], ['crossroads', 'Crossroads check', 'Workplace scenarios and choices'], ['other', 'Not sure yet', 'The admin will suggest one']];
+    ['test', 'Knowledge Test', 'A scored test from a question bank'], ['other', 'Not sure yet', 'The admin will suggest one']];
   const HELP = [['questions', 'Writing the questions'], ['setup', 'Setting it up'], ['running', 'Running it live'], ['results', 'Results and reports']];
   const STATUS = { pending: ['Waiting for the admin', 'wait'], info: ['The admin needs more information', 'info'], approved: ['Approved', 'good'], assigned: ['A host will run it', 'good'],
     declined: ['Not approved', 'bad'], withdrawn: ['Withdrawn', 'off'] };
@@ -148,7 +148,7 @@ window.QLHostReq = (function () {
         h('div', null, h('h2', { class: 'hr-light-title' }, 'Request to host'), h('p', { class: 'muted', style: 'margin:2px 0 0' }, pubMode ? 'No sign-in needed. The admin replies here.' : [me.name, me.email].filter(Boolean).join(' · '))),
         pubMode ? h('div', { class: 'hr-grid' }, h('div', null, h('label', { for: 'hr-name' }, 'Your name'), nm), h('div', null, h('label', { for: 'hr-email' }, 'Work email'), em)) : null,
         h('div', null, h('label', { for: 'hr-title' }, 'What do you want to run?'), title),
-        h('div', null, h('label', null, 'Type'), chips('hr-type', [['live', '⚡ Live quiz'], ['self', 'Self assessment'], ['test', 'Knowledge test'], ['crossroads', 'Crossroads']], 0, 'Type')),
+        h('div', null, h('label', null, 'Type'), chips('hr-type', [['live', '⚡ Live quiz'], ['self', 'Self assessment'], ['test', 'Knowledge test']], 0, 'Type')),
         h('div', null, h('label', { for: 'hr-date' }, 'When is it?'), h('div', { class: 'hr-when' }, date, chips('hr-len', [['day', '1 day'], ['week', '1 week'], ['month', '1 month']], 0, 'How long')),
           h('p', { class: 'muted small', style: 'margin:6px 0 0' }, 'How long you need host access from that date.')),
         h('div', null, h('label', { for: 'hr-note' }, 'Anything the admin should know? (optional)'), note),

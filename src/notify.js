@@ -1,7 +1,7 @@
 /**
  * Teams channel alerts for the admin. Microsoft Teams "Workflows" gives a channel a web address
  * ("Post to a channel when a webhook request is received"); the app posts a short card there when someone asks for something.
- *   notify:teams   { url, on: { hostreq, course, retake, crossroads }, players, log: [{ at, kind, text, ok, error }] }
+ *   notify:teams   { url, on: { hostreq, retake }, players, log: [{ at, kind, text, ok, error }] }
  *     players: the address of the admin's "message each player" workflow (one personal Teams chat per person, from the Workflows bot).
  * When a Quiz Battle, Knowledge Test or Self Assessment opens, the host can tell the people in its groups: a personal message
  * to each (players workflow) and a post in each group's own Teams chat (the group's teamsUrl).
@@ -10,9 +10,7 @@
 const KEY = 'notify:teams';
 export const EVENTS = {
   hostreq: 'New host requests (and requests for more hosting time)',
-  course: 'Courses sent for approval',
   retake: 'Retake requests (Knowledge Tests and Self Assessments)',
-  crossroads: 'Crossroads join requests',
 };
 const HOSTS = ['.logic.azure.com', '.powerplatform.com', '.powerautomate.com', '.api.powerplatform.com', '.webhook.office.com'];
 
@@ -31,7 +29,7 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
   const local = (u) => /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(u);
   let learned = '';
   const site = () => (configured && !local(configured) ? configured : learned || configured);
-  const get = async () => ({ url: '', on: { hostreq: true, course: true, retake: true, crossroads: true }, log: [], ...((await store.get(KEY)) || {}) });
+  const get = async () => ({ url: '', on: { hostreq: true, retake: true }, log: [], ...((await store.get(KEY)) || {}) });
 
   function card(title, facts, link, linkText) {
     const body = [
@@ -81,12 +79,6 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
         [['From', `${r.name || ''} (${r.email || ''})`], ['For', r.title], ['Why', r.purpose], ['Until', r.until ? new Date(r.until).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '']],
         '/host', 'Open host requests');
     }
-    if ((mm = path.match(/^\/api\/ld\/courses\/([\w-]+)\/submit$/))) {
-      const c = out.course || (await store.get('ld:course:' + mm[1]));
-      if (!c) return;
-      return send('course', `Course sent for approval: ${c.title || 'Untitled'}`,
-        [['By', user ? `${user.name || ''} (${user.email || ''})` : ''], ['Note', c.review && c.review.note]], '/host', 'Open Courses');
-    }
     if ((mm = path.match(/^\/api\/practice-quiz\/([\w-]+)\/retake-request$/))) {
       const email = String(b.email || '').toLowerCase();
       return send('retake', `${b.name || email} asked to retake a Self Assessment`, [['Who', `${b.name || ''} (${email})`], ['Quiz', await practiceTitle(mm[1])]], '/host', 'Open Quiz Live');
@@ -97,13 +89,6 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
       const t = await store.get('qb:test:' + tid);
       const email = String(b.email || '').toLowerCase();
       return send('retake', `${b.name || email} asked to retake a Knowledge Test`, [['Who', `${b.name || ''} (${email})`], ['Test', t && t.title]], '/host', 'Open retake requests');
-    }
-    if ((mm = path.match(/^\/api\/contest\/p\/([A-Za-z0-9]{7})\/request$/))) {
-      if (out.status !== 'pending' || !/^Request sent/.test(out.message || '')) return;
-      const id = await store.get('ct:code:' + mm[1]);
-      const c = id ? await store.get('ct:l:' + id) : null;
-      return send('crossroads', `${b.name || b.email} asked to join a Crossroads challenge`,
-        [['Who', `${b.name || ''} (${String(b.email || '').toLowerCase()})`], ['Employee ID', b.empId], ['Challenge', c && c.title]], '/host', 'Open Crossroads');
     }
   }
   async function practiceTitle(slug) {
@@ -145,7 +130,7 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     const s = await get();
     if (!s.players || !people.length) return { skipped: true };
     const head = `${by} shared ${what === 'dashboard' ? 'a Dashboard' : 'a ' + what} with you`;
-    const c = card(head, [['Name', title], ['What you can do', { dashboard: 'View its rankings', quiz: 'Launch it and run its Quiz Battle', 'question bank': 'Run Knowledge Tests from it', 'Crossroads check': 'Launch it' }[what] || 'Open it']], site() ? site() + link : '', 'Open Quiz Live');
+    const c = card(head, [['Name', title], ['What you can do', { dashboard: 'View its rankings', quiz: 'Launch it and run its Quiz Battle', 'question bank': 'Run Knowledge Tests from it' }[what] || 'Open it']], site() ? site() + link : '', 'Open Quiz Live');
     const list = people.slice(0, 1000);
     const res = await post(s.players, { ...c, recipients: list, card: c.attachments[0].content, title: head, link: site() ? site() + link : '' });
     await record('share', `${head}: ${title} (${list.length} ${list.length === 1 ? 'person' : 'people'})`, res);

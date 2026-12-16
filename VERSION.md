@@ -14,7 +14,56 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-1200 — current benchmark (built locally, not deployed)
+## 2026.12.16-1500 — current benchmark (built locally, not deployed)
+
+Lighter and faster, a Backup page, and unused features retired
+- **Why only 3 could join:** the Azure Free plan allows 5 live connections. The host screen and the board took 2. On Basic B1 the limit is about 350 per server. DEPLOY.md lists the Azure settings to keep: Web sockets On, Always On On, Instance count 1.
+- **Capacity test (local, before and after):** 50, 150 and 250 signed-in players each joined one Quiz Battle and answered 5 questions.
+  - **Joining and answering:** every player joined and every answer was accepted.
+  - **Speed:** answers were acknowledged in about 1 ms (11 ms at worst). A new question reached all 250 players within 10 ms.
+  - **Memory:** about 115 MB.
+  - **Caveat:** Azure adds network and database time, and B1 has one core, but there is a wide margin.
+- **Smaller downloads:**
+  - **Compression:** pages, scripts, styles and API answers are compressed.
+  - **Host page:** 720 KB before, 124 KB now.
+  - **Player page:** 217 KB before, 39 KB now.
+  - **Caching:** scripts and styles carry the build number (?v=), so browsers keep them until the next deploy. Pages are always checked.
+  - **On demand:** the Dashboard script loads only when opened. The test player loads only for a Knowledge Test or Self Assessment.
+  - **Removed:** the retired features' scripts and about 30 KB of their styles.
+- **Smoother during a game:**
+  - **Timer updates:** the player's timer and counters update 4 times a second (was about 7). Nothing updates while the page is in the background.
+  - **Background shapes:** the moving shapes are switched off while a game or test is being played.
+- **Lighter server work:**
+  - **Sign-ins are remembered briefly:** 15 seconds for the session, 20 seconds for the account. Any change forgets them at once.
+  - **Plain files skip the session:** scripts, styles, pictures and fonts no longer read the sign-in session from the database.
+- **Menu → Backup (admin)**, with three downloads:
+  - the full backup (.ndjson, every record)
+  - a readable Excel file: Quiz Battles, Tests and Self Assessments, plus every Crossroads and Courses record, one sheet each
+  - every picture and music file (.zip)
+- **Retired:**
+  - **Removed from the site:** Crossroads (checks, launches, Jury, Panel, the Crossroads type on Request to host, its Teams alert and My results tab), L&D Courses (builder, approval, pilot testers, certificates, its Teams alert and My results tab), Dashboard Team insights, and the race track on the board.
+  - **Old links:** 7-character Crossroads codes and course links say the feature is retired.
+  - **Old data:** stays untouched in the database, and is in the Backup downloads.
+- **L&D roles now work on Knowledge Tests:**
+  - **Coordinator:** sees Knowledge Tests, Results (Knowledge Tests) and Groups.
+  - **Lead:** also sees and manages every coordinator's banks, tests and results, and can tell people in Teams about them.
+  - **Approval:** none.
+- **Passwords only for the admin:**
+  - **Removed:** host passwords, set-password links, "Change password" for hosts, and passwords on new accounts (a work email is required).
+  - **Kept:** the admin's backup password ("Change backup password").
+
+Checks
+- **New:** 28 checks. They cover:
+  - compression and caching headers
+  - removed files and API routes
+  - retired codes
+  - passwords
+  - all three backup downloads, and who may download
+- **Updated:** the request, alert and L&D checks for the retired features.
+- **All pass:** 31, 28, 13, 24, 26, 14, 10, 28, 8, 14 and 5.
+- **In a browser:** every menu item was opened as admin, host, L&D coordinator and L&D lead, with no page errors. The Excel backup downloads. The coordinator's pages make no refused calls.
+
+## 2026.12.16-1200 — built locally, not deployed (replaced by the build above before deploying)
 
 Departments from Entra ID in Groups
 - **The department and job title are read from Entra ID at Microsoft sign-in.** They come from Microsoft Graph /me, which the sign-in's User.Read permission already allows, so IT changes nothing. If Graph does not answer within 4 seconds, sign-in goes on without it. A sign-in without a department keeps the last one known.
