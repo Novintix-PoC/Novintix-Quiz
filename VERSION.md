@@ -14,7 +14,35 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16-1030 — current benchmark (built locally, not deployed)
+## 2026.12.16-1115 — current benchmark (built locally, not deployed)
+
+Link old players
+- **New admin page: Menu → Link old players (🔗).** Before Microsoft sign-in, players typed their own names. This page lists every name from past Quiz Battles, Knowledge Tests and Self Assessments that is not tied to a work email.
+  - **Each row** shows the name typed, the email typed (or "no email typed"), how many games, and when they last played.
+  - **A suggested person:** "same name" when the name, or the part of a personal email before the @, matches exactly one person. "Similar name" when the first name and last initial match.
+  - **Link** takes the suggestion, and **Someone else…** searches for any person by name or work email.
+  - **Link all exact matches** does the sure ones in one click.
+  - **The Linked list** groups the old names under each person, with **Undo** for each.
+- **What linking changes:**
+  - **My results:** the person sees their old games, ranks and answers.
+  - **Dashboards:** every series counts the old and new games as one person.
+  - **The old results themselves are not changed.** The links are kept separately (alias:...), so a link can be undone at any time.
+- **Not listed:** players who typed a work email, because those games already count for them.
+
+Checks
+- **New:** 14 checks. They cover:
+  - who can link
+  - which names are listed
+  - the suggestions
+  - linking exact matches
+  - old games in My results
+  - only work emails accepted
+  - one person across old and new games on a Dashboard
+  - undo
+- **All other checks pass again:** 31, 30, 13, 24, 26, 8, 10 and 7.
+- **In a browser:** the page with suggestions and the person search. No page errors.
+
+## 2026.12.16-1030 — built locally, not deployed (replaced by the build above before deploying)
 
 Sharing by Microsoft identity
 - **One 🤝 Share window everywhere,** for quizzes, question banks, Crossroads checks and Dashboard series. "Assign" is now called "Share" and shows how many people have it, for example "🤝 Share (3)".

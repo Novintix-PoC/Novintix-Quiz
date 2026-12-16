@@ -2,8 +2,11 @@
  * My results: everything one person (by their Microsoft email) has done, for the /me page.
  *   Quiz Battles (saved games they played), Knowledge Tests, Self Assessments, course tests (and certificates),
  *   Crossroads checks. Each with its date, score and a link to the personal report.
+ * Old games played under a typed name count for the person the admin linked that name to (aliases.js).
  * The stored records are read once a minute into a small index by email, not on every visit.
  */
+import { loadAliases, aliasFor } from './aliases.js';
+
 const MINUTE = 60000;
 const lc = (e) => String(e || '').trim().toLowerCase();
 
@@ -13,20 +16,25 @@ export function createMyResults(store) {
   const pctOf = (right, total) => (total ? Math.round((right / total) * 1000) / 10 : 0);
   async function build() {
     const by = new Map();
+    const aliases = await loadAliases(store);
+    const whose = (email, name) => aliasFor(aliases, email, name) || email;
     const add = (email, item) => { const k = lc(email); if (!k) return; if (!by.has(k)) by.set(k, []); by.get(k).push(item); };
     // Quiz Battles: every saved game with this player in it.
     for (const [, r] of await store.list({ prefix: 'result:' })) {
       if (!r || !Array.isArray(r.players)) continue;
       const total = (r.questions || []).length;
       for (const pl of r.players) {
-        if (!pl.email) continue;
-        add(pl.email, { kind: 'battle', id: r.id, title: r.title || 'Quiz Battle', at: r.endedAt || r.savedAt || 0, rank: pl.rank, of: r.players.length, score: pl.score, right: pl.correctCount || 0, total, pct: pctOf(pl.correctCount || 0, total), finished: !!r.finished });
+        const who = whose(pl.email, pl.name);
+        if (!who) continue;
+        add(who, { kind: 'battle', id: r.id, title: r.title || 'Quiz Battle', at: r.endedAt || r.savedAt || 0, rank: pl.rank, of: r.players.length, score: pl.score, right: pl.correctCount || 0, total, pct: pctOf(pl.correctCount || 0, total), finished: !!r.finished });
       }
     }
     // Knowledge Tests, Self Assessments and course tests.
     const courses = new Map();
     for (const [, a] of await store.list({ prefix: 'qb:attempt:' })) {
-      if (!a || !a.email || !a.done || a.ldTest) continue; // pilot tries of a course are not results
+      if (!a || !a.done || a.ldTest) continue; // pilot tries of a course are not results
+      const who = whose(a.email, a.name);
+      if (!who) continue;
       const total = (a.questions || []).length;
       const right = (a.answers || []).filter((x) => x && x.correct).length;
       const kind = a.source === 'self' ? 'self' : a.source === 'course' ? 'course' : 'test';
@@ -37,7 +45,7 @@ export function createMyResults(store) {
         if (c) { item.title = c.title || item.title; item.part = a.ldKind === 'final' ? 'Final test' : 'Module quiz'; }
         if (c && a.ldKind === 'final') { item.passMark = c.final && c.final.passMark; item.passed = item.pct >= (item.passMark || 0); if (item.passed) item.certificate = `/api/ld/cert/${a.id}`; }
       }
-      add(a.email, item);
+      add(who, item);
     }
     // Crossroads checks.
     const launches = new Map();
@@ -61,7 +69,8 @@ export function createMyResults(store) {
     // One saved Quiz Battle, as this player saw it: their own row and the questions (never other players' answers).
     async battle(email, id) {
       const r = await store.get('result:' + id);
-      const me = r && (r.players || []).find((p) => lc(p.email) === lc(email));
+      const aliases = await loadAliases(store);
+      const me = r && (r.players || []).find((p) => lc(aliasFor(aliases, p.email, p.name) || p.email) === lc(email));
       if (!me) return null;
       const letter = (i) => String.fromCharCode(65 + i);
       const answer = (q) => {

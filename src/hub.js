@@ -15,6 +15,7 @@ import { createHostRequests, accessState } from './host-requests.js';
 import { createCourses } from './courses.js';
 import { checkUrl as teamsUrlProblem } from './notify.js';
 import { isShared, isGroupKey, looksLikeEmail, emailsOf } from './sharing.js';
+import { loadAliases, aliasFor } from './aliases.js';
 
 const EMIT_THROTTLE_MS = 200; // batch live updates when many players answer at once
 const MAX_PLAYERS = 1000;
@@ -1687,7 +1688,10 @@ export class HubCore {
         if (!mm[2] && m === 'DELETE') { await this.ctx.storage.delete(SERIES(x.id)); return json({ ok: true }); }
         if (mm[2] && m === 'GET') {
           // Every event in the series, oldest first, and each person's result in each event. The page ranks them.
-          const key = (email, name) => { const k = email ? String(email).toLowerCase() : 'name:' + String(name || '').trim().toLowerCase(); let t = k, guard = 0; while (x.merges[t] && guard++ < 10) t = x.merges[t]; return t; };
+          // Old games under a typed name count for the person the admin linked it to (Link old players, aliases.js).
+          const aliases = await loadAliases(this.ctx.storage);
+          const linked = (email, name) => aliasFor(aliases, email, name) || email;
+          const key = (email0, name) => { const email = linked(email0, name); const k = email ? String(email).toLowerCase() : 'name:' + String(name || '').trim().toLowerCase(); let t = k, guard = 0; while (x.merges[t] && guard++ < 10) t = x.merges[t]; return t; };
           const events = [], people = new Map();
           // Names and departments from the groups, by email.
           const depts = new Map(), groupNames = new Map();
@@ -1708,7 +1712,7 @@ export class HubCore {
               ev.organizer = { key: k, email: em };
             }
             for (const pl of r.players) {
-              const pr = touch(key(pl.email, pl.name), pl.name, pl.email, at);
+              const pr = touch(key(pl.email, pl.name), pl.name, linked(pl.email, pl.name), at);
               const prev = pr.results[ev.id];
               if (prev && prev.points >= (pl.score || 0)) continue; // the same person twice (merged emails): keep the better
               pr.results[ev.id] = { points: pl.score || 0, correct: pl.correctCount || 0, total: r.questions.length, rank: pl.rank, away: pl.away || 0 };
@@ -1728,7 +1732,7 @@ export class HubCore {
               events.push(ev);
               const scores = atts.map(([, a]) => a.score || 0);
               for (const [k, a] of atts) {
-                const pr = touch(k, a.name, a.email, a.finishedAt || 0);
+                const pr = touch(k, a.name, linked(a.email, a.name), a.finishedAt || 0);
                 pr.results[ev.id] = { points: a.score || 0, correct: a.score || 0, total: a.questions.length, rank: 1 + scores.filter((v) => v > (a.score || 0)).length, away: a.away || 0 };
               }
             }

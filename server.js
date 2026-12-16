@@ -26,6 +26,7 @@ import { createAzureAI } from './src/azure-openai.js';
 import { moveAccounts } from './src/accounts.js';
 import { createMyResults } from './src/my-results.js';
 import { createNotifier } from './src/notify.js';
+import { createAliases } from './src/aliases.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -124,6 +125,18 @@ async function start() {
   });
   app.get('/me', requireAuth, (_req, res) => res.sendFile(path.join(__dirname, 'public', 'me.html')));
   app.get('/me.html', (_req, res) => res.redirect('/me'));
+
+  // Link old players (admin): names typed before Microsoft sign-in, linked to people (src/aliases.js).
+  const aliases = createAliases(store, { people: () => hub.people(), domain: process.env.ALLOWED_EMAIL_DOMAIN || '' });
+  app.get('/api/admin/aliases', adminOnly, async (_req, res) => res.json(await aliases.overview()));
+  app.post('/api/admin/aliases', adminOnly, jsonBody, async (req, res) => {
+    const me = await whoIs(req);
+    const r = await aliases.link(req.body && req.body.key, req.body && req.body.email, me && me.email);
+    myResults.forget();
+    res.status(r.error ? 400 : 200).json(r);
+  });
+  app.post('/api/admin/aliases/exact', adminOnly, async (req, res) => { const me = await whoIs(req); const r = await aliases.linkExact(me && me.email); myResults.forget(); res.json(r); });
+  app.delete('/api/admin/aliases', adminOnly, async (req, res) => { const r = await aliases.unlink(String(req.query.key || '')); myResults.forget(); res.json(r); });
 
   // Teams alerts (admin): the channel's workflow address, which events, a test message and the recent log.
   app.get('/api/admin/notify', adminOnly, async (_req, res) => res.json(await notifier.settings()));
