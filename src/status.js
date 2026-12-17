@@ -9,7 +9,11 @@
  *     storage over 80%, database not answering, many errors. Each is posted to the admin's Teams channel (src/notify.js),
  *     at most once a day.
  *   status:settings { dbLimitMB, diskLimitMB, memLimitMB }   (B1 defaults: disk 10 GB, memory 1.75 GB)
+ *   - While a Quiz Battle runs, the server is read every 5 seconds and the highest values are kept for that game
+ *     (status:game:<YYYYMMDDHHmm>-<code>, 90 days): players connected, memory, processor, slowest server response
+ *     (event-loop delay) and how many games ran at once. Saved every minute while it runs, so a restart loses at most one.
  */
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +21,7 @@ import path from 'node:path';
 const MB = 1024 * 1024;
 const SETTINGS = 'status:settings';
 const SNAP = 'status:snap:';
+const GAME = 'status:game:';
 const DEFAULTS = { dbLimitMB: 0, diskLimitMB: 10240, memLimitMB: 1792 };
 const round = (x, d = 1) => Math.round(x * 10 ** d) / 10 ** d;
 // What each kind of record is, for the breakdown (by the start of its key in the general store).
@@ -153,13 +158,74 @@ export function createStatus({ db, store, uploadDir, hub, wss, notifier, version
   async function trend() {
     return [...(await store.list({ prefix: SNAP })).values()].filter(Boolean).sort((a, b) => a.at - b.at);
   }
+  // ---- each Quiz Battle's highest load
+  const lag = monitorEventLoopDelay({ resolution: 20 });
+  lag.enable();
+  let lastCpu = process.cpuUsage(), lastCpuAt = Date.now();
+  const watching = new Map(); // game code -> record
+  const minuteKey = (t) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 16).replace(/\D/g, '');
+  async function hostName(id) {
+    try { const u = id && hub.getUser ? await hub.getUser(id) : null; return u ? u.name || u.email || u.id : ''; } catch { return ''; }
+  }
+  async function saveGame(rec) {
+    try { const { savedAt, ...out } = rec; await store.put(GAME + rec.key, out); rec.savedAt = Date.now(); } catch (e) { origError('[status] game save', e.message); }
+  }
+  async function sample() {
+    const now = Date.now();
+    const cpu = process.cpuUsage(lastCpu);
+    const cpuPct = round(((cpu.user + cpu.system) / 1000 / Math.max(1, now - lastCpuAt) / os.cpus().length) * 100);
+    lastCpu = process.cpuUsage(); lastCpuAt = now;
+    const lagMs = round(lag.max / 1e6, 0); lag.reset();
+    const set = await settings().catch(() => DEFAULTS);
+    const memMB = round(process.memoryUsage().rss / MB, 0);
+    const live = [...(hub.games || new Map()).values()].filter((g) => g.state !== 'ended');
+    const seen = new Set();
+    for (const g of live) {
+      seen.add(g.code);
+      let rec = watching.get(g.code);
+      if (!rec) {
+        rec = { key: `${minuteKey(g.createdAt || now)}-${g.code}`, code: g.code, title: (g.quiz && g.quiz.title) || '', host: await hostName(g.launchedBy || g.owner),
+          startedAt: g.createdAt || now, endedAt: 0, peakPlayers: 0, joined: 0, peakMemMB: 0, memLimitMB: set.memLimitMB, peakCpuPct: 0, peakLagMs: 0, peakGames: 0, samples: 0, savedAt: 0 };
+        watching.set(g.code, rec);
+      }
+      const connected = [...g.players.values()].filter((p) => p.connected !== false).length;
+      rec.peakPlayers = Math.max(rec.peakPlayers, connected);
+      rec.joined = Math.max(rec.joined, g.players.size);
+      rec.peakMemMB = Math.max(rec.peakMemMB, memMB);
+      rec.peakCpuPct = Math.max(rec.peakCpuPct, cpuPct);
+      rec.peakLagMs = Math.max(rec.peakLagMs, lagMs);
+      rec.peakGames = Math.max(rec.peakGames, live.length);
+      rec.samples++;
+      rec.lastAt = now;
+      if (now - rec.savedAt >= 60e3) await saveGame(rec);
+    }
+    // Finished or closed games: save their final record.
+    for (const [code, rec] of watching) {
+      if (seen.has(code)) continue;
+      const g = hub.games && hub.games.get(code);
+      rec.endedAt = (g && g.endedAt) || rec.lastAt || now;
+      await saveGame(rec);
+      watching.delete(code);
+    }
+  }
+  async function games() {
+    const cutoff = minuteKey(Date.now() - 90 * 86400e3);
+    const out = [];
+    for (const [k, v] of (await store.list({ prefix: GAME }))) {
+      if (k.slice(GAME.length) < cutoff) { await store.delete(k); continue; }
+      if (v) out.push({ ...v, live: watching.has(v.code) && !v.endedAt });
+    }
+    return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, 200);
+  }
+
   function start() {
     setTimeout(snapshot, 60 * 1000).unref(); // a first one a minute after start
     setInterval(snapshot, 3600 * 1000).unref();
+    setInterval(() => { sample().catch((e) => origError('[status] sample', e.message)); }, 5000).unref();
   }
 
   return {
-    report, trend, snapshot, start,
+    report, trend, snapshot, start, games, sample,
     async saveSettings(b) {
       const n = (v, min, max) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= min && x <= max ? x : null; };
       const cur = await settings();

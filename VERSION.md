@@ -14,7 +14,41 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.17.1329 — current benchmark (built locally, not deployed)
+## 2026.12.17.1722 — current benchmark (built locally, not deployed)
+
+Includes everything in 2026.12.17.1329 (simpler host requests), which was not deployed on its own.
+
+Load during games (System status)
+- **A new card on System status, "Load during games".** It covers each Quiz Battle and shows:
+  - the game, its code and host
+  - when it ran and for how long
+  - the most players connected at once, of everyone who joined
+  - peak memory, with % of the plan
+  - peak processor (share of the plan's processor)
+  - the slowest server response
+  - how many games ran at the same time
+  - a verdict: Comfortable, Busy or Strained
+- **How it works:**
+  - **Readings:** while a battle runs, the server is read every 5 seconds and the highest values are kept.
+  - **Saving:** every minute while it runs, and once more when it ends. A restart mid-game loses at most a minute of readings.
+  - **Storage:** records are kept for 90 days (status:game:<time>-<code>), up to 200 shown.
+- **Slowest response** is how long the server was held up before it could answer (event-loop delay). Under 100 ms is not noticeable.
+- **Thresholds:**
+  - Busy: memory 60%, processor 60% or response 300 ms
+  - Strained: memory 80%, processor 85% or response 1 second
+- Only the admin sees it.
+
+Checks
+- **New:** 9 checks. A battle with 30 players is recorded with:
+  - 30 of 30 players
+  - memory, processor, response and games at once
+  - the host's name
+  - ended and saved
+  - admin only
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 8, 14 and 5.
+- **In a browser:** the card shows with no page errors and fits a phone screen.
+
+## 2026.12.17.1329 — built locally, not deployed (replaced by 2026.12.17.1722)
 
 Simpler host requests
 - **One form, after Microsoft sign-in.** The /request link sends people to sign in first. The form without sign-in is gone, along with its private status keys and the old "the admin will send a link to choose your password" wording.

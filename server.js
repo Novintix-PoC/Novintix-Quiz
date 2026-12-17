@@ -164,7 +164,7 @@ async function start() {
   // System status (admin): health, storage and its trend, and warnings to Teams (src/status.js).
   const status = createStatus({ db, store, uploadDir: UPLOAD_DIR, hub, wss, notifier, version: VERSION_TEXT });
   status.start();
-  app.get('/api/admin/status', adminOnly, async (_req, res) => { try { res.json({ ...(await status.report()), trend: await status.trend() }); } catch (e) { console.error('[status]', e); res.status(500).json({ error: 'Could not read the status.' }); } });
+  app.get('/api/admin/status', adminOnly, async (_req, res) => { try { res.json({ ...(await status.report()), trend: await status.trend(), games: await status.games() }); } catch (e) { console.error('[status]', e); res.status(500).json({ error: 'Could not read the status.' }); } });
   // Take a snapshot now (it also checks the warnings), instead of waiting for the hourly one.
   app.post('/api/admin/status/snapshot', adminOnly, async (_req, res) => { await status.snapshot(); res.json({ ok: true }); });
   app.put('/api/admin/status/settings', adminOnly, jsonBody, async (req, res) => { const r = await status.saveSettings(req.body || {}); res.status(r.error ? 400 : 200).json(r); });

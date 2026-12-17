@@ -1629,6 +1629,37 @@ let shuffleDraft = null;
       const box = h('div', { class: 'st-chart-wrap' }); box.innerHTML = svg;
       return h('div', { class: 'stack', style: 'gap:6px' }, box, h('p', { class: 'small', style: 'margin:0' }, h('span', { class: 'st-key l1' }), ' Database  ', h('span', { class: 'st-key l2' }), ' Pictures and music'));
     };
+    // Each Quiz Battle's highest load (read every 5 seconds while it runs; 90 days kept).
+    const gamesCard = () => {
+      const list = r.games || [];
+      const when = (t) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      const mins = (g) => Math.max(1, Math.round(((g.endedAt || g.lastAt || Date.now()) - g.startedAt) / 60000));
+      const verdict = (g) => {
+        const memPct = g.memLimitMB ? (g.peakMemMB / g.memLimitMB) * 100 : 0;
+        if (memPct >= 80 || g.peakCpuPct >= 85 || g.peakLagMs >= 1000) return ['bad', 'Strained'];
+        if (memPct >= 60 || g.peakCpuPct >= 60 || g.peakLagMs >= 300) return ['warn', 'Busy'];
+        return ['good', 'Comfortable'];
+      };
+      const rows = list.map((g) => {
+        const [cls, word] = verdict(g);
+        const memPct = g.memLimitMB ? Math.round((g.peakMemMB / g.memLimitMB) * 100) : null;
+        return [
+          h('span', null, h('b', null, g.title || 'Quiz Battle'), h('br'), h('span', { class: 'muted small' }, `${g.code}${g.host ? ' · ' + g.host : ''}`)),
+          h('span', null, when(g.startedAt), h('br'), h('span', { class: 'muted small' }, g.live ? 'running now' : `${mins(g)} min`)),
+          h('span', null, String(g.peakPlayers), h('span', { class: 'muted small' }, ` of ${g.joined}`)),
+          `${g.peakMemMB} MB${memPct != null ? ` (${memPct}%)` : ''}`,
+          `${g.peakCpuPct}%`,
+          `${g.peakLagMs} ms`,
+          String(g.peakGames),
+          h('span', { class: `st-pill ${cls}` }, word),
+        ];
+      });
+      return h('div', { class: 'card stack' },
+        h('h3', { style: 'margin:0' }, '🎮 Load during games'),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'The highest values while each Quiz Battle ran, read every 5 seconds. Players: most connected at once, of everyone who joined. Processor: share of the plan\'s processor. Slowest: the longest the server was held up before it could answer (under 100 ms is not noticeable). Games: how many ran at the same time. Kept for 90 days.'),
+        list.length ? table(['Game', 'When', 'Players', 'Memory', 'Processor', 'Slowest', 'Games', ''], rows)
+          : h('p', { class: 'muted small', style: 'margin:0' }, 'No games recorded yet. The next Quiz Battle will appear here.'));
+    };
     const set = r.settings;
     const dbIn = h('input', { type: 'number', min: 0, step: 1, value: set.dbLimitMB || '', placeholder: 'e.g. 512', style: 'max-width:140px' });
     const preset = h('select', { 'aria-label': 'MongoDB Atlas tier', onchange: (e) => { if (e.target.value) dbIn.value = e.target.value; } },
@@ -1660,6 +1691,7 @@ let shuffleDraft = null;
             ['Processor load (1 min)', `${r.server.load.toFixed(2)} on ${r.server.cpus} ${r.server.cpus === 1 ? 'core' : 'cores'}`],
             ['Live games / players / connections', `${r.server.games} / ${r.server.players} / ${r.server.connections}`],
             ['Database response', r.ping.ok ? `${r.ping.ms} ms` : 'not answering'], ['Errors in the last hour', String(r.server.errorsLastHour)], ['Node.js', r.server.node]])),
+        gamesCard(),
         h('form', { class: 'card stack', onsubmit: async (e) => { e.preventDefault(); err.textContent = '';
             try { await api('PUT', '/api/admin/status/settings', { dbLimitMB: dbIn.value === '' ? 0 : Number(dbIn.value), diskLimitMB: Number(diskIn.value), memLimitMB: Number(memIn.value) }); QL.toast('Saved'); showStatus(); }
             catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; } } },
