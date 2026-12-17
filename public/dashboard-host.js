@@ -230,7 +230,7 @@
               h('button', { onclick: async () => { const a = fromSel.value, b = toSel.value; if (!a || !b || a === b) return QL.toast('Choose two different people'); s.merges = { ...(s.merges || {}), [a]: b }; await persist(); series(id); } }, 'Merge')),
             merged.length ? h('div', { class: 'stack' }, ...merged.map(([a, b]) => h('div', { class: 'row', style: 'gap:8px' }, h('span', { class: 'small' }, `${a.replace(/^name:/, '')} → ${b.replace(/^name:/, '')}`),
               h('button', { class: 'small', onclick: async () => { const m = { ...s.merges }; delete m[a]; s.merges = m; await persist(); series(id); } }, 'Undo')))) : null));
-        body.replaceChildren(methodBar, cards, rows.length ? h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, 'Top 3'), podium) : null,
+        QL.mount(body, methodBar, cards, rows.length ? h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, 'Top 3'), podium) : null,
           h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h3', { class: 'card-h', style: 'margin:0' }, `Ranking · ${methodLabel(s)}`), h('span', { class: 'spacer' }), h('span', { class: 'muted small' }, plural(rows.length, 'person', 'people'))),
             rows.length ? table : h('p', { class: 'muted', style: 'margin:0' }, 'No results in these events yet.')),
           orgCard, evs.length ? grid : null, admin ? mergeBox : null);

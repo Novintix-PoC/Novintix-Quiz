@@ -14,7 +14,21 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.17.2004 — current benchmark (built locally, not deployed)
+## 2026.12.17.2337 — current benchmark (built locally, not deployed)
+
+Dashboard fixes
+- **Summary tiles** (Events, People, Average accuracy, Leading): the label, number and note ran together on one line, for example "Events55 battles".
+  - **Cause:** their styles (qcc-cards, qcc-card) were removed with Crossroads, which shared them.
+  - **Fix:** the styles are back, as before.
+- **Ranking and event tables, and the event rows:** these had lost their styles too (ct-table, ct-tablewrap, ct-row, ct-row-main, ct-row-actions, ct-check). They are restored, with numbers right-aligned in even columns.
+- **Stray "null" text:** "null" or "nullnull" showed between sections when a section was empty, such as no Top 3, no organizers or no event grid. The page now skips empty sections.
+- **Other pages:** every page script was checked for the same two problems. No other unstyled names or stray "null" were found.
+
+Checks
+- **All checks pass:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 8, 14 and 5.
+- **In a browser:** a series with two battles shows the tiles, Top 3, ranking table and event list correctly, with no "null" text and no page errors.
+
+## 2026.12.17.2004 — deployed
 
 Includes 2026.12.17.1922 (group suggestions) and the 1742 fix.
 

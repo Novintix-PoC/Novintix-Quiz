@@ -86,6 +86,22 @@
     .db-methods button.on { background: var(--accent); color: var(--accent-ink); }
     .db-opts { gap: 12px; flex-wrap: wrap; align-items: center; }
     .db-opts input, .db-opts select { width: auto; display: inline-block; }
+    /* Dashboard tables and rows (these styles were shared with Crossroads) */
+    .ct-check { display: inline-flex; gap: 6px; align-items: center; font-weight: 500; }
+    .ct-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+    .ct-row-main { flex: 1 1 320px; min-width: 0; display: grid; gap: 4px; }
+    .ct-row-title b { font-size: 1.05rem; }
+    .ct-row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .ct-tablewrap { overflow-x: auto; }
+    .ct-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    .ct-table th, .ct-table td { text-align: left; padding: 8px; border-top: 1px solid var(--line); vertical-align: top; }
+    .ct-table th { background: var(--surface-2); white-space: nowrap; }
+    .ct-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .ct-table tr.ct-top td { font-weight: 600; }
+    /* Dashboard summary tiles */
+    .qcc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
+    .qcc-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; display: grid; gap: 4px; background: var(--surface-2); min-width: 0; }
+    .qcc-card > b { font-size: 1.4rem; }
     .db-lead { font-size: 1.15rem !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .db-podium { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
     .db-place { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 12px 18px; display: grid; gap: 2px; position: relative; background: var(--surface); overflow: hidden; }
