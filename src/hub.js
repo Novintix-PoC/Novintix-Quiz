@@ -634,7 +634,8 @@ export class HubCore {
       by.set(e, { ...cur, name: cur.name || name || '', ...extra });
     };
     for (const gr of (await this.ctx.storage.list({ prefix: 'group:' })).values()) for (const x of gr.emails || []) add(x.email, x.name);
-    for (const p of (await this.ctx.storage.list({ prefix: 'person:' })).values()) add(p.email, p.name);
+    // People who signed in: their Microsoft name, and the department and job title from Entra ID.
+    for (const p of (await this.ctx.storage.list({ prefix: 'person:' })).values()) add(p.email, p.name, { ...(p.name ? { name: p.name } : {}), dept: p.dept || '', title: p.title || '', seen: p.at || 1 });
     for (const u of (await this.ctx.storage.list({ prefix: 'user:' })).values()) {
       if (!u.email) continue;
       const st = accessState(u);
@@ -1496,8 +1497,10 @@ export class HubCore {
     // The share window: find people by name or email, and show who a share list names.
     if (p === '/api/people' && m === 'GET') {
       const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+      // ?all=1: everyone known (for suggestions in the group editor); otherwise the first 30 matches.
+      const all = url.searchParams.get('all') === '1';
       const list = [...(await this.people()).values()].filter((x) => !q || x.email.includes(q) || x.name.toLowerCase().includes(q))
-        .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email)).slice(0, 30);
+        .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email)).slice(0, all ? 5000 : 30);
       return json(list.map(({ id, ...x }) => x));
     }
     if (p === '/api/people/names' && m === 'GET') return json(await this.peopleNames());

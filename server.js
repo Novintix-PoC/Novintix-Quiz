@@ -233,10 +233,19 @@ async function start() {
   // Pages carry the build's version on their scripts and styles (?v=<version>): a browser keeps those files for a year
   // and fetches them again only after the next deploy. The pages themselves are always checked.
   const PUBLIC = path.join(__dirname, 'public');
-  const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(PUBLIC, 'version.json'), 'utf8')).version || ''; } catch { return ''; } })();
-  const v = encodeURIComponent(VERSION || String(Date.now()));
-  const pages = new Map();
-  const versioned = (html) => html
+  // The version and the pages are read again whenever their files change on disk: during a deploy the server can start
+  // before every new file is in place, and must not keep an old page (with new scripts) until the next restart.
+  const VFILE = path.join(PUBLIC, 'version.json');
+  let v = '', vStamp = -1;
+  const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
+  const currentV = () => {
+    const t = mtime(VFILE);
+    if (t !== vStamp) { vStamp = t; let ver = ''; try { ver = JSON.parse(fs.readFileSync(VFILE, 'utf8')).version || ''; } catch { /* none */ } v = encodeURIComponent(ver || String(Date.now())); }
+    return v;
+  };
+  currentV();
+  const pages = new Map(); // file -> { stamp, html }
+  const versioned = (html, v) => html
     .replace(/(<head[^>]*>)/i, `$1\n  <meta name="ql-ver" content="${v}">`)
     .replace(/\b(src|href)="(\/[^"?#]+\.(?:js|css|png|svg|ico|webp))"/g, `$1="$2?v=${v}"`);
   app.use((req, res, next) => {
@@ -247,8 +256,11 @@ async function start() {
     if (!p.endsWith('.html')) return next();
     const file = path.join(PUBLIC, path.normalize(p));
     if (!file.startsWith(PUBLIC + path.sep)) return next();
-    let html = pages.get(file);
-    if (html === undefined) { try { html = versioned(fs.readFileSync(file, 'utf8')); } catch { html = null; } pages.set(file, html); }
+    const ver = currentV();
+    const stamp = `${mtime(file)}|${ver}`;
+    let hit = pages.get(file);
+    if (!hit || hit.stamp !== stamp) { let html; try { html = versioned(fs.readFileSync(file, 'utf8'), ver); } catch { html = null; } hit = { stamp, html }; pages.set(file, hit); }
+    const html = hit.html;
     if (html === null) return next();
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');

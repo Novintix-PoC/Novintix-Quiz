@@ -873,6 +873,67 @@ let shuffleDraft = null;
     };
     const tbody = h('tbody');
     const deptList = h('datalist', { id: 'gx-depts' });
+    // Everyone who has signed in (and everyone already in a group): typing in a Name or Email cell suggests them, and
+    // picking one fills in the name, email and Entra department. A known email typed or pasted in full fills the rest.
+    let dir = new Map();
+    api('GET', '/api/people?all=1').then((list) => { dir = new Map(list.map((x) => [x.email, x])); if (fillKnown()) paintRows(); }).catch(() => {});
+    document.querySelectorAll('.gx-sug').forEach((el) => el.remove()); // from an earlier visit to a group
+    const sug = h('div', { class: 'gx-sug', role: 'listbox', hidden: true });
+    document.body.append(sug);
+    // The list follows its cell when the page scrolls (phones scroll as the keyboard opens); it closes if the cell leaves the screen.
+    const placeSug = () => {
+      if (sug.hidden || !sugFor) return;
+      if (!sugFor.input.isConnected) return hideSug();
+      const r = sugFor.input.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) return hideSug();
+      Object.assign(sug.style, { left: `${Math.max(8, Math.min(r.left, innerWidth - 320))}px`, top: `${r.bottom + 2}px`, minWidth: `${Math.min(Math.max(r.width, 300), innerWidth - 16)}px` });
+    };
+    window.addEventListener('scroll', placeSug, { passive: true, capture: true });
+    window.addEventListener('resize', placeSug, { passive: true });
+    let sugFor = null, sugItems = [], sugAt = -1;
+    const hideSug = () => { sug.hidden = true; sugFor = null; sugItems = []; sugAt = -1; };
+    function fillKnown(only) {
+      let n = 0;
+      for (const r of only ? [only] : gr.rows) {
+        const x = dir.get(String(r.email || '').trim().toLowerCase());
+        if (!x) continue;
+        if (!r.name.trim() && x.name) { r.name = x.name; n++; }
+        if (!(r.dept || '').trim() && x.dept) { r.dept = x.dept; n++; }
+      }
+      return n;
+    }
+    function showSug(input, i, col) {
+      const q = input.value.trim().toLowerCase();
+      if (q.length < 2 || !dir.size) return hideSug();
+      const have = new Set(gr.rows.map((r, k) => (k === i ? '' : String(r.email || '').trim().toLowerCase())));
+      const words = q.split(/\s+/);
+      sugItems = [...dir.values()].filter((x) => !have.has(x.email) && words.every((w) => x.email.includes(w) || (x.name || '').toLowerCase().includes(w)))
+        .sort((a, b) => Number(!!b.seen) - Number(!!a.seen) || (a.name || a.email).localeCompare(b.name || b.email)).slice(0, 8);
+      if (!sugItems.length || (sugItems.length === 1 && sugItems[0][col === 0 ? 'name' : 'email'].toLowerCase() === q && gr.rows[i].email.trim().toLowerCase() === sugItems[0].email)) return hideSug();
+      sugFor = { input, i, col }; sugAt = -1;
+      sug.replaceChildren(...sugItems.map((x, k) => h('div', { class: 'gx-sug-i', role: 'option', 'data-k': k,
+        onmousedown: (e) => { e.preventDefault(); pickSug(k); } },
+        h('b', null, x.name || x.email.split('@')[0]), h('span', { class: 'muted' }, ` ${x.email}`),
+        x.dept || x.title ? h('div', { class: 'muted small' }, [x.title, x.dept].filter(Boolean).join(' · ')) : null)));
+      sug.hidden = false;
+      placeSug();
+    }
+    function moveSug(d) {
+      if (sug.hidden) return false;
+      sugAt = (sugAt + d + sugItems.length) % sugItems.length;
+      [...sug.children].forEach((el, k) => el.classList.toggle('on', k === sugAt));
+      return true;
+    }
+    function pickSug(k) {
+      const x = sugItems[k]; const f = sugFor;
+      if (!x || !f) return hideSug();
+      const r = gr.rows[f.i];
+      Object.assign(r, { name: x.name || r.name, email: x.email, dept: x.dept || r.dept || '' });
+      hideSug();
+      // Ready for the next person: the next row's Name (a new row if this was the last).
+      if (f.i === gr.rows.length - 1) gr.rows.push(blank());
+      paintRows({ row: f.i + 1, col: 0 });
+    }
     const summary = h('div', { class: 'gx-sum' });
     function paintSummary(states) {
       const ok = states.filter((x) => x.state === 'ok').length;
@@ -908,6 +969,7 @@ let shuffleDraft = null;
         if (row.name && !row.email && EMAIL_RE.test(row.name)) { row.email = row.name; row.name = ''; }
       });
       if (gr.rows.length > MAX_ROWS) { gr.rows.length = MAX_ROWS; QL.toast(`A group holds at most ${MAX_ROWS} people`); }
+      fillKnown();
       paintRows();
       QL.toast(`Pasted ${lines.length} row${lines.length === 1 ? '' : 's'}`);
     }
@@ -917,9 +979,17 @@ let shuffleDraft = null;
       tbody.replaceChildren(...shown.map((i) => {
         const r = gr.rows[i];
         const cell = (field, col, attrs) => h('td', null, h('input', { ...attrs, value: r[field] || '', 'data-col': col, 'aria-label': `Row ${i + 1} ${field}`,
-          oninput: (e) => { r[field] = e.target.value; refreshStates(); },
+          oninput: (e) => { r[field] = e.target.value; refreshStates(); if (col < 2) showSug(e.target, i, col); },
+          onblur: (e) => { setTimeout(() => { if (sugFor && sugFor.input === e.target) hideSug(); }, 120);
+            if (col === 1 && fillKnown(r)) paintRows(); },
           onpaste: (e) => { const t = (e.clipboardData || window.clipboardData).getData('text'); if (/[\t\n]/.test(t.trim()) || (col === 0 && EMAIL_RE.test(t.trim()))) { e.preventDefault(); pasteAt(i, col, t); } },
           onkeydown: (e) => {
+            if (sugFor && sugFor.input === e.target && !sug.hidden) {
+              if (e.key === 'ArrowDown') { e.preventDefault(); moveSug(1); return; }
+              if (e.key === 'ArrowUp') { e.preventDefault(); moveSug(-1); return; }
+              if (e.key === 'Enter' && sugAt >= 0) { e.preventDefault(); pickSug(sugAt); return; }
+              if (e.key === 'Escape') { e.preventDefault(); hideSug(); return; }
+            }
             if (e.key === 'Enter') { e.preventDefault(); if (i === gr.rows.length - 1) gr.rows.push(blank()); paintRows({ row: i + 1, col }); }
             else if (e.key === 'ArrowDown' && i < gr.rows.length - 1) { e.preventDefault(); focusCell(i + 1, col); }
             else if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); focusCell(i - 1, col); }
@@ -1004,6 +1074,7 @@ let shuffleDraft = null;
         gr.rows = [...keep, ...found].slice(0, MAX_ROWS);
         if (keep.length + found.length > MAX_ROWS) QL.toast(`Only the first ${MAX_ROWS} people were kept`);
         filter = ''; search.value = '';
+        fillKnown();
         paintRows(); close();
         QL.toast(`${found.length} ${found.length === 1 ? 'person' : 'people'} ${replace ? 'loaded' : 'added'} from ${fname}. Check the list, then Save.`);
       };
@@ -1100,7 +1171,7 @@ let shuffleDraft = null;
           h('button', { onclick: () => fileIn.click() }, '⬆ Import Excel or CSV'),
           id ? h('button', { onclick: download }, '⬇ Download as Excel') : null,
           h('span', { class: 'spacer' }), search),
-        h('p', { class: 'muted small', style: 'margin:0' }, 'Type in the table, or copy rows in Excel (Name, Email and Department columns) and paste them into any cell. Department is optional; it is filled in from Entra ID when people sign in. Enter moves to the next row. Rows marked ⚠ need fixing before you save; empty rows are ignored.'),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'Start typing a name or email to pick from people who have signed in before (their department fills in too). Or type in the table, or copy rows in Excel (Name, Email and Department columns) and paste them into any cell. Department is optional; it is filled in from Entra ID when people sign in. Enter moves to the next row. Rows marked ⚠ need fixing before you save; empty rows are ignored.'),
         h('div', { class: 'gx-wrap' }, h('table', { class: 'gx' },
           h('thead', null, h('tr', null, h('th', { class: 'gx-n' }, '#'), h('th', null, 'Name'), h('th', null, 'Email'), h('th', null, 'Department'), h('th', { class: 'gx-st' }, ''), h('th'))),
           tbody), deptList),
@@ -1399,7 +1470,7 @@ let shuffleDraft = null;
       q.archived ? null : h('div', { class: 'qcard-foot' }, ...practiceControls(q)))));
   }
   function pinBtn(q, ctx) {
-    return h('button', { type: 'button', class: `pin${q.pinned ? ' on' : ''}`, 'aria-pressed': String(!!q.pinned), title: q.pinned ? 'Unpin' : 'Pin to the top of your list', 'aria-label': q.pinned ? `Unpin ${q.title}` : `Pin ${q.title}`, onclick: () => ctx.pin(q) }, q.pinned ? '★' : '☆');
+    return h('button', { type: 'button', class: `qpin${q.pinned ? ' on' : ''}`, 'aria-pressed': String(!!q.pinned), title: q.pinned ? 'Unpin' : 'Pin to the top of your list', 'aria-label': q.pinned ? `Unpin ${q.title}` : `Pin ${q.title}`, onclick: () => ctx.pin(q) }, q.pinned ? '★' : '☆');
   }
 
   // The same quizzes as a compact list.

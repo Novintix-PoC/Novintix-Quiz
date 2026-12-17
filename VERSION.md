@@ -14,7 +14,56 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.17.1736 — current benchmark (built locally, not deployed)
+## 2026.12.17.1922 — current benchmark (built locally, not deployed)
+
+Includes the fix in 2026.12.17.1742 (stars and folder chips; pages refresh when files change).
+
+Groups: fill in people who have used the site
+- **Suggestions while typing.** Typing at least 2 letters in a Name or Email cell lists matching people.
+  - **Who is listed:** everyone who has signed in at least once, plus anyone already in a group. It shows up to 8, people who signed in first.
+  - **What each shows:** name, email, job title and department, from Entra ID.
+  - **Searching:** any words match, in any order, against the name or email.
+  - **Not listed:** people already in this group.
+- **Picking someone** (click, or ↓ then Enter) fills their name, email and department, then moves to the next row's Name, adding a row if needed. Escape closes the list.
+- **A known email typed in full** fills the empty Name and Department when you leave the cell.
+  - **Pasting or importing:** pasted emails and Excel or CSV imports also fill blank names and departments for known people. New emails are left as they are.
+- **Small screens:** the list stays under its cell when the page scrolls (as phones do when the keyboard opens), and fits the screen.
+- **Server:**
+  - GET /api/people?all=1 returns everyone known, up to 5,000, to hosts, L&D and the admin.
+  - The directory now includes each signed-in person's department, job title and a signed-in mark.
+  - Their Microsoft name is preferred.
+
+Checks
+- **New:** 11 checks, in a browser. They cover:
+  - the directory having the department
+  - players being refused
+  - suggestions with departments
+  - picking filling all three and moving on
+  - a typed email filling in
+  - people already in the group not suggested
+  - Escape
+  - pasted emails, known and new
+  - fitting a phone screen
+  - no page errors
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 8, 14 and 5.
+
+## 2026.12.17.1742 — built locally, not deployed (replaced by 2026.12.17.1922)
+
+Fix for 2026.12.17.1736
+- **What went wrong:**
+  - The server started before the deploy had finished copying files. It read and kept the old host page (without the new styles) while loading the new quiz-list code.
+  - So the folder chips were unstyled, and the ☆ pin took the old red map-marker style called "pin", covering the tick box.
+- **Pages and version now refresh on change.** The server checks each page file, and version.json, on every page request and reads them again if they changed. A half-finished deploy can no longer leave an old page in place until the next restart.
+- **The pin has its own style name** (qpin), so it cannot pick up the marker style.
+
+Checks
+- **New:** 4 checks.
+  - a changed page is served without a restart
+  - a new version reaches the page and its script links
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 8, 14 and 5.
+- **In a browser:** the stars and tick boxes sit side by side, the folder chips are styled, and there are no page errors.
+
+## 2026.12.17.1736 — deployed (the server kept an old host page from mid-deploy: red stars, unstyled folder chips)
 
 Includes 2026.12.17.1722 (load during games) and 2026.12.17.1329 (simpler host requests), neither deployed on its own.
 
