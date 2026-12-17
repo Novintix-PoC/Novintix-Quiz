@@ -709,6 +709,31 @@ export class HubCore {
   canEdit(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id); }
   canRunGame(g, me) { return !!me.id && ['admin', 'host'].includes(me.role) && (me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || isShared(g.assignedTo, me)); }
 
+  // Once: fill in "last run" and the number of runs from the saved Quiz Battle results (by quiz id, or by title for
+  // results saved before the id was kept). From then on, each launch counts.
+  async quizRunsOnce() {
+    if (this.runsDone || (await this.ctx.storage.get('migrate:quizruns'))) { this.runsDone = true; return; }
+    const quizzes = [...(await this.ctx.storage.list({ prefix: 'quiz:' })).values()].filter(Boolean);
+    const byTitle = new Map();
+    for (const q of quizzes) { const k = String(q.title || '').trim().toLowerCase(); if (!byTitle.has(k)) byTitle.set(k, []); byTitle.get(k).push(q.id); }
+    const runs = new Map();
+    for (const r of (await this.ctx.storage.list({ prefix: 'result:' })).values()) {
+      if (!r) continue;
+      let id = r.quizId;
+      if (!id) { const same = byTitle.get(String(r.title || '').trim().toLowerCase()) || []; if (same.length === 1) id = same[0]; }
+      if (!id) continue;
+      const x = runs.get(id) || { n: 0, last: 0 };
+      x.n++; x.last = Math.max(x.last, r.startedAt || r.savedAt || 0);
+      runs.set(id, x);
+    }
+    for (const q of quizzes) {
+      const x = runs.get(q.id);
+      if (x && !q.runs) await this.ctx.storage.put('quiz:' + q.id, { ...q, runs: x.n, lastRunAt: Math.max(q.lastRunAt || 0, x.last) });
+    }
+    await this.ctx.storage.put('migrate:quizruns', { at: Date.now() });
+    this.runsDone = true;
+  }
+
   async listQuizzes(me) {
     const map = await this.ctx.storage.list({ prefix: 'quiz:' });
     if (!map.size && !(await this.ctx.storage.get('seeded'))) {
@@ -1287,6 +1312,7 @@ export class HubCore {
       return json({ url: '/api/images/' + id });
     }
     if (p === '/api/quizzes' && m === 'GET') {
+      await this.quizRunsOnce();
       const list = (await this.listQuizzes(me)).filter((q) => this.canSee(q, me));
       // Quizzes that already had practice on before codes existed get theirs now, so their link stays the same from here on.
       for (const q of list) {
@@ -1295,8 +1321,10 @@ export class HubCore {
           await this.ctx.storage.put('quiz:' + q.id, { ...(await this.ctx.storage.get('quiz:' + q.id)), practiceSlug: q.practiceSlug });
         }
       }
+      const pins = new Set(((await this.ctx.storage.get('pins:' + me.id)) || []));
       return json(list.sort((a, b) => b.updatedAt - a.updatedAt).map((q) => ({
         id: q.id, title: q.title, count: q.questions.length, updatedAt: q.updatedAt,
+        folder: q.folder || '', archived: !!q.archived, archivedAt: q.archivedAt || 0, lastRunAt: q.lastRunAt || 0, runs: q.runs || 0, pinned: pins.has(q.id),
         // Everything the search box looks at: the title, the questions, the answer choices and the correct answers.
         search: [q.title, ...q.questions.flatMap((x) => [x.text, ...(x.options || []), ...(x.accepted || []), ...(x.pairs || []).flatMap((pr) => [pr.left, pr.right]), answerText(x)])].filter(Boolean).join(' | ').toLowerCase(),
         owner: q.owner || null, assignedTo: q.assignedTo || [], mine: q.owner === me.id, practiceOn: !!q.practiceOn, practiceSlug: q.practiceSlug || null, practiceTotalMinutes: q.practiceTotalMinutes || 0, totalMinutes: q.totalMinutes || 0,
@@ -1337,7 +1365,8 @@ export class HubCore {
         if (existing && !this.canEdit(existing, me)) return json({ error: 'Only the owner can change this quiz. Ask them to assign it to you, or copy it.' }, 403);
         const realId = existing ? existing.id : (id === 'new' ? crypto.randomUUID() : id);
         const { quiz, errors } = normalizeQuiz(await body());
-        const saved = { id: realId, updatedAt: Date.now(), owner: existing ? existing.owner : me.id, assignedTo: existing ? (existing.assignedTo || []) : [], practiceOn: existing ? !!existing.practiceOn : false, practiceSlug: existing ? existing.practiceSlug || null : null, practiceTotalMinutes: existing ? existing.practiceTotalMinutes || 0 : 0, ...quiz };
+        const saved = { id: realId, updatedAt: Date.now(), owner: existing ? existing.owner : me.id, assignedTo: existing ? (existing.assignedTo || []) : [], practiceOn: existing ? !!existing.practiceOn : false, practiceSlug: existing ? existing.practiceSlug || null : null, practiceTotalMinutes: existing ? existing.practiceTotalMinutes || 0 : 0,
+          folder: existing ? existing.folder || '' : '', archived: existing ? !!existing.archived : false, archivedAt: existing ? existing.archivedAt || 0 : 0, lastRunAt: existing ? existing.lastRunAt || 0 : 0, runs: existing ? existing.runs || 0 : 0, ...quiz };
         await this.ctx.storage.put('quiz:' + realId, saved);
         return json({ ok: true, id: realId, quiz: saved, errors });
       }
@@ -1347,6 +1376,45 @@ export class HubCore {
         return json({ ok: true });
       }
     }
+    // Organise quizzes: move to a folder, rename a folder, archive, restore. Each quiz is changed only if this person
+    // may edit it (its owner, or the admin); the answer says how many were changed and how many were skipped.
+    if (p === '/api/quizzes/organise' && m === 'POST') {
+      const b = await body();
+      const action = str(b.action, 20);
+      const folderName = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      let ids = Array.isArray(b.ids) ? b.ids.slice(0, 500).map((x) => str(x, 80)) : [];
+      if (action === 'renameFolder') {
+        const from = folderName(b.from).toLowerCase();
+        if (!from) return json({ error: 'Which folder?' }, 400);
+        ids = [...(await this.ctx.storage.list({ prefix: 'quiz:' })).values()].filter((q) => q && (q.folder || '').toLowerCase() === from).map((q) => q.id);
+      }
+      if (!['folder', 'renameFolder', 'archive', 'restore'].includes(action)) return json({ error: 'Choose what to do.' }, 400);
+      const to = folderName(action === 'renameFolder' ? b.to : b.folder);
+      if (action === 'renameFolder' && !to) return json({ error: 'Type the new folder name.' }, 400);
+      let changed = 0, skipped = 0;
+      for (const id of ids) {
+        const q = await this.ctx.storage.get('quiz:' + id);
+        if (!q || !this.canSee(q, me)) continue;
+        if (!this.canEdit(q, me)) { skipped++; continue; }
+        const next = { ...q };
+        if (action === 'folder' || action === 'renameFolder') next.folder = to;
+        if (action === 'archive') Object.assign(next, { archived: true, archivedAt: Date.now(), practiceOn: false }); // its Self Assessment link stops working
+        if (action === 'restore') Object.assign(next, { archived: false, archivedAt: 0 });
+        await this.ctx.storage.put('quiz:' + id, next);
+        changed++;
+      }
+      return json({ ok: true, changed, skipped });
+    }
+    // Pin a quiz to the top of your own list (each person has their own pins).
+    if ((mm = p.match(/^\/api\/quizzes\/([\w-]+)\/pin$/)) && m === 'POST') {
+      const q = await this.ctx.storage.get('quiz:' + mm[1]);
+      if (!q || !this.canSee(q, me)) return json({ error: 'Quiz not found' }, 404);
+      const b = await body();
+      const pins = new Set((await this.ctx.storage.get('pins:' + me.id)) || []);
+      if (b.on) pins.add(q.id); else pins.delete(q.id);
+      await this.ctx.storage.put('pins:' + me.id, [...pins].slice(-200));
+      return json({ ok: true, pinned: !!b.on });
+    }
     if ((mm = p.match(/^\/api\/quizzes\/([\w-]+)\/practice$/)) && m === 'POST') {
       const q = await this.ctx.storage.get('quiz:' + mm[1]);
       if (!q || !this.canSee(q, me)) return json({ error: 'Quiz not found' }, 404);
@@ -1354,6 +1422,7 @@ export class HubCore {
       // Total time for a self assessment (whole minutes, 0 = none) can be set without switching it on or off.
       const totalMinutes = b.totalMinutes === undefined ? (q.practiceTotalMinutes || 0) : Number(b.totalMinutes) > 0 ? clampInt(b.totalMinutes, 1, 600, 20) : 0;
       const on = b.on === undefined ? !!q.practiceOn : !!b.on;
+      if (on && q.archived) return json({ error: 'This quiz is archived. Restore it first.' }, 409);
       const slug = q.practiceSlug || (on ? await this.newPracticeSlug(q.id) : null);
       await this.ctx.storage.put('quiz:' + q.id, { ...q, practiceOn: on, practiceSlug: slug, practiceTotalMinutes: totalMinutes });
       return json({ ok: true, practiceOn: on, practiceSlug: slug, practiceTotalMinutes: totalMinutes });
@@ -1498,7 +1567,8 @@ export class HubCore {
       const { quiz, errors } = normalizeQuiz(stored);
       if (errors.length) return json({ error: 'Fix these before launching', errors }, 400);
       const g = this.createGame(quiz, str(b.meetingId, 300));
-      Object.assign(g, { launchedBy: me.id, owner: stored.owner || null, assignedTo: stored.assignedTo || [], groupIds: [], joinMode: 'report', roster: new Map() });
+      Object.assign(g, { launchedBy: me.id, quizId: stored.id, owner: stored.owner || null, assignedTo: stored.assignedTo || [], groupIds: [], joinMode: 'report', roster: new Map() });
+      await this.ctx.storage.put('quiz:' + stored.id, { ...(await this.ctx.storage.get('quiz:' + stored.id)), lastRunAt: Date.now(), runs: (stored.runs || 0) + 1 });
       // The host's saved music default applies to every new game, unless the host changes it for that game.
       const musicDefault = (await this.musicProfiles(me.id)).find((x) => x.isDefault) || (await this.sharedProfiles()).find((x) => x.isDefault); // host's own default, else the admin's shared default
       if (musicDefault) { g.music = musicOf(musicDefault.settings); g.musicProfile = musicDefault.id; }
@@ -2310,7 +2380,7 @@ export class HubCore {
     const n = g.quiz.questions.length;
     return {
       id, code: g.code, title: g.quiz.title, savedAt: Date.now(), savedBy, roster: this.rosterInfo(g),
-      host: g.launchedBy || null, owner: g.owner || null, assignedTo: g.assignedTo || [],
+      host: g.launchedBy || null, owner: g.owner || null, assignedTo: g.assignedTo || [], quizId: g.quizId || null,
       startedAt: g.createdAt, endedAt: g.endedAt, finished: g.qIndex >= n - 1 || !!g.endedByTime,
       totalMinutes: g.clock ? g.clock.ms / 60000 : 0, endedByTime: g.endedByTime ? { after: g.qIndex + 1, of: n } : null,
       questions: g.quiz.questions.map((q, i) => ({ stats: g.history[i] || null, text: q.text, type: q.type, rationale: q.rationale || '', options: q.options || null, correct: q.correct ?? null, accepted: q.accepted || null, open: !!q.open, pairs: q.pairs ? q.pairs.map((x) => ({ left: x.left || '', right: x.right || '' })) : null })),

@@ -14,7 +14,57 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.17.1722 — current benchmark (built locally, not deployed)
+## 2026.12.17.1736 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.17.1722 (load during games) and 2026.12.17.1329 (simpler host requests), neither deployed on its own.
+
+Organising the Quizzes page
+- **Folders.** Each quiz can be in one folder.
+  - **Chips above the list:** All, each folder and No folder, each with its count. Click one to see only that folder.
+  - **Moving:** tick quizzes, then 📁 Move to folder. Type a new name or pick an existing one. "Take out of folder" empties it.
+  - **Rename folder** appears when a folder is chosen.
+  - **Who sees and changes them:** everyone who can see a quiz sees its folder. Its owner and the admin can move it; others' quizzes are skipped, and the message says how many.
+  - Saving in the editor keeps the folder.
+- **Archive instead of delete.** Tick quizzes, then 📦 Archive.
+  - **Results:** they leave the list but keep all their results.
+  - **Self Assessment:** it turns off, and cannot be turned on while archived.
+  - **Getting them back:** the 📦 Archived chip shows them, with ↩ Restore. They return to their folder.
+- **Last run** on every quiz, for example "last run 3 Dec · 5 times", or "never run".
+  - **Counting:** each Quiz Battle launch counts.
+  - **Earlier runs:** filled in once from the saved results. A result is matched by quiz, or by title where exactly one quiz has that title.
+  - **Sorting and filtering:** a new sort, Recently run, and a filter for "Not run in 3 months" or "Never run".
+- **☆ Pin.** Each person pins their own quizzes, and pinned quizzes stay at the top of their list.
+- **Tidier toolbar:**
+  - The toolbar keeps search, sort, ⚙ Filters and Cards/List.
+  - Owner, Self Assessment, last run and edited dates sit under Filters, with the number of filters in use and Clear filters.
+  - Choices are remembered in the browser; the search box is not.
+  - The list shows 30 at a time, with Show more.
+- **Server:**
+  - POST /api/quizzes/organise (folder, renameFolder, archive, restore)
+  - POST /api/quizzes/:id/pin
+  - quiz fields: folder, archived, archivedAt, lastRunAt, runs
+  - pins:<userId>
+  - saved results now keep quizId
+  - a one-time count of earlier runs (migrate:quizruns)
+
+Checks
+- **New:** 17 checks. They cover:
+  - folder names tidied
+  - other people's quizzes not moved
+  - the editor keeping the folder
+  - rename
+  - archive turning Self Assessment off and blocking it
+  - restore
+  - pins per person
+  - a launch counting as a run
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 8, 14 and 5.
+- **In a browser:**
+  - folder chips, list and card views, Move to folder, Archived and Restore all work
+  - Filters stays closed until opened
+  - no page errors
+  - fits a phone screen
+
+## 2026.12.17.1722 — built locally, not deployed (replaced by 2026.12.17.1736)
 
 Includes everything in 2026.12.17.1329 (simpler host requests), which was not deployed on its own.
 

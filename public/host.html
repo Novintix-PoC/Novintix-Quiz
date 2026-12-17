@@ -12,6 +12,22 @@
     /* quiz library: toolbar, card grid and list view */
     .libbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
     .libsearch { flex: 1; min-width: 220px; }
+    .libfilters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 12px; margin: 6px 0; border: 1px dashed var(--line-strong); border-radius: 12px; }
+    .fchips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0 2px; }
+    .fchip { display: inline-flex; gap: 6px; align-items: center; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font-weight: 600; font-size: .88rem; min-height: 0; }
+    .fchip .n { font-size: .75rem; font-weight: 700; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--text); }
+    .fchip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .fchip.on .n { background: var(--accent-ink); color: var(--accent); }
+    .fchip.arch { margin-left: auto; }
+    .linkish { background: none; border: 0; padding: 4px 6px; color: var(--link, var(--accent)); text-decoration: underline; cursor: pointer; min-height: 0; }
+    .lib .pin { all: unset; box-sizing: border-box; flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 1.3rem; line-height: 1; color: var(--muted); cursor: pointer; }
+    .lib .pin:hover { background: var(--accent-soft); }
+    .lib .pin:focus-visible { outline: 2px solid var(--ring, var(--accent)); }
+    .lib .pin.on { color: #F5A302; }
+    .libfilters[hidden] { display: none; }
+    .libfilters select { width: auto; flex: 0 1 230px; min-width: 0; }
+    .qfolder { font-weight: 600; color: var(--muted); }
+    .qcard.archived, .qrow.archived { opacity: .85; border-top-color: var(--line-strong); }
     .libsearch input { width: 100%; }
     .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
     .seg button { border: 0; border-radius: 0; background: var(--surface); }

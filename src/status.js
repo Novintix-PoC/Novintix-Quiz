@@ -30,7 +30,7 @@ const KINDS = {
   person: 'People who signed in', session: 'Sign-in sessions (app)', img: 'Pictures (index)', musicbin: 'Music (index)', music: 'Music settings',
   musicprofiles: 'Music profiles', hostreq: 'Host requests', alias: 'Linked old players', notify: 'Teams settings', status: 'System status',
   qb: 'Question banks and tests', dash: 'Dashboards', 'ai': 'AI usage', adminlog: 'Backup sign-in log', lock: 'Sign-in locks', log: 'Logs',
-  migrate: 'One-time changes', practice: 'Self Assessments', retake: 'Retake requests',
+  migrate: 'One-time changes', practice: 'Self Assessments', retake: 'Retake requests', pins: 'Pinned quizzes',
 };
 
 export function createStatus({ db, store, uploadDir, hub, wss, notifier, version }) {

@@ -1174,35 +1174,75 @@ let shuffleDraft = null;
     } catch { QL.toast('Could not download the CSV'); }
   }
 
-  // ------------------------------------------------ quiz library: cards or list, with search and owner filter
+  // ------------------------------------------------ quiz library: folders, search, filters, pins, archive
+  // The choices (view, sort, folder, filters) are remembered in this browser; the search box is not.
+  const LIB_KEY = 'ql:lib';
+  const libSaved = (() => { try { return JSON.parse(localStorage.getItem(LIB_KEY) || '{}') || {}; } catch { return {}; } })();
   let libView = (() => { try { return localStorage.getItem('ql:libView') || 'grid'; } catch { return 'grid'; } })();
-  let libQuery = '', libOwner = 'all', libSort = 'updated', libPractice = 'all';
+  let libQuery = '', libOwner = libSaved.owner || 'all', libSort = libSaved.sort || 'updated', libPractice = libSaved.practice || 'all';
+  let libFolder = libSaved.folder ?? 'all', libRun = libSaved.run || 'all', libArchived = false, libLimit = 30, libFiltersOpen = false;
   const pickedQuiz = new Set(); // ids of the quizzes ticked in the quiz list
   // Date filters use India time. A date string (YYYY-MM-DD) means that whole day.
   const istDayStart = (d, end) => Date.parse(`${d}T${end ? '23:59:59.999' : '00:00:00.000'}+05:30`);
-  let libFrom = '', libTo = '';
+  let libFrom = libSaved.from || '', libTo = libSaved.to || '';
+  const saveLib = () => { try { localStorage.setItem(LIB_KEY, JSON.stringify({ owner: libOwner, sort: libSort, practice: libPractice, folder: libFolder, run: libRun, from: libFrom, to: libTo })); } catch { /* not remembered */ } };
   const LIB_SORTS = {
     updated: (a, b) => b.updatedAt - a.updatedAt,
+    run: (a, b) => (b.lastRunAt || 0) - (a.lastRunAt || 0) || b.updatedAt - a.updatedAt,
     name: (a, b) => a.title.localeCompare(b.title),
     'name-desc': (a, b) => b.title.localeCompare(a.title),
     questions: (a, b) => b.count - a.count,
     'questions-asc': (a, b) => a.count - b.count,
   };
+  const QUARTER = 91 * 86400000;
+  const dayText = (t) => !t || isNaN(new Date(t)) ? '—' : new Date(t).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  const runText = (q) => (q.lastRunAt ? `last run ${dayText(q.lastRunAt)} · ${q.runs || 1} ${(q.runs || 1) === 1 ? 'time' : 'times'}` : 'never run');
+
   function quizLibrary(list, admin) {
     const root = h('div', { class: 'lib' });
     const body = h('div');
     const bar = h('div', { class: 'selbar' });
-    let shownNow = [];
+    const chips = h('div', { class: 'fchips', role: 'group', 'aria-label': 'Folders' });
+    let shownNow = [], moving = false;
     const canDelete = (q) => q.mine || admin;
-    const onPick = () => paintBar();
+    const ctx = { onPick: () => paintBar(), pin: async (q) => {
+      try { await api('POST', `/api/quizzes/${q.id}/pin`, { on: !q.pinned }); q.pinned = !q.pinned; paint(); } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+    }, restore: (q) => organise('restore', [q]) };
+    async function organise(action, qs, extra = {}) {
+      try {
+        const r = await api('POST', '/api/quizzes/organise', { action, ids: qs.map((q) => q.id), ...extra });
+        const verb = { folder: extra.folder ? `moved to "${extra.folder}"` : 'taken out of their folder', archive: 'archived', restore: 'restored', renameFolder: 'renamed' }[action];
+        QL.toast(`${r.changed} ${r.changed === 1 ? 'quiz' : 'quizzes'} ${verb}${r.skipped ? ` · ${r.skipped} skipped (only the owner can change them)` : ''}`);
+        if (action === 'renameFolder' && libFolder === extra.from) { libFolder = extra.to; saveLib(); }
+        pickedQuiz.clear();
+        showHome();
+      } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+    }
+    const folders = () => [...new Set(list.map((q) => q.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    function moveForm(sel) {
+      const id = 'fold-' + Math.random().toString(36).slice(2, 8);
+      const input = h('input', { type: 'text', list: id, maxlength: 40, placeholder: 'Folder name (new or existing)', 'aria-label': 'Folder name', style: 'min-width:220px' });
+      const go = () => organise('folder', sel, { folder: input.value.trim() });
+      setTimeout(() => input.focus(), 0);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); if (e.key === 'Escape') { moving = false; paintBar(); } });
+      return [h('datalist', { id }, ...folders().map((f) => h('option', { value: f }))), input,
+        h('button', { onclick: go }, 'Move'),
+        sel.some((q) => q.folder) ? h('button', { onclick: () => organise('folder', sel, { folder: '' }) }, 'Take out of folder') : null,
+        h('button', { onclick: () => { moving = false; paintBar(); } }, 'Cancel')];
+    }
     function paintBar() {
       const sel = shownNow.filter((q) => pickedQuiz.has(q.id));
       const del = sel.filter(canDelete);
       bar.replaceChildren(...[
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: shownNow.length > 0 && sel.length === shownNow.length, onchange: (e) => { shownNow.forEach((q) => (e.target.checked ? pickedQuiz.add(q.id) : pickedQuiz.delete(q.id))); paint(); } }), ' Select all'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: shownNow.length > 0 && sel.length === shownNow.length, onchange: (e) => { shownNow.forEach((q) => (e.target.checked ? pickedQuiz.add(q.id) : pickedQuiz.delete(q.id))); paint(); } }), ' All'),
         h('span', { class: 'muted small' }, sel.length ? `${sel.length} selected` : `${shownNow.length} shown`),
-        sel.length ? h('button', { onclick: () => exportQuizzes(sel.map((q) => q.id)) }, `⬇ Export JSON${sel.length > 1 ? ' (zip)' : ''} (${sel.length})`) : null,
-        del.length ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Delete ${del.length} quiz${del.length > 1 ? 'zes' : ''} for good?`, () => deleteQuizzes(del)) }, `🗑 Delete (${del.length})`) : null,
+        ...(sel.length && moving ? moveForm(del) : [
+          sel.length ? h('button', { onclick: () => exportQuizzes(sel.map((q) => q.id)) }, `⬇ Export JSON${sel.length > 1 ? ' (zip)' : ''} (${sel.length})`) : null,
+          del.length && !libArchived ? h('button', { onclick: () => { moving = true; paintBar(); } }, `📁 Move to folder (${del.length})`) : null,
+          del.length && !libArchived ? h('button', { onclick: (e) => QL.armed(e.currentTarget, `Archive ${del.length}? Their Self Assessment links stop.`, () => organise('archive', del)) }, `📦 Archive (${del.length})`) : null,
+          del.length && libArchived ? h('button', { onclick: () => organise('restore', del) }, `↩ Restore (${del.length})`) : null,
+          del.length ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, `Delete ${del.length} quiz${del.length > 1 ? 'zes' : ''} for good?`, () => deleteQuizzes(del)) }, `🗑 Delete (${del.length})`) : null,
+        ]),
       ].filter(Boolean));
     }
     const owners = [...new Set(list.map((q) => q.owner || 'admin'))].sort();
@@ -1211,43 +1251,85 @@ let shuffleDraft = null;
       try { localStorage.setItem('ql:libView', v); } catch { /* the choice just won't be remembered */ }
       root.replaceWith(quizLibrary(list, admin));
     };
+    const passFilters = (q) => (!libQuery || (q.search || q.title.toLowerCase()).includes(libQuery)) && (libOwner === 'all' || (q.owner || 'admin') === libOwner)
+      && (libPractice === 'all' || (libPractice === 'on') === !!q.practiceOn)
+      && (libRun === 'all' || (libRun === 'never' ? !q.lastRunAt : (q.lastRunAt || 0) < Date.now() - QUARTER))
+      && (!libFrom || q.updatedAt >= istDayStart(libFrom)) && (!libTo || q.updatedAt <= istDayStart(libTo, true));
+    function paintChips() {
+      const pool = list.filter((q) => !q.archived);
+      const fs = folders();
+      if (libFolder !== 'all' && libFolder !== '' && !fs.includes(libFolder)) libFolder = 'all';
+      const archivedN = list.filter((q) => q.archived).length;
+      const chip = (value, label, n) => h('button', { type: 'button', class: `fchip${!libArchived && libFolder === value ? ' on' : ''}`, 'aria-pressed': String(!libArchived && libFolder === value),
+        onclick: () => { libArchived = false; libFolder = value; libLimit = 30; saveLib(); paint(); } }, label, h('span', { class: 'n' }, String(n)));
+      const sel = !libArchived && libFolder !== 'all' && libFolder !== '' ? libFolder : null;
+      const canRename = sel && list.some((q) => q.folder === sel && canDelete(q));
+      chips.replaceChildren(...[
+        chip('all', 'All', pool.length),
+        ...fs.map((f) => chip(f, `📁 ${f}`, pool.filter((q) => q.folder === f).length)),
+        fs.length ? chip('', 'No folder', pool.filter((q) => !q.folder).length) : null,
+        archivedN || libArchived ? h('button', { type: 'button', class: `fchip arch${libArchived ? ' on' : ''}`, 'aria-pressed': String(libArchived),
+          onclick: () => { libArchived = !libArchived; libLimit = 30; pickedQuiz.clear(); moving = false; paint(); } }, '📦 Archived', h('span', { class: 'n' }, String(archivedN))) : null,
+        canRename ? h('button', { type: 'button', class: 'linkish small', onclick: () => renameFolder(sel) }, '✎ Rename folder') : null,
+      ].filter(Boolean));
+    }
+    function renameFolder(from) {
+      const input = h('input', { type: 'text', value: from, maxlength: 40, 'aria-label': 'New folder name', style: 'min-width:200px' });
+      const go = () => { const to = input.value.trim(); if (!to || to === from) { paintChips(); return; } organise('renameFolder', [], { from, to }); };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); if (e.key === 'Escape') paintChips(); });
+      chips.replaceChildren(h('span', { class: 'small' }, `Rename "${from}" to `), input, h('button', { onclick: go }, 'Rename'), h('button', { onclick: () => paintChips() }, 'Cancel'));
+      input.focus(); input.select();
+    }
     const paint = () => {
-      const shown = list
-        .filter((q) => (!libQuery || (q.search || q.title.toLowerCase()).includes(libQuery)) && (libOwner === 'all' || (q.owner || 'admin') === libOwner) && (libPractice === 'all' || (libPractice === 'on') === !!q.practiceOn)
-          && (!libFrom || q.updatedAt >= istDayStart(libFrom)) && (!libTo || q.updatedAt <= istDayStart(libTo, true)))
-        .sort(LIB_SORTS[libSort] || LIB_SORTS.updated);
-      shownNow = shown;
+      paintChips();
+      const inView = list.filter((q) => (libArchived ? q.archived : !q.archived && (libFolder === 'all' || (q.folder || '') === libFolder)));
+      const sorted = inView.filter(passFilters).sort(LIB_SORTS[libSort] || LIB_SORTS.updated);
+      // Your pinned quizzes come first (not in the archive).
+      const shown = libArchived ? sorted : [...sorted.filter((q) => q.pinned), ...sorted.filter((q) => !q.pinned)];
+      shownNow = shown.slice(0, libLimit);
       paintBar();
-      body.replaceChildren(shown.length
-        ? (libView === 'grid' ? quizGrid(shown, admin, onPick) : quizRows(shown, admin, onPick))
-        : h('p', { class: 'muted' }, list.length ? 'No quizzes match your search or filter.' : 'No quizzes yet. Create your first one.'));
+      filtersBtn.textContent = `⚙ Filters${activeFilters() ? ` (${activeFilters()})` : ''}`;
+      const more = shown.length > shownNow.length
+        ? h('div', { style: 'text-align:center;margin-top:12px' }, h('button', { onclick: () => { libLimit += 30; paint(); } }, `Show more (${shown.length - shownNow.length} more)`)) : null;
+      body.replaceChildren(shownNow.length
+        ? h('div', null, libView === 'grid' ? quizGrid(shownNow, admin, ctx) : quizRows(shownNow, admin, ctx), more)
+        : h('p', { class: 'muted' }, libArchived ? 'Nothing archived.' : list.length ? 'No quizzes match your search, folder or filters.' : 'No quizzes yet. Create your first one.'));
     };
-    const search = h('input', { type: 'search', value: libQuery, placeholder: 'Search by name, question or answer', 'aria-label': 'Search quizzes by name, question or answer', oninput: (e) => { libQuery = e.target.value.trim().toLowerCase(); paint(); } });
+    const activeFilters = () => [libOwner !== 'all', libPractice !== 'all', libRun !== 'all', !!libFrom, !!libTo].filter(Boolean).length;
+    const search = h('input', { type: 'search', value: libQuery, placeholder: 'Search by name, question or answer', 'aria-label': 'Search quizzes by name, question or answer', oninput: (e) => { libQuery = e.target.value.trim().toLowerCase(); libLimit = 30; paint(); } });
+    const changed = (fn) => (e) => { fn(e.target.value); libLimit = 30; saveLib(); paint(); };
     const ownerSel = admin && owners.length > 1
-      ? h('select', { 'aria-label': 'Filter by host', onchange: (e) => { libOwner = e.target.value; paint(); } },
-        h('option', { value: 'all' }, 'All hosts'), ...owners.map((o) => h('option', { value: o, selected: libOwner === o }, `Owner: ${QL.nameOf(o)}`)))
+      ? h('select', { 'aria-label': 'Filter by owner', onchange: changed((v) => { libOwner = v; }) },
+        h('option', { value: 'all' }, 'All owners'), ...owners.map((o) => h('option', { value: o, selected: libOwner === o }, `Owner: ${QL.nameOf(o)}`)))
       : null;
-    const sortSel = h('select', { 'aria-label': 'Sort quizzes', onchange: (e) => { libSort = e.target.value; paint(); } },
-      ...[['updated', 'Recently edited'], ['name', 'Name A–Z'], ['name-desc', 'Name Z–A'], ['questions', 'Most questions'], ['questions-asc', 'Fewest questions']]
+    const sortSel = h('select', { 'aria-label': 'Sort quizzes', onchange: changed((v) => { libSort = v; }) },
+      ...[['updated', 'Recently edited'], ['run', 'Recently run'], ['name', 'Name A–Z'], ['name-desc', 'Name Z–A'], ['questions', 'Most questions'], ['questions-asc', 'Fewest questions']]
         .map(([v, t]) => h('option', { value: v, selected: libSort === v }, t)));
-    const practiceSel = h('select', { 'aria-label': 'Filter by self assessment', onchange: (e) => { libPractice = e.target.value; paint(); } },
-      ...[['all', 'All quizzes'], ['on', 'Self assessment on'], ['off', 'Self assessment off']]
+    const practiceSel = h('select', { 'aria-label': 'Filter by Self Assessment', onchange: changed((v) => { libPractice = v; }) },
+      ...[['all', 'Self Assessment: any'], ['on', 'Self Assessment on'], ['off', 'Self Assessment off']]
         .map(([v, t]) => h('option', { value: v, selected: libPractice === v }, t)));
-    const fromQ = dateField('Modified from', libFrom, (v) => { libFrom = v; paint(); });
-    const toQ = dateField('Modified to', libTo, (v) => { libTo = v; paint(); });
-    const clearQ = h('button', { onclick: () => { libFrom = libTo = ''; fromQ.set(''); toQ.set(''); paint(); } }, 'Clear dates');
+    const runSel = h('select', { 'aria-label': 'Filter by last run', onchange: changed((v) => { libRun = v; }) },
+      ...[['all', 'Last run: any time'], ['stale', 'Not run in 3 months'], ['never', 'Never run']]
+        .map(([v, t]) => h('option', { value: v, selected: libRun === v }, t)));
+    const fromQ = dateField('Edited from', libFrom, (v) => { libFrom = v; saveLib(); paint(); });
+    const toQ = dateField('Edited to', libTo, (v) => { libTo = v; saveLib(); paint(); });
+    const clearAll = h('button', { onclick: () => { libOwner = 'all'; libPractice = 'all'; libRun = 'all'; libFrom = libTo = ''; saveLib(); root.replaceWith(quizLibrary(list, admin)); } }, 'Clear filters');
+    const filters = h('div', { class: 'libfilters', hidden: !libFiltersOpen },
+      ownerSel, practiceSel, runSel,
+      h('label', { class: 'check' }, 'Edited from ', fromQ.el),
+      h('label', { class: 'check' }, 'to ', toQ.el),
+      clearAll);
+    const filtersBtn = h('button', { 'aria-expanded': String(libFiltersOpen), onclick: () => { libFiltersOpen = !libFiltersOpen; filters.hidden = !libFiltersOpen; filtersBtn.setAttribute('aria-expanded', String(libFiltersOpen)); } }, '⚙ Filters');
     root.replaceChildren(
       h('div', { class: 'libbar' },
         h('div', { class: 'libsearch' }, search),
-        ownerSel,
-        practiceSel,
         sortSel,
-        h('label', { class: 'check' }, 'Modified from ', fromQ.el),
-        h('label', { class: 'check' }, 'to ', toQ.el),
-        clearQ,
+        filtersBtn,
         h('div', { class: 'seg', role: 'group', 'aria-label': 'View' },
           h('button', { class: libView === 'grid' ? 'on' : '', onclick: () => setView('grid') }, '▦ Cards'),
           h('button', { class: libView === 'list' ? 'on' : '', onclick: () => setView('list') }, '☰ List'))),
+      filters,
+      chips,
       bar,
       body);
     paint();
@@ -1298,33 +1380,43 @@ let shuffleDraft = null;
   }
 
   // One card per quiz: the title is big, the owner is a badge, and Launch is the main button.
-  function quizGrid(shown, admin, onPick) {
-    return h('div', { class: 'qgrid' }, shown.map((q) => h('div', { class: `qcard ${q.mine ? 'mine' : 'shared'}` },
+  function quizGrid(shown, admin, ctx) {
+    return h('div', { class: 'qgrid' }, shown.map((q) => h('div', { class: `qcard ${q.mine ? 'mine' : 'shared'}${q.archived ? ' archived' : ''}` },
       h('div', { class: 'qcard-top' },
         h('span', { class: `badge ${q.mine ? 'own' : 'assigned'}` }, q.mine ? 'Yours' : `Owner: ${q.owner ? QL.nameOf(q.owner) : 'admin'}`),
-        h('label', { class: 'check qpick-wrap' }, pickBox(q, onPick), ' Select')),
+        h('span', { class: 'row', style: 'gap:6px;align-items:center' }, q.archived ? null : pinBtn(q, ctx), h('label', { class: 'check qpick-wrap' }, pickBox(q, ctx.onPick), ' Select'))),
       h('h3', { class: 'qcard-title' }, q.title),
-      h('div', { class: 'muted small' }, `${q.count} question${q.count === 1 ? '' : 's'} · edited ${new Date(q.updatedAt).toLocaleDateString()}`),
+      q.folder ? h('div', { class: 'qfolder small' }, `📁 ${q.folder}`) : null,
+      h('div', { class: 'muted small' }, `${q.count} question${q.count === 1 ? '' : 's'} · ${runText(q)}`),
+      h('div', { class: 'muted small' }, q.archived ? `archived ${dayText(q.archivedAt)}` : `edited ${dayText(q.updatedAt)}`),
       q.mine && q.assignedTo.length ? h('div', { class: 'muted small' }, `Shared with ${q.assignedTo.join(', ')}`) : null,
-      h('div', { class: 'qcard-actions' },
-        h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
-        q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
-        q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null),
-      h('div', { class: 'qcard-foot' }, ...practiceControls(q)))));
+      q.archived
+        ? h('div', { class: 'qcard-actions' }, q.mine || admin ? h('button', { class: 'primary', onclick: () => ctx.restore(q) }, '↩ Restore') : null)
+        : h('div', { class: 'qcard-actions' },
+          h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
+          q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
+          q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null),
+      q.archived ? null : h('div', { class: 'qcard-foot' }, ...practiceControls(q)))));
+  }
+  function pinBtn(q, ctx) {
+    return h('button', { type: 'button', class: `pin${q.pinned ? ' on' : ''}`, 'aria-pressed': String(!!q.pinned), title: q.pinned ? 'Unpin' : 'Pin to the top of your list', 'aria-label': q.pinned ? `Unpin ${q.title}` : `Pin ${q.title}`, onclick: () => ctx.pin(q) }, q.pinned ? '★' : '☆');
   }
 
   // The same quizzes as a compact list.
-  function quizRows(shown, admin, onPick) {
-    return h('div', { class: 'qlist' }, shown.map((q) => h('div', { class: 'qrow' },
-      h('label', { class: 'check qpick-wrap' }, pickBox(q, onPick)),
+  function quizRows(shown, admin, ctx) {
+    return h('div', { class: 'qlist' }, shown.map((q) => h('div', { class: `qrow${q.archived ? ' archived' : ''}` },
+      h('label', { class: 'check qpick-wrap' }, pickBox(q, ctx.onPick)),
+      q.archived ? null : pinBtn(q, ctx),
       h('span', { class: 't' }, q.title, h('div', { class: 'muted small' },
-        `${q.count} questions · edited ${new Date(q.updatedAt).toLocaleString()}`,
-        admin || !q.mine ? ` · owner: ${q.owner || 'admin'}` : '',
+        q.folder ? `📁 ${q.folder} · ` : '',
+        `${q.count} question${q.count === 1 ? '' : 's'} · ${runText(q)} · ${q.archived ? `archived ${dayText(q.archivedAt)}` : `edited ${dayText(q.updatedAt)}`}`,
+        admin || !q.mine ? ` · owner: ${q.owner ? QL.nameOf(q.owner) : 'admin'}` : '',
         q.mine && q.assignedTo.length ? ` · shared with ${q.assignedTo.join(', ')}` : '')),
-      q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
-      q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null,
-      h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
-      ...practiceControls(q))));
+      ...(q.archived ? [q.mine || admin ? h('button', { class: 'primary', onclick: () => ctx.restore(q) }, '↩ Restore') : null] : [
+        q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
+        q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null,
+        h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
+        ...practiceControls(q)]))));
   }
 
   // Downloads the chosen quizzes as JSON: one file for one quiz, a zip for several (the same format the editor exports).
