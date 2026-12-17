@@ -94,43 +94,22 @@ async function start() {
 
   // Sign-in sessions live in MongoDB. Each is remembered here for 15 seconds, so a page and its API calls read the
   // database once, not on every request; a change or sign-out forgets it at once.
-  // const sessionStore = MongoStoreSession.create({ client: getClient(), collectionName: 'sessions', ttl: 60 * 60 * 24, autoRemove: 'native', touchAfter: 10 * 60 });
-  // {
-  //   const seen = new Map();
-  //   const get = sessionStore.get.bind(sessionStore), set = sessionStore.set.bind(sessionStore), destroy = sessionStore.destroy.bind(sessionStore);
-  //   sessionStore.get = (sid, cb) => {
-  //     const c = seen.get(sid);
-  //     if (c && Date.now() - c.at < 15000) return cb(null, c.v ? JSON.parse(c.v) : c.v);
-  //     get(sid, (err, v) => { if (!err) { if (seen.size > 5000) seen.clear(); seen.set(sid, { at: Date.now(), v: v ? JSON.stringify(v) : v }); } cb(err, v); });
-  //   };
-  //   sessionStore.set = (sid, s, cb) => { seen.delete(sid); set(sid, s, cb); };
-  //   sessionStore.destroy = (sid, cb) => { seen.delete(sid); destroy(sid, cb); };
-  // }
   const sessionStore = MongoStoreSession.create({ client: getClient(), collectionName: 'sessions', ttl: 60 * 60 * 24, autoRemove: 'native', touchAfter: 10 * 60 });
   {
     const seen = new Map();
-    const clone = (v) => {
-      if (!v) return v;
-      const copy = structuredClone(v);
-      if (copy.lastModified && !(copy.lastModified instanceof Date)) {
-        copy.lastModified = new Date(copy.lastModified);
-      }
-      return copy;
-    };
     const get = sessionStore.get.bind(sessionStore), set = sessionStore.set.bind(sessionStore), destroy = sessionStore.destroy.bind(sessionStore);
     sessionStore.get = (sid, cb) => {
       const c = seen.get(sid);
-      if (c && Date.now() - c.at < 15000) return cb(null, clone(c.v));
-      get(sid, (err, v) => {
-        if (!err) {
-          if (seen.size > 5000) seen.clear();
-          seen.set(sid, { at: Date.now(), v: clone(v) });
-        }
-        cb(err, v);
-      });
+      // A copy each time (express-session changes the one it gets), with dates kept as dates: connect-mongo reads
+      // session.lastModified.getTime() when touching it, so a text copy (JSON) would break every answer.
+      if (c && Date.now() - c.at < 15000) return cb(null, c.v ? structuredClone(c.v) : c.v);
+      get(sid, (err, v) => { if (!err) { if (seen.size > 5000) seen.clear(); seen.set(sid, { at: Date.now(), v: v ? structuredClone(v) : v }); } cb(err, v); });
     };
     sessionStore.set = (sid, s, cb) => { seen.delete(sid); set(sid, s, cb); };
     sessionStore.destroy = (sid, cb) => { seen.delete(sid); destroy(sid, cb); };
+    // Touching a session only keeps it alive: if it ever fails, the answer must still go out.
+    const touch = sessionStore.touch.bind(sessionStore);
+    sessionStore.touch = (sid, sess, cb) => { try { touch(sid, sess, (e) => { if (e) console.error('[session] touch', e.message); cb && cb(); }); } catch (e) { console.error('[session] touch', e.message); if (cb) cb(); } };
   }
   const sessionMiddleware = session({
     name: 'quiz.sid',

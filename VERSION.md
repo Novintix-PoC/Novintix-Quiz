@@ -14,7 +14,19 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.16.1425 — current benchmark (built locally, not deployed)
+## 2026.12.17.1149 — current benchmark (built locally, not deployed)
+
+Fix: Bad Gateway on pages and API calls
+- **What went wrong (since 2026.12.16-1500):** the server keeps each sign-in session in memory for 15 seconds, and kept it as a text copy (JSON). That turned the session's "last modified" date into text.
+  - **Ten minutes after a session was made,** the session store reads that date to keep the session alive (touchAfter). It failed with "session.lastModified.getTime is not a function", and the answer never finished. Azure showed it as **Bad Gateway**.
+  - **The Azure log stream** shown on 17 Dec confirmed it.
+- **Fix:** the copy keeps dates as dates (structuredClone). Keeping a session alive can also no longer stop an answer: if it fails, it is logged as "[session] touch" and the answer still goes out.
+- **The tests now use the real session store** (connect-mongo) on the test database, as on Azure, so this kind of fault is caught here. The local test database learned $or and $exists for it. With the old code they reproduce the error; with the fix there is none.
+
+Checks
+- **All pass:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 8, 14 and 5. No session errors in the server log.
+
+## 2026.12.16.1425 — deployed
 
 System status (admin)
 - **New: Menu → System status (🩺).** It shows whether the site is healthy and how much storage it uses. Refresh reads it again.

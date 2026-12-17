@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.16.1425",
-  "built": "16 Dec 2026, 2:25 pm",
-  "summary": "System status: health, storage, trend and Teams warnings"
+  "version": "2026.12.17.1149",
+  "built": "17 Dec 2026, 11:49 am",
+  "summary": "Fix: Bad Gateway after sign-in sessions were 10 minutes old"
 }
