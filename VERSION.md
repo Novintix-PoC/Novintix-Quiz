@@ -14,7 +14,42 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.17.1149 — current benchmark (built locally, not deployed)
+## 2026.12.17.1329 — current benchmark (built locally, not deployed)
+
+Simpler host requests
+- **One form, after Microsoft sign-in.** The /request link sends people to sign in first. The form without sign-in is gone, along with its private status keys and the old "the admin will send a link to choose your password" wording.
+  - **The form asks only:** what you want to run, from which day, for how long (1 day, 1 week, 1 month), and an optional note. Type is no longer asked.
+  - **"Ask for more time"** uses the same form: from which day, how long, and an optional reason.
+- **The requester sees** each request's status (Waiting, Approved until <date>, A host will run it, Not approved) and the admin's note, with Withdraw while it waits. The steps timeline, message thread and replies are gone.
+- **The admin's Host requests is one page:**
+  - **Waiting** at the top. Each request shows the dates (from, and the last day) to adjust, an optional note, and **Approve**, **Assign to a host** (kept) or **Decline**. "Ask for more information" is gone.
+  - **Hosting for a limited time,** each with **Extend** (a new last day) and **End now**.
+  - **Past requests and ended access,** folded away below.
+  - **The account is made from the work email.** There is no Host ID field.
+- **When time-limited access ends,** what the person made stays theirs. It is hidden from them while they have no access (the admin still sees everything), and theirs again as soon as they are approved or extended.
+  - Before, it moved to the admin and had to be given back by hand. "Give back" is gone.
+  - **Older requests and earlier handovers** stay as they were.
+- **Server:**
+  - the public request route answers 410 "Sign in with Microsoft"
+  - reply, ask-for-information and give-back routes are removed
+  - no Host ID or set-password link on approval
+
+Checks
+- **New:** 14 checks. They cover:
+  - no request without sign-in
+  - the short form and its dates
+  - no reply or ask-for-information
+  - the admin list
+  - approval making the account
+  - limited hosting
+  - a quiz they make staying theirs after access ends
+  - no give-back
+  - their quiz back when access is given again
+  - assign still working
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 8, 14 and 5.
+- **In a browser:** /request without sign-in goes to Microsoft sign-in. The form and status, and the admin page, show no page errors.
+
+## 2026.12.17.1149 — deployed (on top of a server.js edit made directly on GitHub at 11:47 with the same fix)
 
 Fix: Bad Gateway on pages and API calls
 - **What went wrong (since 2026.12.16-1500):** the server keeps each sign-in session in memory for 15 seconds, and kept it as a text copy (JSON). That turned the session's "last modified" date into text.
