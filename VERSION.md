@@ -14,7 +14,36 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.17.1922 — current benchmark (built locally, not deployed)
+## 2026.12.17.2004 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.17.1922 (group suggestions) and the 1742 fix.
+
+Everyone who took part is suggested
+- **What was missing:**
+  - The people directory, used by group suggestions and the share window, only knew people who had signed in with Microsoft since it began, plus people already in a group.
+  - Players from earlier Quiz Battles, Knowledge Tests and Self Assessments who had not signed in again were missing.
+- **Now it also takes names and emails from all saved results:**
+  - Quiz Battle players
+  - Knowledge Test and Self Assessment takers
+  - old players under a typed name, for the email the admin linked them to
+- **Which name is used:**
+  - first the Microsoft account name
+  - then the name in a group
+  - then the latest name the person used in a quiz (spacing tidied)
+  - entries without an email are left out
+- **Reading:** the results are read at most every 10 minutes, since they are large.
+
+Checks
+- **New:** 6 checks. They cover:
+  - a battle player who never signed in, listed with their name
+  - a test taker
+  - an outside email from an old battle
+  - typed names without emails left out
+  - a Microsoft name kept over an old typed name
+  - the share window finding them too
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 8, 14 and 5.
+
+## 2026.12.17.1922 — built locally, not deployed (replaced by 2026.12.17.2004)
 
 Includes the fix in 2026.12.17.1742 (stars and folder chips; pages refresh when files change).
 

@@ -626,6 +626,29 @@ export class HubCore {
     return out;
   }
   // The people the share window can find: everyone who has signed in, every account, and everyone in a group.
+  // Names and emails from saved results, read at most every 10 minutes (the results are large).
+  async participants() {
+    if (this.partCache && Date.now() - this.partCache.at < 10 * 60e3) return this.partCache.map;
+    const map = new Map();
+    const aliases = await loadAliases(this.ctx.storage);
+    const note = (email, name, at) => {
+      const e = String(aliasFor(aliases, email, name) || email || '').toLowerCase().trim();
+      if (!looksLikeEmail(e)) return;
+      const cur = map.get(e);
+      const nm = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!cur) map.set(e, { name: nm, at: at || 0 });
+      else if ((at || 0) >= cur.at) map.set(e, { name: nm || cur.name, at: at || cur.at }); // the latest name used
+    };
+    for (const r of (await this.ctx.storage.list({ prefix: 'result:' })).values()) {
+      if (!r || !Array.isArray(r.players)) continue;
+      for (const pl of r.players) note(pl.email, pl.name, r.endedAt || r.savedAt || r.startedAt || 0);
+    }
+    for (const a of (await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()) {
+      if (a) note(a.email, a.name, a.finishedAt || a.startedAt || 0);
+    }
+    this.partCache = { at: Date.now(), map };
+    return map;
+  }
   async people() {
     const by = new Map();
     const add = (email, name, extra = {}) => {
@@ -636,6 +659,9 @@ export class HubCore {
     for (const gr of (await this.ctx.storage.list({ prefix: 'group:' })).values()) for (const x of gr.emails || []) add(x.email, x.name);
     // People who signed in: their Microsoft name, and the department and job title from Entra ID.
     for (const p of (await this.ctx.storage.list({ prefix: 'person:' })).values()) add(p.email, p.name, { ...(p.name ? { name: p.name } : {}), dept: p.dept || '', title: p.title || '', seen: p.at || 1 });
+    // Everyone who took part before (Quiz Battles, Knowledge Tests, Self Assessments), even if they have not signed in
+    // since the directory began. Old players under a typed name count for the email the admin linked them to.
+    for (const [e, x] of await this.participants()) add(e, x.name, { seen: by.get(e)?.seen || x.at || 1 });
     for (const u of (await this.ctx.storage.list({ prefix: 'user:' })).values()) {
       if (!u.email) continue;
       const st = accessState(u);
