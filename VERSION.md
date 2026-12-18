@@ -14,7 +14,113 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.17.2337 — current benchmark (built locally, not deployed)
+## 2026.12.18.0738 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.0717 (written answers) and the 2337 Dashboard fixes.
+
+Written answers: key points come from the explanation
+- **You write only the Explanation** (what a good answer says, up to 2,000 characters; required for a written answer).
+- **When the quiz is saved,** Claude reads the explanation once and makes the key points: 2 to 6 short points, each 1 to 3 marks by importance, taken only from the explanation. They appear under the question, marked "Made by Claude from your explanation".
+- **Everyone is marked on those same points.** They are not worked out again for each person.
+- **When they are made again:**
+  - **Saving again with the same explanation** asks Claude nothing.
+  - **A changed explanation** makes new points on the next save.
+  - **Points you edit** (text, marks, adding or removing) become yours ("Set by you") and stay as they are when the explanation changes. "↻ Make again from the explanation" hands them back to Claude.
+- **The explanation is the model answer for marking.** It is shown to the person after they answer, in place of the separate model answer.
+  - **The model answer box** is gone for new questions. It still shows on older questions that have one.
+- **When key points cannot be made:**
+  - **No explanation:** "write the explanation; Claude makes the key points from it".
+  - **Claude fails, or is not connected:** one clear message, and the quiz is kept as a draft. Save again, or add the points yourself.
+- **While saving,** a note says "Claude is making the key points from your explanation".
+- **Server:**
+  - the quiz save route makes the points (makeKeyPoints in src/marking.js: forced tool call, temperature 0, 2 tries)
+  - question fields: kpSource ('claude' or 'host') and kpFor (the explanation they were made from)
+  - usage is counted with marking
+- **Unchanged:** the battle Points setting stays hidden for written answers, and the ✍ symbol shows part marks.
+
+Checks
+- **New:** 10 checks. They cover:
+  - points made from the explanation, with marks, in one request
+  - no new request for the same explanation
+  - new points for a new explanation
+  - host-edited points kept
+  - a missing explanation
+  - Claude failing
+  - marking against the made points (3 of 5, explanation shown, score 0.6)
+- **The browser checks are updated (19):** before saving, points come from the explanation; after saving, Claude's points and the total are shown; the explanation shows after answering; 3 of 4 marks gives 0.8; the host makes it 4 of 4.
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 25, 8, 14 and 5.
+
+## 2026.12.18.0717 — built locally, not deployed (replaced by 2026.12.18.0738)
+
+Includes the Dashboard fixes in 2026.12.17.2337.
+
+Written answers in Self Assessments, marked by Claude
+- **A new question type: Written answer** (Self Assessment only).
+  - **In the quiz editor** ("+ Written answer", or Type → Written answer):
+    - key points to look for, each 1–5 marks, with the total shown
+    - an optional model answer
+    - a word limit (50–800)
+    - its own time, 2–30 minutes (10 by default)
+  - **Not offered** in Knowledge Test banks.
+  - **Quiz Battles leave written answers out**, and the host is told how many. A quiz with only written answers cannot be launched as a battle.
+- **Taking it:**
+  - **The page:** a writing box with a live word count. Pasting is turned off, and what is typed is kept in the browser if the page reloads.
+  - **When time runs out,** what is written so far is sent.
+  - **The lobby** says the assessment includes written answers.
+- **Marking:**
+  - **Model:** Claude, by default claude-haiku-4-5, through the Anthropic API.
+  - **How:** each key point is given when the answer covers it in meaning. The reply comes back in a fixed shape (a forced tool call) at temperature 0.
+  - **The answer is data:** it is sent as data and is not followed as instructions.
+- **The self-check:** every point Claude gives must quote the person's own words.
+  - The app looks for the quote in the answer, ignoring case, punctuation and spacing, and needing at least 2 words.
+  - If the quote is not there, the point is not given ("could not be found in your answer").
+- **Timing:**
+  - **During the assessment:** marking starts when the answer is submitted. The person sees "Marking your answer…" and then their marks: each point ✓ or ✗ with a reason and the quote, a comment, and the model answer.
+  - **If Claude takes over 12 seconds,** they are told it is still being marked and carry on. The result screen waits for the marks.
+  - **After a server restart,** answers that were being marked are marked again.
+- **When marking fails twice,** the answer is kept with 0 marks and marked for the host. Without a key, the same happens for every answer.
+- **Score:** a written answer counts as 1 question, like the others, worth marks got ÷ marks possible, to 1 decimal (2 of 3 marks = 0.7).
+- **The person's report** shows each key point with ✓ or ✗, the reason, the quote and the comment.
+- **The host's review:**
+  - **Where:** Results → Self Assessment → the person.
+  - **What it shows:** the written answer, each key point with its reason and quote, the comment and the model answer.
+  - **Changing marks:** the quiz owner or the admin can tick or untick points and press Save marks. This replaces Claude's marks for that answer ("Marked by hand"), and the score updates. Other hosts can only view.
+- **System status** has a new card, "Written-answer marking":
+  - connected or not, and the model
+  - answers marked and failed, today and over the last 30 days
+  - an estimated cost
+- **Settings** (in .env and Azure; .env.example updated):
+  - ANTHROPIC_API_KEY (required for marking)
+  - ANTHROPIC_MODEL (optional)
+  - The key is never in the code.
+- **Saving safely:** changes to an attempt are saved one at a time, so marks that finish in the background never overwrite a newer answer.
+
+Checks
+- **New, on the server:** 25 checks, against a local stand-in for Claude. They cover:
+  - key points are required
+  - the fields are kept
+  - battles leave written answers out, or refuse a quiz with only written answers
+  - the person never sees the key points
+  - 4 of 5 marks with quotes, and the score 1.8
+  - the exact request: key, API version, temperature 0, forced tool, model
+  - made-up quotes are refused
+  - failing twice leads to host marking (3 of 5, score 1.6); other hosts are refused; only written answers can be marked by hand
+  - slow marking, with the marks arriving later
+  - the word limit on the server
+  - the report
+  - System status
+- **New, in a browser:** 16 checks. They cover:
+  - the editor
+  - the lobby
+  - the writing box, word count, blocked pasting and a reload keeping the draft
+  - the marks with the quote, and the result of 0.7
+  - the host changing the marks
+  - the System status card
+  - fitting a phone screen
+  - no page errors
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 8, 14 and 5.
+
+## 2026.12.17.2337 — built locally, not deployed (replaced by 2026.12.18.0717)
 
 Dashboard fixes
 - **Summary tiles** (Events, People, Average accuracy, Leading): the label, number and note ran together on one line, for example "Events55 battles".

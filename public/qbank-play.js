@@ -86,7 +86,7 @@
         title: joined.info.title,
         tag: course ? (joined.info.kind === 'module' ? 'Module quiz' : 'Final test') + (joined.info.test ? ' · test run' : '') : self ? 'Self assessment' : '',
         label: 'Start test',
-        facts: QL.quizFacts({ count: joined.info.questions || joined.info.count || 0, totalMinutes: joined.info.totalMinutes || 0, seconds: self && joined.info.seconds !== 0 ? null : joined.info.seconds }),
+        facts: QL.quizFacts({ count: joined.info.questions || joined.info.count || 0, totalMinutes: joined.info.totalMinutes || 0, seconds: self && joined.info.seconds !== 0 ? null : joined.info.seconds }) + (Array.isArray(joined.info.types) && joined.info.types.includes('essay') ? ' · includes written answers: write in your own words; they are marked on the points you cover' : ''),
         attention: (course && joined.info.kind === 'module' ? 'Practice: after each answer you see the correct answer and press Next. It does not count toward your result.'
           : course ? `There is no time limit per question unless shown above. You pass with ${joined.info.passMark}% or more and get your certificate.` : null)
           || (self && joined.info && joined.info.seconds === 0 ? 'There is no time limit per question: each one waits for your answer. Then you see the correct answer and press Next.'
@@ -166,6 +166,10 @@
       render();
     }
     function syncClock(serverNow) { if (serverNow) offset = serverNow - Date.now(); }
+    const wordCount = (t) => String(t || '').trim().split(/\s+/).filter(Boolean).length;
+    const essayKey = (st = state) => `ql:essay:${st && st.id}:${st && st.index}`;
+    // When time runs out on a written answer, what has been written so far is sent (nothing else is).
+    const timeUpAnswer = (q) => (q && q.type === 'essay' ? (String(draft || store.get(essayKey()) || '').trim() || null) : null);
 
     // Answer screen: the same layout, controls and behaviour as the Live quiz screen (play.js, answerScreen).
     // Keep the wording and the classes in step with play.js.
@@ -207,6 +211,23 @@
           document.getElementById('qt-report').onclick = () => window.open(`/api/qbank/a/${state.id}/report`, '_blank');
           document.getElementById('qt-close').onclick = () => window.close();
         });
+        return;
+      }
+      if (state.done && state.marking > 0) {
+        // Written answers are still being marked: wait here, then show the result with their marks.
+        plain();
+        app.innerHTML = `<div class="card center stack" style="max-width:560px;margin:40px auto"><div class="qt-spin" aria-hidden="true"></div><h3 style="margin:0">Marking your written answer${state.marking === 1 ? '' : 's'}…</h3><p class="muted small" style="margin:0">Your result will show in a moment.</p></div>`;
+        const id = state.id;
+        let tries = 0;
+        const poll = async () => {
+          const r = await call(`/api/qbank/a/${id}`);
+          if (!r.ok || !state || state.id !== id) return;
+          tries++;
+          if (r.data.marking > 0 && tries < 30) { setTimeout(poll, 2000); return; }
+          state = { ...r.data, id, marking: 0 };
+          render();
+        };
+        setTimeout(poll, 1500);
         return;
       }
       if (state.done) {
@@ -251,6 +272,15 @@
         body = `<div class="stack">
             <input id="qt-text" type="text" maxlength="200" placeholder="Type your answer" autocomplete="off" value="${esc(typeof draft === 'string' ? draft : '')}">
             <p class="muted small">Type one answer. Capitals, accents and punctuation do not matter.</p>
+            <button id="qt-submit" class="primary big full">Submit answer</button></div>`;
+      } else if (q.type === 'essay') {
+        // A written answer: kept in this browser as it is typed (a reload does not lose it), marked by Claude.
+        const saved = typeof draft === 'string' ? draft : (store.get(essayKey()) || '');
+        draft = saved;
+        body = `<div class="stack">
+            <p class="center" style="margin:0">Write your answer in your own words${q.maxWords ? ` (up to ${q.maxWords} words)` : ''}. It is marked on the points it covers, not on exact wording.</p>
+            <textarea id="qt-essay" rows="10" maxlength="8000" placeholder="Write your answer here" aria-label="Your written answer" spellcheck="true">${esc(saved)}</textarea>
+            <div class="row" style="justify-content:space-between;gap:8px"><span class="muted small">Pasting is turned off: write it yourself.</span><span id="qt-words" class="small" aria-live="polite"></span></div>
             <button id="qt-submit" class="primary big full">Submit answer</button></div>`;
       } else if (q.type === 'match') {
         const cur = Array.isArray(draft) ? draft : [];
@@ -301,7 +331,7 @@
         const bar = document.getElementById('tbar');
         if (bar) { bar.firstChild.style.width = `${Math.min(100, (left / total) * 100)}%`; bar.classList.toggle('low', left < 5000); }
         const tl = document.getElementById('tleft'); if (tl) tl.textContent = `${Math.ceil(left / 1000)}s`;
-        if (left <= 0) { clearInterval(timer); send(null); }
+        if (left <= 0) { clearInterval(timer); send(timeUpAnswer(q)); }
       };
       // No time limit per question: no countdown; the question waits for the answer (or for the total time).
       const clockAt = Date.now();
@@ -310,12 +340,25 @@
         const left = Math.max(0, state.clock.left - (Date.now() - clockAt));
         const el = document.getElementById('tclock');
         if (el) { el.textContent = `⏱ ${QL.clockText(left)} left`; el.className = 'tclock ' + QL.clockTone(left, state.clock.ms); }
-        if (left <= 0 && !total) { clearInterval(timer); send(null); }
+        if (left <= 0 && !total) { clearInterval(timer); send(timeUpAnswer(q)); }
       };
       if (total) { tick(); timer = setInterval(() => { tick(); tickClock(); }, 150); }
       else { const tl = document.getElementById('tleft'); if (tl) tl.textContent = state.clock ? '' : 'No time limit'; timer = setInterval(tickClock, 250); }
       tickClock();
       bind(q);
+    }
+
+    // A written answer's marks: each key point with ✓ / ✗, the reason, and the words of yours that earned it.
+    function essayMarks(f) {
+      const model = f.modelAnswer ? `<details class="qt-model"><summary>Model answer</summary><p>${esc(f.modelAnswer)}</p></details>` : '';
+      if (f.pending) return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">It is still being marked. Your marks will be on your result at the end.</p>${model}`;
+      const m = f.mark;
+      if (m.status === 'failed' || m.status === 'off') return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">It could not be marked automatically just now. The host will mark it, and your result will update.</p>${model}`;
+      const full = m.max && m.got === m.max, none = !m.got;
+      return `<h2 style="margin:0;color:${full ? 'var(--good-text)' : none ? 'var(--bad-text)' : 'inherit'}">${full ? '✔' : none ? '✖' : '✍'} ${m.got} of ${m.max} marks</h2>
+        <ul class="kp">${m.points.map((p) => `<li class="${p.met ? 'ok' : 'no'}"><b>${p.met ? '✓' : '✗'} ${esc(p.text)}</b> <span class="muted small">${p.marks} of ${p.of}</span>
+          ${p.reason ? `<div class="small">${esc(p.reason)}</div>` : ''}${p.quote ? `<q class="small">${esc(p.quote)}</q>` : ''}</li>`).join('')}</ul>
+        ${m.comment ? `<p style="margin:0">${esc(m.comment)}</p>` : ''}${model}`;
     }
 
     // Self assessment only: the answer and why, then Next starts the next question's timer.
@@ -330,7 +373,7 @@
             <div class="qtext">${esc(answered.question.text)}</div>
           </div>
           <div class="card qright stack">
-            <h2 style="margin:0;color:${f.correct ? 'var(--good-text)' : 'var(--bad-text)'}">${f.correct ? '✔ Right' : '✖ Not quite'}</h2>
+            ${f.essay ? essayMarks(f) : `<h2 style="margin:0;color:${f.correct ? 'var(--good-text)' : 'var(--bad-text)'}">${f.correct ? '✔ Right' : '✖ Not quite'}</h2>`}
             ${f.target ? `<p style="margin:0">The right area is <b>highlighted in green</b>${f.tapped ? '; the dot is where you tapped' : ''}.</p>
               <div class="picwrap"><img class="picture" src="${esc(f.image)}" alt=""><span class="zone good" style="left:${f.target.x * 100}%;top:${f.target.y * 100}%;width:${f.target.w * 100}%;height:${f.target.h * 100}%"></span>${f.tapped ? `<span class="pin" style="left:${f.tapped.x * 100}%;top:${f.tapped.y * 100}%"></span>` : ''}</div>`
               : f.pairs ? `<p style="margin:0"><b>The right matches</b>${f.correct ? '' : ' (✗ shows the ones you matched differently)'}</p>
@@ -338,8 +381,8 @@
                   const side = (t, im) => (im ? `<img src="${esc(im)}" alt="">` : '') + (t ? esc(t) : '');
                   return `<li class="mx-row ${p.ok ? 'ok' : 'bad'}"><span class="mx-l">${side(p.left, p.leftImage)}</span><span class="mx-a">→</span><span class="mx-r">${side(p.right, p.rightImage)}${p.ok ? '' : `<small>You matched: ${p.yours ? esc(p.yours) : 'nothing'}</small>`}</span><span class="mx-m">${p.ok ? '✓' : '✗'}</span></li>`;
                 }).join('')}</ul>`
-              : `<p style="margin:0">Correct answer: <b>${esc(f.correctText)}</b></p>`}
-            ${f.rationale ? `<div class="qt-why ${f.correct ? 'ok' : ''}"><b>${f.correct ? 'Why this is right' : 'Why this is not right'}</b><p>${esc(f.rationale)}</p></div>` : ''}
+              : f.essay ? '' : `<p style="margin:0">Correct answer: <b>${esc(f.correctText)}</b></p>`}
+            ${f.rationale ? (f.essay ? `<div class="qt-why ok"><b>Explanation</b><p>${esc(f.rationale)}</p></div>` : `<div class="qt-why ${f.correct ? 'ok' : ''}"><b>${f.correct ? 'Why this is right' : 'Why this is not right'}</b><p>${esc(f.rationale)}</p></div>`) : ''}
             <button id="qt-next" class="primary big full">${next.done ? 'See my result' : 'Next question →'}</button>
           </div>
         </div>`;
@@ -364,6 +407,20 @@
       });
       // True or false: pick one (it can be changed), then Submit.
       app.querySelectorAll('.tf .opt').forEach((b) => b.onclick = () => { draft = b.dataset.tf === '1'; render(); });
+      const essay = document.getElementById('qt-essay');
+      if (essay) {
+        const words = document.getElementById('qt-words');
+        const countNow = () => {
+          const n = wordCount(essay.value);
+          words.textContent = `${n}${q.maxWords ? ` / ${q.maxWords}` : ''} words`;
+          words.style.color = q.maxWords && n > q.maxWords ? 'var(--bad-text)' : '';
+        };
+        essay.oninput = () => { draft = essay.value; store.set(essayKey(), essay.value); countNow(); };
+        essay.onpaste = (e) => { e.preventDefault(); const er = document.getElementById('qt-err'); if (er) er.textContent = 'Pasting is turned off. Please write your answer.'; };
+        essay.ondrop = (e) => e.preventDefault();
+        countNow();
+        setTimeout(() => { essay.focus(); essay.setSelectionRange(essay.value.length, essay.value.length); }, 0);
+      }
       const input = document.getElementById('qt-text');
       if (input) {
         input.oninput = () => { draft = input.value; };
@@ -422,6 +479,12 @@
         if (!v) return say('Type an answer first.');
         return send(v);
       }
+      if (q.type === 'essay') {
+        const v = (document.getElementById('qt-essay').value || '').trim();
+        if (!v) return say('Write an answer first.');
+        if (q.maxWords && wordCount(v) > q.maxWords) return say(`Please shorten it to ${q.maxWords} words or fewer.`);
+        return send(v);
+      }
       if (q.type === 'match') {
         const cur = Array.isArray(draft) ? draft : [];
         const arr = q.lefts.map((_, i) => (Number.isInteger(cur[i]) && cur[i] >= 0 ? cur[i] : -1));
@@ -447,9 +510,16 @@
       sending = true;
       clearInterval(timer);
       const answered = state;
+      const isEssay = answered.question && answered.question.type === 'essay';
+      if (isEssay && answer) {
+        plain(); app.className = 'play qt-bare';
+        app.innerHTML = '<div class="card center stack" style="max-width:560px;margin:40px auto"><div class="qt-spin" aria-hidden="true"></div><h3 style="margin:0">Marking your answer…</h3><p class="muted small" style="margin:0">Claude is checking it against the key points. This takes a few seconds.</p></div>';
+      }
       const r = await call(`/api/qbank/a/${state.id}/answer`, { method: 'POST', body: { answer } });
+      if (isEssay && r.ok) store.del(essayKey(answered));
       sending = false;
       if (!r.ok) {
+        if (isEssay) render(); // back to the answer (it is still saved in this browser)
         const e = document.getElementById('qt-err');
         if (e) e.textContent = r.data.error || 'Could not save your answer.';
         return;

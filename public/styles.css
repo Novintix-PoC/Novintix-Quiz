@@ -516,6 +516,21 @@ summary.sect { font-weight: 700; font-size: 1rem; }
 .qt-why { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--bad); background: var(--bad-soft); color: var(--text); }
 .qt-why b { color: var(--bad-text); }
 .qt-why.ok { border-color: var(--good); background: var(--good-soft); }
+/* Written answers (Self Assessment) */
+#qt-essay { width: 100%; min-height: 220px; resize: vertical; font: inherit; line-height: 1.5; padding: 12px 14px; border-radius: 12px; }
+.kp { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.kp li { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); border-left-width: 4px; background: var(--surface); }
+.kp li.ok { border-left-color: var(--good); }
+.kp li.no { border-left-color: var(--bad); }
+.kp li.ok > b { color: var(--good-text); }
+.kp li.no > b { color: var(--bad-text); }
+.kp q { display: block; margin-top: 4px; font-style: italic; color: var(--muted); }
+.kp q::before { content: '“'; } .kp q::after { content: '”'; }
+.qt-model summary { cursor: pointer; font-weight: 600; }
+.qt-model p { white-space: pre-line; margin: 6px 0 0; }
+.qt-spin { width: 36px; height: 36px; margin: 0 auto; border-radius: 50%; border: 4px solid var(--line); border-top-color: var(--accent); animation: qtspin 0.9s linear infinite; }
+@keyframes qtspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .qt-spin { animation-duration: 3s; } }
 .qt-why.ok b { color: var(--good-text); }
 .qt-why p { margin: 6px 0 0; white-space: pre-line; }
 .card.rationale p { white-space: pre-line; }

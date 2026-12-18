@@ -3,6 +3,7 @@
  * server.js runs it on Azure App Service (Node.js): Express in front, MongoDB Atlas behind (src/mongo-store.js).
  * It needs `ctx.storage` (get / put / list by prefix / delete; src/mongo-store.js provides it) and `env`
  * (ALLOWED_EMAIL_DOMAIN, ENTRA_* to know Microsoft sign-in is on, PLAYER_SIGNIN, AI). */
+import { makeKeyPoints } from './marking.js';
 import { createQbank } from './qbank.js';
 import { createPersonalFeedback } from './personal-feedback.js';
 import { encodeValue, decodeValue } from './storage-codec.js';
@@ -164,13 +165,14 @@ function reportHtml(rec) {
   const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
   const qs = rec.questions || [];
   const players = rec.players || [];
-  const typeName = { mcq: 'Multiple choice', tf: 'True / False', text: 'Type answer', match: 'Match the pairs', pic: 'Picture' };
+  const typeName = { mcq: 'Multiple choice', tf: 'True / False', text: 'Type answer', match: 'Match the pairs', pic: 'Picture', essay: 'Written answer' };
   const correctText = (q) => {
     if (q.type === 'mcq') return (Array.isArray(q.correct) ? q.correct : [q.correct]).map((k) => (q.options || [])[k]).filter((x) => x != null).join(', ');
     if (q.type === 'tf') return tfLabelsOf(q)[q.correct ? 0 : 1];
     if (q.type === 'text') return q.open ? 'Any answer (open question)' : (Array.isArray(q.accepted) ? q.accepted.join(' / ') : String(q.accepted || ''));
     if (q.type === 'match') return (q.pairs || []).map((x) => `${x.left} → ${x.right}`).join('; ');
     if (q.type === 'pic') return 'The highlighted area on the picture';
+    if (q.type === 'essay') return (q.keyPoints || []).map((k) => `${k.text} (${k.marks})`).join('; ');
     return '';
   };
   const rows = qs.map((q, i) => {
@@ -322,6 +324,7 @@ function answerText(q) {
   if (q.type === 'match' && q.pairs) return q.pairs.map((x) => `${x.left || '[picture]'} → ${x.right || '[picture]'}`).join('; ');
   if (q.type === 'pic') return 'The highlighted area on the picture';
   if (q.type === 'text') return q.open ? 'Any answer counts' : (q.accepted || []).join(' / ');
+  if (q.type === 'essay') return (q.keyPoints || []).map((k) => `${k.text} (${k.marks})`).join('; ');
   return '';
 }
 // A practice attempt as a CSV file: its details, then one row per question.
@@ -407,19 +410,19 @@ function normalizeQuiz(input = {}) {
   const list = Array.isArray(input.questions) ? input.questions.slice(0, 200) : [];
   list.forEach((q = {}, i) => {
     const n = i + 1;
-    const type = ['mcq', 'tf', 'text', 'match', 'pic'].includes(q.type) ? q.type : 'mcq';
+    const type = ['mcq', 'tf', 'text', 'match', 'pic', 'essay'].includes(q.type) ? q.type : 'mcq';
     const out = {
       id: str(q.id, 40) || crypto.randomUUID(),
       type,
       text: str(q.text, 500),
       image: '',
-      time: clampInt(q.time, 5, 240, 20),
+      time: type === 'essay' ? clampInt(q.time, 60, 1800, 600) : clampInt(q.time, 5, 240, 20), // a written answer gets up to 30 minutes
       points: clampInt(q.points, 0, 5000, 1000),
     };
     const img = str(q.image, 1000);
     if (/^https?:\/\//i.test(img) || /^\/api\/images\/[a-f0-9]{16,40}$/.test(img)) out.image = img;
     if (!out.text) errors.push(`Question ${n}: the question text is empty`);
-    out.rationale = str(q.rationale, 500); // optional explanation (line breaks kept): shown to every player after the answer
+    out.rationale = str(q.rationale, type === 'essay' ? 2000 : 500); // optional explanation (line breaks kept): shown to every player after the answer
     if (type === 'mcq') {
       // Several options can be marked correct; a player who picks any of them scores.
       // Also accepts the older single-number format.
@@ -453,6 +456,16 @@ function normalizeQuiz(input = {}) {
       out.aspect = Math.min(5, Math.max(0.2, Number(q.aspect) || 1));
       if (!out.image) errors.push(`Question ${n}: add a picture`);
       if (!out.target) errors.push(`Question ${n}: draw the correct box on the picture`);
+    } else if (type === 'essay') {
+      // Written answer (Self Assessment only): marked by Claude against the key points, each with its marks.
+      out.modelAnswer = str(q.modelAnswer, 2000);
+      out.keyPoints = (Array.isArray(q.keyPoints) ? q.keyPoints : []).map((k) => ({ text: str(k && k.text, 200).trim(), marks: clampInt(k && k.marks, 1, 10, 1) }))
+        .filter((k) => k.text).slice(0, 10);
+      out.maxWords = clampInt(q.maxWords, 30, 1000, 300);
+      // Where the key points came from: 'claude' (made from the explanation, kpFor = that explanation) or 'host'.
+      out.kpSource = q.kpSource === 'claude' ? 'claude' : 'host';
+      if (out.kpSource === 'claude') out.kpFor = str(q.kpFor, 2000);
+      if (!out.keyPoints.length) errors.push(out.rationale ? `Question ${n}: key points could not be made from the explanation yet` : `Question ${n}: write the explanation (what a good answer says); Claude makes the key points from it`);
     } else {
       // "Open" questions accept any typed answer (slogans, opinions): there is nothing to match.
       out.open = q.open === true;
@@ -735,6 +748,29 @@ export class HubCore {
   canSee(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || isShared(q.assignedTo, me)); }
   canEdit(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id); }
   canRunGame(g, me) { return !!me.id && ['admin', 'host'].includes(me.role) && (me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || isShared(g.assignedTo, me)); }
+
+  // Written answers: key points are made by Claude from the explanation when the quiz is saved, once, so everyone is
+  // marked on the same points. They are made again when the explanation changes, unless the host has edited them.
+  async keyPointsFromExplanations(raw) {
+    const qs = Array.isArray(raw && raw.questions) ? raw.questions.slice(0, 200) : [];
+    const errors = [];
+    await Promise.all(qs.map(async (q, i) => {
+      if (!q || q.type !== 'essay') return;
+      const expl = String(q.rationale || '').trim().slice(0, 2000);
+      const pts = Array.isArray(q.keyPoints) ? q.keyPoints.filter((k) => k && String(k.text || '').trim()) : [];
+      const hostMade = q.kpSource === 'host' && pts.length;
+      if (!expl || hostMade) return;
+      if (pts.length && q.kpSource === 'claude' && q.kpFor === expl) return; // already made from this explanation
+      try {
+        q.keyPoints = await makeKeyPoints(this.env, this.ctx.storage, String(q.text || ''), expl);
+        q.kpSource = 'claude'; q.kpFor = expl;
+      } catch (e) {
+        errors.push(`Question ${i + 1}: ${e.message}`);
+        if (!pts.length) q.keyPoints = [];
+      }
+    }));
+    return errors;
+  }
 
   // Once: fill in "last run" and the number of runs from the saved Quiz Battle results (by quiz id, or by title for
   // results saved before the id was kept). From then on, each launch counts.
@@ -1391,7 +1427,11 @@ export class HubCore {
       if (m === 'PUT') {
         if (existing && !this.canEdit(existing, me)) return json({ error: 'Only the owner can change this quiz. Ask them to assign it to you, or copy it.' }, 403);
         const realId = existing ? existing.id : (id === 'new' ? crypto.randomUUID() : id);
-        const { quiz, errors } = normalizeQuiz(await body());
+        const raw = await body();
+        const kpErrors = await this.keyPointsFromExplanations(raw);
+        const { quiz, errors: errs } = normalizeQuiz(raw);
+        // A key-point problem from Claude replaces the general "could not be made yet" line for that question.
+        const errors = [...kpErrors, ...errs.filter((e) => !kpErrors.some((k) => k.startsWith(e.split(':')[0] + ':')))];
         const saved = { id: realId, updatedAt: Date.now(), owner: existing ? existing.owner : me.id, assignedTo: existing ? (existing.assignedTo || []) : [], practiceOn: existing ? !!existing.practiceOn : false, practiceSlug: existing ? existing.practiceSlug || null : null, practiceTotalMinutes: existing ? existing.practiceTotalMinutes || 0 : 0,
           folder: existing ? existing.folder || '' : '', archived: existing ? !!existing.archived : false, archivedAt: existing ? existing.archivedAt || 0 : 0, lastRunAt: existing ? existing.lastRunAt || 0 : 0, runs: existing ? existing.runs || 0 : 0, ...quiz };
         await this.ctx.storage.put('quiz:' + realId, saved);
@@ -1595,13 +1635,18 @@ export class HubCore {
       if (!stored || !this.canSee(stored, me)) return json({ error: 'Quiz not found' }, 404);
       const { quiz, errors } = normalizeQuiz(stored);
       if (errors.length) return json({ error: 'Fix these before launching', errors }, 400);
+      // Written answers are for Self Assessments only: a Quiz Battle leaves them out.
+      const essays = quiz.questions.filter((x) => x.type === 'essay').length;
+      if (essays) quiz.questions = quiz.questions.filter((x) => x.type !== 'essay');
+      if (!quiz.questions.length) return json({ error: 'This quiz has only written-answer questions. They are marked in Self Assessment; a Quiz Battle needs other questions.' }, 400);
       const g = this.createGame(quiz, str(b.meetingId, 300));
+      if (essays) g.skippedEssays = essays;
       Object.assign(g, { launchedBy: me.id, quizId: stored.id, owner: stored.owner || null, assignedTo: stored.assignedTo || [], groupIds: [], joinMode: 'report', roster: new Map() });
       await this.ctx.storage.put('quiz:' + stored.id, { ...(await this.ctx.storage.get('quiz:' + stored.id)), lastRunAt: Date.now(), runs: (stored.runs || 0) + 1 });
       // The host's saved music default applies to every new game, unless the host changes it for that game.
       const musicDefault = (await this.musicProfiles(me.id)).find((x) => x.isDefault) || (await this.sharedProfiles()).find((x) => x.isDefault); // host's own default, else the admin's shared default
       if (musicDefault) { g.music = musicOf(musicDefault.settings); g.musicProfile = musicDefault.id; }
-      return json({ code: g.code, hostKey: g.hostKey });
+      return json({ code: g.code, hostKey: g.hostKey, ...(g.skippedEssays ? { skippedEssays: g.skippedEssays } : {}) });
     }
     if (p === '/api/games/active' && m === 'GET') {
       return json([...this.games.values()].filter((g) => g.state !== 'ended' && this.canRunGame(g, me))
@@ -1835,6 +1880,18 @@ export class HubCore {
       const ascii = (t) => t.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
       if (files.length === 1) return new Response(files[0].data, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${ascii(files[0].name)}"` } });
       return new Response(zipStore(files), { headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="Quiz CSV files ${ist(Date.now())}.zip"` } });
+    }
+    // The quiz owner or the admin marks a written answer by hand (replacing Claude's marks for that answer).
+    if ((mm = p.match(/^\/api\/practice-attempts\/([\w-]+)\/mark$/)) && m === 'POST') {
+      const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
+      if (!att || att.source !== 'self') return json({ error: 'Self assessment attempt not found' }, 404);
+      const rec = this.qb.selfRecord(att);
+      if (!this.canSeePractice(rec, me)) return json({ error: 'Self assessment attempt not found' }, 404);
+      if (!this.canDeletePractice(rec, me)) return json({ error: 'Only the quiz owner or the admin can change marks.' }, 403);
+      const b = await body();
+      const r = await this.qb.hostMark(this.ctx.storage, att.id, clampInt(b.i, 0, 199, -1), Array.isArray(b.met) ? b.met.map(Boolean) : [], me.id);
+      if (r.error) return json({ error: r.error }, 400);
+      return json({ ...this.qb.selfRecord(r.att), canDelete: true });
     }
     if ((mm = p.match(/^\/api\/practice-attempts\/([\w-]+)$/))) {
       const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);

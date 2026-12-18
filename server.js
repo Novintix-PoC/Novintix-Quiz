@@ -24,6 +24,7 @@ import { createAuthRouter, requireAuth, entraConfigured } from './src/auth.js';
 import { MongoStore } from './src/mongo-store.js';
 import { HubCore, joinRewrite } from './src/hub.js';
 import { createAzureAI } from './src/azure-openai.js';
+import { markingStatus } from './src/marking.js';
 import { moveAccounts } from './src/accounts.js';
 import { createMyResults } from './src/my-results.js';
 import { createNotifier } from './src/notify.js';
@@ -89,6 +90,10 @@ async function start() {
     ENTRA_CLIENT_SECRET: process.env.ENTRA_CLIENT_SECRET || (TEST_SIGNIN ? 'test' : ''),
     PLAYER_SIGNIN: PLAYER_SIGNIN ? '1' : '',
     AI: createAzureAI(process.env),
+    // Marking written answers with Claude (src/marking.js). The key stays in .env.
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
+    ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL || '',
+    ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL || '',
     TEAMS: notifier, // its site() is the address for links in Teams messages // Teams messages when a quiz opens (src/notify.js)
   });
 
@@ -164,7 +169,7 @@ async function start() {
   // System status (admin): health, storage and its trend, and warnings to Teams (src/status.js).
   const status = createStatus({ db, store, uploadDir: UPLOAD_DIR, hub, wss, notifier, version: VERSION_TEXT });
   status.start();
-  app.get('/api/admin/status', adminOnly, async (_req, res) => { try { res.json({ ...(await status.report()), trend: await status.trend(), games: await status.games() }); } catch (e) { console.error('[status]', e); res.status(500).json({ error: 'Could not read the status.' }); } });
+  app.get('/api/admin/status', adminOnly, async (_req, res) => { try { res.json({ ...(await status.report()), trend: await status.trend(), games: await status.games(), marking: await markingStatus(process.env, store) }); } catch (e) { console.error('[status]', e); res.status(500).json({ error: 'Could not read the status.' }); } });
   // Take a snapshot now (it also checks the warnings), instead of waiting for the hourly one.
   app.post('/api/admin/status/snapshot', adminOnly, async (_req, res) => { await status.snapshot(); res.json({ ok: true }); });
   app.put('/api/admin/status/settings', adminOnly, jsonBody, async (req, res) => { const r = await status.saveSettings(req.body || {}); res.status(r.error ? 400 : 200).json(r); });

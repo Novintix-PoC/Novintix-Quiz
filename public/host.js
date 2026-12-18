@@ -833,8 +833,40 @@ let shuffleDraft = null;
           h('thead', null, h('tr', null, h('th', null, 'Question'), h('th', null, 'Result'), h('th', null, 'Points'))),
           h('tbody', null, (rec.questions || []).map((q, i) => {
             const r = p.results[i];
-            return h('tr', null, h('td', null, `${i + 1}. ${q.text}`), h('td', null, !r ? 'No answer' : r.correct ? 'Correct' : 'Not quite'), h('td', null, QL.fmtNum(r ? r.points : 0)));
-          })))));
+            const res = !r ? 'No answer' : r.mark ? (r.mark === 'marking' ? 'Being marked' : r.mark === 'failed' || r.mark === 'off' ? 'Needs your marks' : r.mark === 'empty' ? 'No answer' : `${r.got} of ${r.max} marks`) : r.correct ? 'Correct' : 'Not quite';
+            return h('tr', null, h('td', null, `${i + 1}. ${q.text}`), h('td', null, res), h('td', null, QL.fmtNum(r ? r.points : 0)));
+          })))),
+      ...(rec.written || []).map((w) => writtenCard(rec, w, id, back)));
+  }
+  // A written answer: what the person wrote, and each key point with its marks. The quiz owner or the admin can tick
+  // or untick points and save; their marks replace Claude's for this answer.
+  function writtenCard(rec, w, id, back) {
+    const mk = w.mark || {};
+    const pts = w.keyPoints.map((k, n) => ({ ...k, ...(mk.points && mk.points[n] ? mk.points[n] : { met: false, reason: '', quote: '' }) }));
+    const ticks = pts.map((x) => !!x.met);
+    const who = { marked: `Marked by Claude (${mk.by || 'Claude'})`, host: 'Marked by hand', marking: 'Being marked…', failed: 'Claude could not mark it: please mark it', off: 'Marking is not connected: please mark it', empty: 'No answer written' }[mk.status] || '';
+    const got = h('b');
+    const paintGot = () => { got.textContent = `${pts.reduce((t, x, n) => t + (ticks[n] ? x.marks : 0), 0)} of ${pts.reduce((t, x) => t + x.marks, 0)} marks`; };
+    paintGot();
+    const canEdit = rec.canDelete && w.answer;
+    const save = h('button', { class: 'primary', hidden: true, onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      try { await api('POST', `/api/practice-attempts/${id}/mark`, { i: w.i, met: ticks }); QL.toast('Marks saved. The score is updated.'); showPractice(id, back); }
+      catch (x) { e.currentTarget.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
+    } }, 'Save marks');
+    return h('div', { class: 'card stack' },
+      h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:baseline' }, h('h3', { class: 'card-h', style: 'margin:0' }, `✍ Question ${w.n}: written answer`), h('span', { class: 'spacer' }), got, h('span', { class: 'muted small' }, who)),
+      h('p', { style: 'margin:0' }, w.text),
+      h('div', { class: 'wa-answer' }, w.answer || h('i', { class: 'muted' }, 'No answer')),
+      h('ul', { class: 'kp' }, pts.map((x, n) => h('li', { class: ticks[n] ? 'ok' : 'no' },
+        h('label', { class: 'check', style: 'font-weight:600' },
+          canEdit ? h('input', { type: 'checkbox', checked: ticks[n], onchange: (e) => { ticks[n] = e.target.checked; e.target.closest('li').className = ticks[n] ? 'ok' : 'no'; paintGot(); save.hidden = false; } }) : null,
+          ` ${x.text} `, h('span', { class: 'muted small' }, `(${x.marks} mark${x.marks === 1 ? '' : 's'})`)),
+        x.reason ? h('div', { class: 'small' }, x.reason) : null,
+        x.quote ? h('q', { class: 'small' }, x.quote) : null))),
+      mk.comment ? h('p', { class: 'small', style: 'margin:0' }, h('b', null, 'Comment to the person: '), mk.comment) : null,
+      w.modelAnswer ? h('details', { class: 'qt-model' }, h('summary', null, 'Explanation (what a good answer says)'), h('p', null, w.modelAnswer)) : null,
+      canEdit ? h('div', { class: 'row', style: 'gap:8px' }, save, h('span', { class: 'muted small' }, 'Tick or untick key points to change the marks.')) : null);
   }
 
   // ------------------------------------------------ groups: named lists of work emails
@@ -1792,6 +1824,22 @@ let shuffleDraft = null;
       const box = h('div', { class: 'st-chart-wrap' }); box.innerHTML = svg;
       return h('div', { class: 'stack', style: 'gap:6px' }, box, h('p', { class: 'small', style: 'margin:0' }, h('span', { class: 'st-key l1' }), ' Database  ', h('span', { class: 'st-key l2' }), ' Pictures and music'));
     };
+    // Written answers in Self Assessments, marked by Claude.
+    const markingCard = () => {
+      const mk = r.marking;
+      if (!mk) return null;
+      const usd = (n) => (n < 0.01 && n > 0 ? 'under $0.01' : `$${n.toFixed(2)}`);
+      const line = (label, u) => h('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, h('b', { style: 'min-width:110px' }, label),
+        h('span', null, `${u.answers} marked`), u.failed ? h('span', { class: 'st-pill warn' }, `${u.failed} failed`) : null,
+        h('span', { class: 'muted' }, `about ${usd(u.usd)}`));
+      return h('div', { class: 'card stack' },
+        h('div', { class: 'row', style: 'gap:10px;align-items:center' }, h('h3', { style: 'margin:0' }, '✍ Written-answer marking'), h('span', { class: 'spacer' }),
+          h('span', { class: `st-pill ${mk.on ? 'good' : 'warn'}` }, mk.on ? `Connected · ${mk.model}` : 'Not connected')),
+        mk.on
+          ? h('div', { class: 'stack', style: 'gap:6px' }, line('Today', mk.today), line('Last 30 days', mk.month),
+            h('p', { class: 'muted small', style: 'margin:0' }, 'Written answers in Self Assessments are marked by Claude against their key points. The cost is an estimate from the words sent and received; your Claude Console shows the exact bill.'))
+          : h('p', { class: 'muted small', style: 'margin:0' }, 'Written answers are kept, and wait for you to mark them in Results. To have Claude mark them, add ANTHROPIC_API_KEY to the app\'s settings in Azure (Environment variables), then restart the app.'));
+    };
     // Each Quiz Battle's highest load (read every 5 seconds while it runs; 90 days kept).
     const gamesCard = () => {
       const list = r.games || [];
@@ -1854,6 +1902,7 @@ let shuffleDraft = null;
             ['Processor load (1 min)', `${r.server.load.toFixed(2)} on ${r.server.cpus} ${r.server.cpus === 1 ? 'core' : 'cores'}`],
             ['Live games / players / connections', `${r.server.games} / ${r.server.players} / ${r.server.connections}`],
             ['Database response', r.ping.ok ? `${r.ping.ms} ms` : 'not answering'], ['Errors in the last hour', String(r.server.errorsLastHour)], ['Node.js', r.server.node]])),
+        markingCard(),
         gamesCard(),
         h('form', { class: 'card stack', onsubmit: async (e) => { e.preventDefault(); err.textContent = '';
             try { await api('PUT', '/api/admin/status/settings', { dbLimitMB: dbIn.value === '' ? 0 : Number(dbIn.value), diskLimitMB: Number(diskIn.value), memLimitMB: Number(memIn.value) }); QL.toast('Saved'); showStatus(); }
@@ -2142,6 +2191,7 @@ let shuffleDraft = null;
     try {
       const g = await api('POST', '/api/games', { quizId: id, meetingId });
       store.set(`ql:host:${g.code}`, g.hostKey);
+      if (g.skippedEssays) QL.toast(`${g.skippedEssays} written-answer question${g.skippedEssays === 1 ? ' is' : 's are'} left out: they are for Self Assessment only.`);
       goLive(g.code);
     } catch (e) {
       btn.disabled = false;
@@ -2181,7 +2231,7 @@ let shuffleDraft = null;
       notes);
   }
 
-  const blankQ = (type = 'mcq') => ({ id: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()), type, text: '', image: '', time: 20, points: 1000, options: ['', '', '', ''], correct: type === 'tf' ? true : [0], open: false, accepted: [], pairs: [{ left: '', right: '' }, { left: '', right: '' }], target: null, aspect: 1 });
+  const blankQ = (type = 'mcq') => ({ id: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()), type, text: '', image: '', time: type === 'essay' ? 600 : 20, points: 1000, options: ['', '', '', ''], correct: type === 'tf' ? true : [0], open: false, accepted: [], pairs: [{ left: '', right: '' }, { left: '', right: '' }], target: null, aspect: 1 });
 
   // Click-the-picture: the host taps the correct spot on the picture. The spot is stored as a fraction of the picture.
   // Click the picture: the host draws one correct rectangle. Drag on the picture to draw it, drag inside it to move it,
@@ -2456,6 +2506,34 @@ let shuffleDraft = null;
             itemEditor(p, 'right', k),
             q.pairs.length > 2 ? h('button', { class: 'icon-btn', title: 'Remove pair', onclick: () => { q.pairs.splice(k, 1); renderEditor(); } }, '✕') : null)),
           q.pairs.length < 6 ? h('button', { onclick: () => { q.pairs.push({ left: '', right: '' }); renderEditor(); } }, '+ Add pair') : null);
+      } else if (q.type === 'essay') {
+        if (!Array.isArray(q.keyPoints)) q.keyPoints = [];
+        if (!q.maxWords) q.maxWords = 300;
+        const total = q.keyPoints.reduce((t, k) => t + (Number(k.marks) || 0), 0);
+        const byClaude = q.kpSource === 'claude';
+        const edited = () => { q.kpSource = 'host'; delete q.kpFor; };
+        const stale = byClaude && q.kpFor !== undefined && String(q.rationale || '').trim() !== String(q.kpFor || '').trim();
+        answerUi = h('div', { class: 'stack essay-ed' },
+          h('p', { class: 'muted small', style: 'margin:0' }, '✍ Self Assessment only (a Quiz Battle leaves it out). People write in their own words. Claude marks each answer against the key points below and quotes the words that earn each mark. The question counts as 1 in the score, in proportion to the marks.'),
+          h('div', { class: 'row', style: 'gap:8px;align-items:baseline;flex-wrap:wrap' },
+            h('label', { style: 'margin:0' }, q.keyPoints.length ? `Key points (${total} mark${total === 1 ? '' : 's'} in all)` : 'Key points'),
+            h('span', { class: 'muted small' }, !q.keyPoints.length ? 'Claude makes these from the explanation when you press Save.'
+              : stale ? 'The explanation has changed: Claude will make new key points when you save.'
+              : byClaude ? 'Made by Claude from your explanation. Change any if needed.' : 'Set by you. They stay as they are when the explanation changes.')),
+          ...q.keyPoints.map((k, n) => h('div', { class: 'optrow' },
+            h('span', { class: 'muted', style: 'min-width:1.5em' }, `${n + 1}.`),
+            h('input', { type: 'text', maxlength: 200, value: k.text, 'aria-label': `Key point ${n + 1}`, oninput: (e) => { k.text = e.target.value; edited(); } }),
+            h('select', { 'aria-label': `Marks for key point ${n + 1}`, style: 'width:auto', onchange: (e) => { k.marks = Number(e.target.value); edited(); renderEditor(); } },
+              ...[1, 2, 3, 4, 5].map((v) => h('option', { value: v, selected: Number(k.marks) === v }, `${v} mark${v === 1 ? '' : 's'}`))),
+            h('button', { class: 'icon-btn', title: 'Remove key point', onclick: () => { q.keyPoints.splice(n, 1); edited(); renderEditor(); } }, '✕'))),
+          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+            q.keyPoints.length && q.keyPoints.length < 10 ? h('button', { onclick: () => { q.keyPoints.push({ text: '', marks: 1 }); edited(); renderEditor(); } }, '+ Add key point') : null,
+            q.keyPoints.length && !byClaude ? h('button', { title: 'Replace these with key points made from the explanation when you save', onclick: () => { q.keyPoints = []; q.kpSource = 'claude'; delete q.kpFor; renderEditor(); } }, '↻ Make again from the explanation') : null),
+          q.modelAnswer ? h('div', null, h('label', null, 'Model answer (from before; the explanation is used now)'),
+            h('textarea', { rows: 3, maxlength: 2000, value: q.modelAnswer, oninput: (e) => { q.modelAnswer = e.target.value; } })) : null,
+          h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('label', { style: 'margin:0' }, 'Word limit'),
+            h('select', { style: 'width:auto', 'aria-label': 'Word limit', onchange: (e) => { q.maxWords = Number(e.target.value); } },
+              ...[50, 100, 150, 200, 300, 500, 800].map((v) => h('option', { value: v, selected: Number(q.maxWords) === v }, `${v} words`)))));
       } else if (q.type === 'pic') {
         answerUi = h('div', { class: 'stack' }, picMarker(q));
       } else {
@@ -2478,8 +2556,11 @@ let shuffleDraft = null;
           h('button', { class: 'icon-btn', title: 'Duplicate', onclick: () => { qz.questions.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(q)), id: blankQ().id }); renderEditor(); } }, '⧉'),
           h('button', { class: 'icon-btn danger', title: 'Delete question', onclick: (e) => QL.armed(e.currentTarget, 'Delete?', () => { qz.questions.splice(i, 1); renderEditor(); }) }, '✕')),
         h('div', { class: 'grid' },
-          field('Type', sel(q.type, [['mcq', 'Multiple choice'], ['tf', 'True / False'], ['text', 'Type the answer'], ['match', 'Match the answers'], ['pic', 'Click the picture']], (v) => {
-            q.type = v; if (v === 'tf') q.correct = true; else if (v === 'mcq' && !Array.isArray(q.correct)) q.correct = [0]; renderEditor();
+          field('Type', sel(q.type, [['mcq', 'Multiple choice'], ['tf', 'True / False'], ['text', 'Type the answer'], ['match', 'Match the answers'], ['pic', 'Click the picture'], ...(isBank ? [] : [['essay', 'Written answer (Self Assessment)']])], (v) => {
+            const wasEssay = q.type === 'essay';
+            q.type = v; if (v === 'tf') q.correct = true; else if (v === 'mcq' && !Array.isArray(q.correct)) q.correct = [0];
+            if (v === 'essay' && !wasEssay) { q.time = 600; q.keyPoints = []; q.kpSource = 'claude'; } else if (wasEssay && v !== 'essay') q.time = 20;
+            renderEditor();
           })),
           ...(isCourse ? [
             field('Module', sel(q.module || '', [['', 'No module'], ...courseHooks.modules.map((m, k) => [m.id, `${k + 1}. ${m.title}`])], (v) => { q.module = v; })),
@@ -2489,15 +2570,19 @@ let shuffleDraft = null;
             field('Difficulty', sel(q.difficulty || 'medium', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']], (v) => { q.difficulty = v; })),
           ] : [
           field('Time limit', (() => {
-            const el = sel(q.time, withCurrent([5, 10, 15, 20, 30, 45, 60, 90, 120, 240], q.time).map((s) => [s, `${s} seconds`]), (v) => { q.time = Number(v); });
+            const el = q.type === 'essay'
+              ? sel(q.time, withCurrent([120, 300, 600, 900, 1200, 1800], q.time).map((s) => [s, `${s / 60} minutes`]), (v) => { q.time = Number(v); })
+              : sel(q.time, withCurrent([5, 10, 15, 20, 30, 45, 60, 90, 120, 240], q.time).map((s) => [s, `${s} seconds`]), (v) => { q.time = Number(v); });
             if (!isBank && qz.noQuestionTimer) { el.disabled = true; el.title = '"No timer per question" is on for this quiz'; }
             return el;
           })()),
-          field('Points', sel(q.points, withCurrentPairs([[0, 'No points'], [500, 'Half (500)'], [1000, 'Standard (1000)'], [2000, 'Double (2000)']], q.points), (v) => { q.points = Number(v); })),
+          q.type === 'essay' ? null : field('Points', sel(q.points, withCurrentPairs([[0, 'No points'], [500, 'Half (500)'], [1000, 'Standard (1000)'], [2000, 'Double (2000)']], q.points), (v) => { q.points = Number(v); })),
           ])),
         field('Question', h('textarea', { rows: 2, maxlength: 500, value: q.text, placeholder: 'Type your question', oninput: (e) => { q.text = e.target.value; } })),
         field(q.type === 'pic' ? 'Picture (required: players tap the right spot on it)' : 'Picture (optional)', pictureUi(q)),
-        field('Explanation (optional, shown to every player after they answer; press Enter for a new line)', h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
+        q.type === 'essay'
+          ? field('Explanation: what a good answer says (required). Claude makes the key points from it; the person sees it after answering.', h('textarea', { rows: 6, maxlength: 2000, value: q.rationale || '', placeholder: 'e.g. Stop the machine at once and keep people away. Report it to the supervisor. Do not restart until the guard is fixed and checked.', oninput: (e) => { q.rationale = e.target.value; } }))
+          : field('Explanation (optional, shown to every player after they answer; press Enter for a new line)', h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
         answerUi,
         isBank && !isCourse && moveLiveFor === q.id ? movePanel(q) : null);
     });
@@ -2513,7 +2598,8 @@ let shuffleDraft = null;
         h('button', { onclick: () => { const q = blankQ('tf'); q.correct = true; qz.questions.push(q); renderEditor(); scrollBottom(); } }, '+ True / False'),
         h('button', { onclick: () => { qz.questions.push(blankQ('text')); renderEditor(); scrollBottom(); } }, '+ Type answer'),
         h('button', { onclick: () => { qz.questions.push(blankQ('match')); renderEditor(); scrollBottom(); } }, '+ Match the answers'),
-        h('button', { onclick: () => { qz.questions.push(blankQ('pic')); renderEditor(); scrollBottom(); } }, '+ Click the picture')),
+        h('button', { onclick: () => { qz.questions.push(blankQ('pic')); renderEditor(); scrollBottom(); } }, '+ Click the picture'),
+        isBank ? null : h('button', { title: 'Self Assessment only: Claude marks it against key points made from your explanation', onclick: () => { const q = blankQ('essay'); q.keyPoints = []; q.kpSource = 'claude'; qz.questions.push(q); renderEditor(); scrollBottom(); } }, '+ Written answer')),
     ];
     if (isCourse) {
       const host = document.getElementById('course-qeditor');
@@ -2592,6 +2678,8 @@ let shuffleDraft = null;
 
   async function save(andLaunch) {
     try {
+      const making = (editing.questions || []).some((q) => q.type === 'essay' && q.rationale && q.kpSource !== 'host' && (!(q.keyPoints || []).length || q.kpFor !== q.rationale));
+      if (making) QL.toast('Saving… Claude is making the key points from your explanation.');
       const r = await api('PUT', `/api/quizzes/${editing.id || 'new'}`, editing);
       editing = r.quiz;
       editorErrors = r.errors || [];
@@ -3203,7 +3291,7 @@ let shuffleDraft = null;
         standingsCard('Final standings', 10));
     } else {
       const revealed = s !== 'question';
-      const typeName = { mcq: q.correct && q.correct.length > 1 ? 'Multiple choice (several correct)' : 'Multiple choice (one correct)', tf: 'True / False', text: 'Type answer', match: 'Match the answers', pic: 'Click the picture' }[q.type];
+      const typeName = { mcq: q.correct && q.correct.length > 1 ? 'Multiple choice (several correct)' : 'Multiple choice (one correct)', tf: 'True / False', text: 'Type answer', match: 'Match the answers', pic: 'Click the picture', essay: 'Written answer' }[q.type];
       const hist = (hs.history || [])[hs.qIndex] || null;
       const pct = hist && hist.answered ? hist.pct : null;
       main = h('div', { class: 'stack' },
