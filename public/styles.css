@@ -627,3 +627,10 @@ h1 .ql-info, h2 .ql-info, h3 .ql-info { margin-left: 4px; }
 .ql-steps li { margin: 3px 0; }
 .ql-steps .ql-steps-p { display: block; margin: 4px 0; }
 .ql-steps code { font-size: .85em; background: rgba(3, 60, 89, .07); padding: 1px 4px; border-radius: 4px; user-select: all; word-break: break-all; }
+
+/* Tell people in Teams: one picker for groups and people */
+.td-pick { position: relative; }
+.td-found { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: 260px; overflow-y: auto; background: var(--card, #fff);
+  border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 10px 26px rgba(0,0,0,.14); padding: 4px; }
+.td-found .sh-row { width: 100%; }
+.td-chosen { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }

@@ -147,7 +147,8 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     if (!s.players || !list.length) return { skipped: true };
     const url = site() && link ? site() + link : '';
     const c = card(title, facts, url, linkText);
-    const res = await post(s.players, { ...c, recipients: list, card: c.attachments[0].content, title, link: url });
+    // Same shape as announcements: the workflow reads item()?['email'] for each recipient.
+    const res = await post(s.players, { ...c, recipients: list.map((email) => ({ email, name: '' })), card: c.attachments[0].content, title, link: url });
     await record(kind, `${title} (${list.length} ${list.length === 1 ? 'person' : 'people'})`, res);
     return res;
   }

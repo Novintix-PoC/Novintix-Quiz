@@ -1787,8 +1787,13 @@ export class HubCore {
         groupIds = t.groupIds || [];
       } else return json({ error: 'Choose what to announce.' }, 400);
       if (Array.isArray(b.groupIds)) groupIds = b.groupIds.map((x) => str(x, 60)).filter(Boolean).slice(0, 20);
-      if (!groupIds.length) return json({ error: 'Pick at least one group.' }, 400);
+      // People picked one by one (work emails), as well as or instead of groups.
+      const known = await this.people();
+      const single = [...new Set((Array.isArray(b.emails) ? b.emails : []).map((x) => String(x || '').trim().toLowerCase()).filter((x) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/.test(x)))].slice(0, 300);
+      if (!groupIds.length && !single.length) return json({ error: 'Add at least one group or person.' }, 400);
+      if (!groupIds.length && !b.personal) return json({ error: 'People you add one by one get a personal message: tick "Message each person in Teams".' }, 400);
       const people = new Map(), chats = [];
+      for (const em of single) { const k = known.get ? known.get(em) : null; people.set(em, { email: em, name: (k && k.name) || '' }); }
       for (const id of groupIds) {
         const gr = await this.ctx.storage.get('group:' + id);
         if (!gr) continue;

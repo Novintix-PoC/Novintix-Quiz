@@ -1762,28 +1762,81 @@ let shuffleDraft = null;
     let groups = [], status = { personal: false };
     try { [groups, status] = await Promise.all([api('GET', '/api/groups'), api('GET', '/api/teams/status')]); }
     catch (ex) { if (ex.message !== 'AUTH') QL.toast(ex.message); return; }
-    const picked = new Set(groupIds.filter((id) => groups.some((g) => g.id === id)));
-    const personal = h('input', { type: 'checkbox', checked: status.personal, disabled: !status.personal });
-    const chats = h('input', { type: 'checkbox', checked: true });
+    // Who to tell: groups and single people, picked from one list (type to find; the groups show when the box is empty).
+    const chosen = new Map(); // 'g:<id>' -> group, 'p:<email>' -> person
+    for (const id of groupIds) { const g = groups.find((x) => x.id === id); if (g) chosen.set('g:' + g.id, { kind: 'group', ...g }); }
+    const personal = h('input', { type: 'checkbox', checked: status.personal, disabled: !status.personal, onchange: () => paint() });
+    const chats = h('input', { type: 'checkbox', checked: true, onchange: () => paint() });
     const info = h('p', { class: 'muted small', style: 'margin:0' });
     const err = h('p', { class: 'err' });
-    const paint = () => {
-      const gs = groups.filter((g) => picked.has(g.id));
-      const people = gs.reduce((n, g) => n + g.count, 0);
-      const linked = gs.filter((g) => g.teams).length;
-      info.textContent = gs.length ? `Up to ${people} people${linked ? ` · ${linked} linked Teams chat${linked === 1 ? '' : 's'}` : ' · no linked Teams chats'}` : 'Pick at least one group.';
+    const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
+    const search = h('input', { type: 'search', placeholder: 'Type a group, a name or a work email', autocomplete: 'off', 'aria-label': 'Add a group or a person', 'aria-expanded': 'false' });
+    const found = h('div', { class: 'td-found', role: 'listbox', hidden: true });
+    const list = h('div', { class: 'td-chosen' });
+    let people = [], timer = null;
+    const ico = (x) => h('span', { class: 'sh-ico', 'aria-hidden': 'true' }, x.kind === 'group' ? '👥' : (x.name || x.email || '?').trim().charAt(0).toUpperCase());
+    const label = (x) => x.kind === 'group'
+      ? h('div', { class: 'sh-txt' }, h('b', null, x.name), h('small', null, `Group · ${x.count} ${x.count === 1 ? 'person' : 'people'}${x.teams ? ' · 💬 linked chat' : ''}`))
+      : h('div', { class: 'sh-txt' }, h('b', null, x.name || x.email), x.name ? h('small', null, x.email) : h('small', null, 'Person'));
+    let shut = false; // after a pick the list closes until the box is clicked or typed in again
+    const add = (key, x) => { chosen.set(key, x); search.value = ''; people = []; shut = true; search.focus(); paintFound(); paint(); };
+    const paintFound = () => {
+      const q = search.value.trim().toLowerCase();
+      const gs = groups.filter((g) => !chosen.has('g:' + g.id) && (!q || g.name.toLowerCase().includes(q)));
+      const ps = q ? people.filter((x) => !chosen.has('p:' + x.email)).slice(0, 8) : [];
+      const rows = [
+        ...gs.map((g) => h('button', { type: 'button', class: 'sh-row sh-add', role: 'option', onclick: () => add('g:' + g.id, { kind: 'group', ...g }) }, h('div', { class: 'sh-who' }, ico({ kind: 'group' }), label({ kind: 'group', ...g })), h('span', { class: 'sh-plus' }, '+ Add'))),
+        ...ps.map((x) => h('button', { type: 'button', class: 'sh-row sh-add', role: 'option', onclick: () => add('p:' + x.email, { kind: 'person', email: x.email, name: x.name || '' }) }, h('div', { class: 'sh-who' }, ico(x), label({ kind: 'person', ...x })), h('span', { class: 'sh-plus' }, '+ Add'))),
+      ];
+      if (q && EMAIL.test(q) && !people.some((x) => x.email === q) && !chosen.has('p:' + q)) rows.push(h('button', { type: 'button', class: 'sh-row sh-add', role: 'option', onclick: () => add('p:' + q, { kind: 'person', email: q, name: '' }) }, h('div', { class: 'sh-who' }, ico({ email: q }), label({ kind: 'person', email: q })), h('span', { class: 'sh-plus' }, '+ Add')));
+      const open = !shut && (document.activeElement === search || found.contains(document.activeElement));
+      QL.mount(found, rows.length ? rows : q ? h('p', { class: 'muted small', style: 'margin:6px 10px' }, 'Nothing found. Type a full work email to add a person.') : h('p', { class: 'muted small', style: 'margin:6px 10px' }, groups.length ? 'Every group is added.' : 'No groups yet. Type a name or email to add people.'));
+      found.hidden = !open; search.setAttribute('aria-expanded', String(open));
     };
-    const list = groups.length ? groups.map((g) => h('label', { class: 'check' },
-      h('input', { type: 'checkbox', checked: picked.has(g.id), onchange: (e) => { if (e.target.checked) picked.add(g.id); else picked.delete(g.id); paint(); } }),
-      ` ${g.name} (${g.count})${g.teams ? ' 💬' : ''}`)) : [h('p', { class: 'muted small' }, 'No groups yet. Make one in Groups first.')];
+    search.addEventListener('focus', paintFound);
+    search.addEventListener('click', () => { shut = false; paintFound(); });
+    search.addEventListener('input', () => {
+      shut = false;
+      paintFound();
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const q = search.value.trim();
+        if (q.length < 2) { people = []; paintFound(); return; }
+        try { people = await api('GET', '/api/people?q=' + encodeURIComponent(q)); } catch { people = []; }
+        paintFound();
+      }, 180);
+    });
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); const first = found.querySelector('.sh-add'); if (first) first.click(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (shut) { shut = false; paintFound(); } const first = found.querySelector('.sh-add'); if (first) first.focus(); }
+    });
+    found.addEventListener('keydown', (e) => {
+      const items = [...found.querySelectorAll('.sh-add')], i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' && i >= 0) { e.preventDefault(); (items[i + 1] || items[i]).focus(); }
+      if (e.key === 'ArrowUp' && i >= 0) { e.preventDefault(); (i ? items[i - 1] : search).focus(); }
+    });
+    const pickBox = h('div', { class: 'td-pick' }, search, found);
+    const onDocClick = (e) => { if (!pickBox.contains(e.target)) { found.hidden = true; search.setAttribute('aria-expanded', 'false'); } };
+    document.addEventListener('mousedown', onDocClick);
+    function paint() {
+      const gs = [...chosen.values()].filter((x) => x.kind === 'group'), ps = [...chosen.values()].filter((x) => x.kind === 'person');
+      QL.mount(list, chosen.size ? [...chosen.entries()].map(([k, x]) => h('div', { class: 'sh-row' }, h('div', { class: 'sh-who' }, ico(x), label(x)),
+        h('button', { class: 'ghost sh-x', 'aria-label': `Remove ${x.name || x.email}`, title: 'Remove', onclick: () => { chosen.delete(k); paint(); paintFound(); } }, '✕')))
+        : h('p', { class: 'muted small', style: 'margin:4px 0' }, 'Nobody yet.'));
+      const n = gs.reduce((t, g) => t + g.count, 0) + ps.length, linked = gs.filter((g) => g.teams).length;
+      info.textContent = !chosen.size ? 'Add at least one group or person.'
+        : `Up to ${n} ${n === 1 ? 'person' : 'people'}${linked ? ` · ${linked} linked Teams chat${linked === 1 ? '' : 's'}` : ''}${ps.length && !personal.checked ? ' · people added one by one need "Message each person"' : ''}`;
+    }
     const scrim = h('div', { class: 'menu-scrim', onclick: () => close() });
     const send = h('button', { class: 'primary', onclick: async () => {
       err.textContent = '';
-      if (!picked.size) { err.textContent = 'Pick at least one group.'; return; }
+      const gids = [...chosen.values()].filter((x) => x.kind === 'group').map((x) => x.id), emails = [...chosen.values()].filter((x) => x.kind === 'person').map((x) => x.email);
+      if (!gids.length && !emails.length) { err.textContent = 'Add at least one group or person.'; return; }
       if (!personal.checked && !chats.checked) { err.textContent = 'Tick at least one way to tell them.'; return; }
+      if (!gids.length && !personal.checked) { err.textContent = 'People you add one by one get a personal message: tick "Message each person in Teams".'; return; }
       send.disabled = true; send.textContent = 'Sending…';
       try {
-        const r = await api('POST', '/api/teams/announce', { kind, code, groupIds: [...picked], personal: personal.checked, chats: chats.checked });
+        const r = await api('POST', '/api/teams/announce', { kind, code, groupIds: gids, emails, personal: personal.checked, chats: chats.checked });
         const done = [r.people ? `messaged ${r.people} ${r.people === 1 ? 'person' : 'people'}` : '', r.chats.length ? `posted in ${r.chats.join(', ')}` : ''].filter(Boolean).join(' and ');
         if (r.errors.length) { err.textContent = (done ? `Sent: ${done}. ` : '') + 'Not sent: ' + r.errors.join(' · '); send.disabled = false; send.textContent = 'Send again'; return; }
         QL.toast(done ? `Teams: ${done}.` : 'Nothing to send: no linked chats, and personal messages were not ticked.');
@@ -1793,18 +1846,19 @@ let shuffleDraft = null;
     const box = h('div', { class: 'card stack teams-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Tell people in Teams' },
       h('h3', { style: 'margin:0' }, '📣 Tell people in Teams'),
       h('p', { class: 'muted small', style: 'margin:0' }, `${title} is open. Each message has a Join now button.`),
-      h('div', null, h('label', null, 'Groups'), h('div', { class: 'stack teams-groups', style: 'gap:4px' }, ...list)),
+      h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Who to tell'), pickBox),
+      list,
       h('label', { class: 'check' }, personal, ' Message each person in Teams (a personal message from the Workflows bot)'),
       status.personal ? null : h('p', { class: 'muted small', style: 'margin:0 0 0 26px' }, 'Not set up yet: the admin adds it in Menu → Teams alerts.'),
       h('label', { class: 'check' }, chats, ' Post in each group\'s linked Teams chat (💬)'),
       info, err,
       h('div', { class: 'ctl' }, send, h('button', { onclick: () => close() }, 'Cancel')));
     const wrap = h('div', { class: 'teams-wrap' }, scrim, box);
-    function close() { wrap.remove(); document.removeEventListener('keydown', esc); }
-    function esc(e) { if (e.key === 'Escape') close(); }
+    function close() { wrap.remove(); document.removeEventListener('keydown', esc); document.removeEventListener('mousedown', onDocClick); }
+    function esc(e) { if (e.key !== 'Escape') return; if (!found.hidden) { found.hidden = true; search.setAttribute('aria-expanded', 'false'); return; } close(); }
     document.addEventListener('keydown', esc);
     document.body.appendChild(wrap);
-    paint();
+    paint(); paintFound();
   }
   window.QLTeamsDialog = teamsDialog;
 

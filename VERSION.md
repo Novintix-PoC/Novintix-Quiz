@@ -14,7 +14,27 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.1310 — current benchmark (built locally, not deployed)
+## 2026.12.18.1333 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.1310 and everything before it that was not deployed (data moves: take a backup first).
+
+Tell people in Teams
+- **One "Who to tell" box** replaces the list of group checkboxes:
+  - **Picking from a list:** click the box and the groups show as a list to pick from. Type and it finds groups, people the site knows (by name or email), or any work email typed in full.
+  - **The chosen list:** chosen groups and people show below the box, each with ✕ to remove. The groups of a Battle or Self Assessment are already filled in.
+  - **Keyboard:** Enter adds the first match, and the arrow keys move through the list. The list closes after each pick.
+- **Individual people** get a personal Teams message (the Workflows bot), so "Message each person" must be ticked for them.
+  - A person who is also in a chosen group gets only one message.
+  - Group chats (💬) are still posted to for the groups.
+
+Fixed
+- **Review-panel Teams messages** (someone waiting for review, and the result released) sent the recipients as plain addresses. The personal-messages workflow reads each recipient's `email`, so in real Teams they would not have arrived. They now use the same format as announcements.
+
+Checks: every suite passes (t1–t37, including new t37: people one by one, groups and people together without repeats, the picker in the browser; t32 now checks the recipient format).
+
+---
+
+## 2026.12.18.1310 — built locally, not deployed (replaced by 2026.12.18.1333)
 
 Includes 2026.12.18.1257 and everything before it that was not deployed (data moves: take a backup first).
 
