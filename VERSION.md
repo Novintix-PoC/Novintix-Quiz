@@ -14,7 +14,19 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.1257 — current benchmark (built locally, not deployed)
+## 2026.12.18.1310 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.1257 and everything before it that was not deployed (data moves: take a backup first).
+
+- **Teams alerts → Recently sent:**
+  - It shows the newest 10.
+  - **Show all N** opens the rest (up to the 30 that are kept), and **Show fewer** closes them again.
+
+Checks: every suite passes (t1–t36, including new t36: 10 shown, Show all and Show fewer).
+
+---
+
+## 2026.12.18.1257 — built locally, not deployed (replaced by 2026.12.18.1310)
 
 Includes 2026.12.18.1217 and everything before it that was not deployed (data moves: take a backup first).
 

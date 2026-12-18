@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.18.1257",
-  "built": "18 Dec 2026, 12:57 pm",
-  "summary": "Setup steps behind Help on Teams alerts and Groups; deploy tidies old build zips in Downloads"
+  "version": "2026.12.18.1310",
+  "built": "18 Dec 2026, 1:10 pm",
+  "summary": "Teams alerts: newest 10 shown, Show all for the rest"
 }

@@ -2007,9 +2007,18 @@ let shuffleDraft = null;
       return h('label', { class: 'check' }, boxes[k], ' ' + label);
     });
     const when = (t) => QL.fmtIST ? QL.fmtIST(t) : new Date(t).toLocaleString();
-    const log = h('div', { class: 'stack' }, ...(s.log && s.log.length ? s.log.map((x) => h('div', { class: 'row-line', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:baseline' },
-      h('span', { class: 'pill ' + (x.ok ? 'good' : 'bad') }, x.ok ? 'Sent' : 'Failed'), h('span', null, x.text), h('span', { class: 'muted small' }, when(x.at) + (x.error ? ' · ' + x.error : ''))))
-      : [h('p', { class: 'muted small', style: 'margin:0' }, 'Nothing sent yet.')]));
+    // The newest 10 are shown; "Show all" opens the rest (up to the 30 that are kept).
+    const logRow = (x) => h('div', { class: 'row-line', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:baseline' },
+      h('span', { class: 'pill ' + (x.ok ? 'good' : 'bad') }, x.ok ? 'Sent' : 'Failed'), h('span', null, x.text), h('span', { class: 'muted small' }, when(x.at) + (x.error ? ' · ' + x.error : '')));
+    const logAll = s.log || [];
+    const logBox = h('div', { class: 'stack' });
+    let logOpen = false;
+    const paintLog = () => QL.mount(logBox,
+      logAll.length ? (logOpen ? logAll : logAll.slice(0, 10)).map(logRow) : h('p', { class: 'muted small', style: 'margin:0' }, 'Nothing sent yet.'),
+      logAll.length > 10 ? h('div', null, h('button', { type: 'button', class: 'ghost', 'aria-expanded': String(logOpen), onclick: () => { logOpen = !logOpen; paintLog(); } },
+        logOpen ? 'Show fewer' : `Show all ${logAll.length}`)) : null);
+    paintLog();
+    const log = logBox;
     const save = async () => {
       err.textContent = '';
       const on = {}; for (const k of Object.keys(boxes)) on[k] = boxes[k].checked;
