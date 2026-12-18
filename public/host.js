@@ -2247,6 +2247,7 @@ let shuffleDraft = null;
   // The editor shows an outline of the questions and one question at a time (edSel: its id). On a phone the outline
   // and the question are two screens (edView). edTab: the quiz's Questions or Settings tab.
   let edSel = null, edSelIdx = 0, edView = 'list', edFind = '', edTab = 'questions';
+  let ktSave = null; // the Self Assessment tab's save, so the editor's own Save keeps its settings too
   let edGo = () => {};
   document.addEventListener('keydown', (e) => {
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !document.querySelector('.ed-wrap')) return;
@@ -2802,14 +2803,14 @@ let shuffleDraft = null;
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.speedScoring !== false, disabled: !!qz.noQuestionTimer, onchange: (e) => { qz.speedScoring = e.target.checked; } }), qz.noQuestionTimer ? 'Speed scoring: off while there is no timer per question (every correct answer gets full points)' : 'Speed scoring: faster correct answers earn more points (down to half)'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.streakBonus !== false, onchange: (e) => { qz.streakBonus = e.target.checked; } }), 'Streak bonus: +100 per answer in a row, up to +500')),
 
-      edTab === 'kt' || edTab === 'self' ? ktPanel(qz) : null,
+      edTab === 'kt' || edTab === 'self' ? ktPanel(qz) : (ktSave = null),
       ...(edTab === 'questions' ? shared : []),
       h('div', { class: 'sticky row' },
         h('button', { class: 'ghost', 'data-back': '1', onclick: showHome }, '← Back'),
         h('span', { class: 'muted small' }, `${qz.questions.length} questions`),
         h('span', { class: 'spacer' }),
         h('button', { onclick: () => save(false) }, 'Save'),
-        isLd() ? null : h('button', { class: 'primary', onclick: () => save(true) }, 'Save & launch ▶')));
+        isLd() || edTab === 'kt' || edTab === 'self' ? null : h('button', { class: 'primary', onclick: () => save(true) }, 'Save & launch ▶')));
   }
   // ---- the quiz's Self Assessment tab
   function selfPanel(qz) {
@@ -3017,17 +3018,20 @@ let shuffleDraft = null;
         ...(groupsList.length ? groupsList.map((g) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.groupIds.includes(g.id), onchange: (e) => { st.groupIds = e.target.checked ? [...st.groupIds, g.id] : st.groupIds.filter((x) => x !== g.id); } }), ` ${g.name}`))
           : [h('span', { class: 'muted small' }, 'No groups yet. Leave this empty for anyone with a work email.')]));
       const openSw = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.open, onchange: (e) => { st.open = e.target.checked; } }), ' Open: people can take it');
-      const saveBtn = h('button', { class: 'primary', onclick: async () => {
+      const doSave = async (quiet) => {
         msg.className = 'small'; msg.textContent = 'Saving…';
         const body = { title: st.title.trim(), pick: st.pick, count: st.count, draw: st.draw, reveal: st.mode === 'after', review: st.mode === 'panel' ? 'panel' : '', panel: st.panel, keepOrder: st.keepOrder, timing: st.timing, seconds: Number(st.seconds),
           totalMinutes: st.total || 0, opensAt: st.opensAt, closesAt: st.closesAt, groupIds: st.groupIds };
         try {
           let r = t ? await api('POST', `/api/qbank/tests/${t.id}/update`, body) : await api('POST', '/api/qbank/tests', { ...body, quizId: qz.id, open: st.open });
           if (t && !!r.open !== st.open) r = await api('POST', `/api/qbank/tests/${r.id}/open`, { open: st.open });
-          QL.toast(t ? 'Self Assessment saved.' : 'Self Assessment ready. Copy its link to share it.');
+          if (!quiet) QL.toast(t ? 'Self Assessment saved.' : 'Self Assessment ready. Copy its link to share it.');
           renderEditor();
-        } catch (e) { msg.className = 'small err'; msg.textContent = e.message === 'AUTH' ? '' : e.message; }
-      } }, t ? 'Save' : 'Set up the Self Assessment');
+          return true;
+        } catch (e) { msg.className = 'small err'; msg.textContent = e.message === 'AUTH' ? '' : e.message; return false; }
+      };
+      ktSave = t ? doSave : null; // the editor's Save also saves these settings (once it is set up)
+      const saveBtn = h('button', { class: 'primary', onclick: () => doSave(false) }, t ? 'Save' : 'Set up the Self Assessment');
       const link = t ? `${location.origin}/play?code=${t.code}` : '';
       QL.mount(box,
         t ? h('div', { class: 'card stack kt-head' },
@@ -3071,6 +3075,11 @@ let shuffleDraft = null;
       editing = r.quiz;
       editorErrors = r.errors || [];
       if (editorErrors.length) { renderEditor(); window.scrollTo({ top: 0, behavior: 'smooth' }); QL.toast('Saved as a draft. Fix the issues listed to launch.'); return; }
+      if (!andLaunch && (edTab === 'kt' || edTab === 'self') && ktSave) {
+        // On the Self Assessment tab, Save keeps the settings shown there as well as the questions.
+        if (await ktSave(true)) QL.toast('Saved, with the Self Assessment settings.');
+        return;
+      }
       QL.toast('Saved');
       if (andLaunch) {
         const g = await api('POST', '/api/games', { quizId: editing.id, meetingId });

@@ -14,7 +14,22 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.1205 — current benchmark (built locally, not deployed)
+## 2026.12.18.1217 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.1205 and everything before it that was not deployed (data moves: take a backup first).
+
+Self Assessment settings no longer go back after saving
+- **The problem:** on the Self Assessment tab, the editor's bottom **Save** saved only the questions, then reloaded the tab from the last saved settings. A new total time (or any other change on the tab) went back to the old value, for example 60 minutes.
+- **The fix:**
+  - On the Self Assessment tab, the bottom **Save** now saves the questions *and* the Self Assessment settings ("Saved, with the Self Assessment settings").
+  - **Save & launch** (a Quiz Battle action) is hidden on that tab.
+  - The tab's own Save works as before.
+
+Checks: every suite passes (t1–t35, including new t35: the total time is kept by both Save buttons and by saving on the Questions tab).
+
+---
+
+## 2026.12.18.1205 — built locally, not deployed (replaced by 2026.12.18.1217)
 
 Includes 2026.12.18.1037 and everything before it that was not deployed (data moves: take a backup first).
 
