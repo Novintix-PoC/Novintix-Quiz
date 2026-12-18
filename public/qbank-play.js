@@ -237,6 +237,18 @@
         setTimeout(poll, 1500);
         return;
       }
+      if (state.done && state.review === 'pending') {
+        // "After panel review": no result until a reviewer releases it.
+        plain();
+        app.innerHTML = `
+          <h2 style="margin-top:0">Thank you, you're done</h2>
+          <p style="font-size:1.1rem">Your answers are with the review panel.</p>
+          <div class="card center stack">
+            <p style="margin:0">Your result will be in <a href="/me" target="_blank" rel="noopener">My results</a> once a reviewer has checked it. You'll also get a Teams message.</p>
+          </div>`;
+        store.del(attKey());
+        return;
+      }
       if (state.done) {
         plain();
         app.innerHTML = `
@@ -363,7 +375,7 @@
       if (m.status === 'failed' || m.status === 'off') return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">It could not be checked just now. The host will mark it, and your result will update.</p>${model}`;
       const full = m.max && m.got === m.max, none = !m.got;
       return `<h2 style="margin:0;color:${full ? 'var(--good-text)' : none ? 'var(--bad-text)' : 'inherit'}">${full ? '✔' : none ? '✖' : '✍'} ${m.got} of ${m.max} marks</h2>
-        <ul class="kp">${m.points.map((p) => `<li class="${p.met ? 'ok' : 'no'}"><b>${p.met ? '✓' : '✗'} ${esc(p.text)}</b> <span class="muted small">${p.marks} of ${p.of}</span>
+        <ul class="kp">${m.points.map((p) => `<li class="${p.met ? 'ok' : p.marks > 0 ? 'part' : 'no'}"><b>${p.met ? '✓' : p.marks > 0 ? '◐' : '✗'} ${esc(p.text)}</b> <span class="muted small">${p.marks} of ${p.of}</span>
           ${p.reason ? `<div class="small">${esc(p.reason)}</div>` : ''}${p.quote ? `<q class="small">${esc(p.quote)}</q>` : ''}</li>`).join('')}</ul>
         ${m.comment ? `<p style="margin:0">${esc(m.comment)}</p>` : ''}${model}`;
     }

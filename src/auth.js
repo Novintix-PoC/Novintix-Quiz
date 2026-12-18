@@ -32,7 +32,7 @@ export function sanitizeReturnTo(raw) {
   return t.startsWith('/') && !t.startsWith('//') && !t.startsWith('/\\') ? t : '/';
 }
 
-const page = (title, text) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/styles.css"></head>
+const page = (title, text) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="stylesheet" href="/styles.css"></head>
 <body><main class="wrap" style="max-width:520px;padding:48px 16px"><div class="card stack"><h1 style="margin:0">${title}</h1><p>${text}</p><p><a class="button primary" href="/">Back to the home page</a></p></div></main></body></html>`;
 
 /**

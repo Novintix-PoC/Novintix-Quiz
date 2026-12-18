@@ -25,7 +25,7 @@ export function createEntra({ randHex }) {
 
   // A small page: on success it keeps the sign-in for this tab and opens `next`; otherwise it shows the problem.
   function page(title, body, status = 200) {
-    return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Quiz Live</title><link rel="stylesheet" href="/styles.css"></head><body><main class="narrow" style="margin:10vh auto 0;padding:0 16px">${body}</main></body></html>`,
+    return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Novintix Quiz Platform</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="stylesheet" href="/styles.css"></head><body><main class="narrow" style="margin:10vh auto 0;padding:0 16px">${body}</main></body></html>`,
       { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   }
   const problem = (msg, status = 400) => page('Sign-in problem', `<div class="card stack"><h1>Could not sign you in</h1><p>${esc(msg)}</p><p><a class="button primary" href="/host">Try again</a></p></div>`, status);

@@ -271,7 +271,7 @@ footer{max-width:1100px;margin:0 auto;padding:0 40px 30px;color:#7A8790;font-siz
 ${top.map((r) => `<tr><td class="rk">${r.rank} ${r.move === undefined || r.move === 'new' || r.move === 0 ? '' : r.move > 0 ? `<span class="up">▲${r.move}</span>` : `<span class="down">▼${-r.move}</span>`}</td><td><b>${esc(r.p.name)}</b>${r.p.dept ? `<div class="dept">${esc(r.p.dept)}</div>` : ''}</td><td class="n">${r.played}</td><td class="n"><b>${esc(fmt(s, r.value))}</b></td><td class="n">${r.accuracy === null ? '–' : r.accuracy + '%'}</td><td class="n">${r.wins || '–'}</td></tr>`).join('')}
 </tbody></table>${s.showTop && rows.length > s.showTop ? `<p style="color:#7A8790">Showing the top ${s.showTop} of ${rows.length}.</p>` : ''}
 ${orgs.length ? `<section class="thanks"><h2>Thank you to our organizers</h2><p>${s.rewardOrganizers ? 'Each organizer received the winner\'s points for the battles they ran.' : 'The people who ran the battles in this series.'}</p><ul>${orgs.map((o) => `<li><b>${esc(o.name)}</b><span>${plural(o.events.length, 'battle')} organized</span></li>`).join('')}</ul></section>` : ''}</main>
-<footer><span>Novintix · Quiz Live · Confidential</span><span>Prepared ${esc(day(Date.now()))}</span></footer></body></html>`;
+<footer><span>Novintix · Quiz Platform · Confidential</span><span>Prepared ${esc(day(Date.now()))}</span></footer></body></html>`;
       return html;
     }
     function present(data, s) {

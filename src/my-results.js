@@ -37,6 +37,8 @@ export function createMyResults(store) {
       const total = (a.questions || []).length;
       const right = (a.answers || []).filter((x) => x && x.correct).length;
       const item = { kind: a.source === 'self' || a.quizId ? 'self' : 'test', id: a.id, title: a.title || '', at: a.finishedAt || a.startedAt || 0, right, total, pct: pctOf(right, total), report: `/api/qbank/a/${a.id}/report` };
+      // Waiting for the review panel: no score yet.
+      if (a.review === 'pending') Object.assign(item, { waiting: true, right: null, pct: null });
       add(who, item);
     }
     for (const list of by.values()) list.sort((x, y) => y.at - x.at);

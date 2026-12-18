@@ -1,4 +1,4 @@
-# Quiz Live — build benchmark log
+# Novintix Quiz Platform — build benchmark log
 
 Every deployed build gets an entry here. The live version is shown in the corner of every page
 (from `public/version.json`), so you can check what is running.
@@ -14,7 +14,42 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.1037 — current benchmark (built locally, not deployed)
+## 2026.12.18.1205 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.1037 and everything before it that was not deployed (data moves: take a backup first).
+
+Panel review (Self Assessment settings → Show the right answer → **After panel review**)
+- **The quiz owner chooses reviewers:** anyone who signs in with Microsoft, by name, email or group. At least one reviewer is needed.
+- **The person sees no score** when they finish: "Your answers are with the review panel". The report and My results say "Waiting for review".
+- **The reviewers get a Teams message** (personal-messages workflow) with a link to the new **Reviews** page. The menu shows **Reviews (n)** for anyone on a panel, including members.
+- **The review screen** shows every answer:
+  - Each key point of a written answer has its own marks box, out of that point's fixed marks, in halves.
+  - Beside each point is the system's suggestion: given or not, the reason, the quoted words, and ⚠ where the system was unsure.
+  - The buttons are **Use the system's marks** (per answer, or for all answers), **Use the system's feedback** (for the comment) and **↻ Mark again**.
+  - Release waits until every written answer is marked.
+- **One reviewer releases it:** **Approve and release**. The person then sees the score, the reviewer's comment and name, and gets a Teams message. Reviewers can still view released ones.
+
+Fairer marking of written answers
+- **Meaning, not wording:** the instructions now accept synonyms and equivalent terms ("decline" = "reject"). For a list of names or options, naming each item counts. Exact wording is needed only when the question asks for the exact term.
+- **The quote check is fair:**
+  - A single listed word counts.
+  - Small differences, such as a missed word, are allowed.
+  - Made-up words are still refused.
+  - This was the cause of "Not given: this could not be found in your answer".
+- **A second look:** when any point is not given, a second marker checks those points again. Points still in doubt are flagged ⚠ for the reviewer or owner. The person does not see the flag.
+- **The comment always agrees with the marks.**
+- **↻ Mark again** (on the owner's written-answer card and the review screen) re-marks old answers with the new rules. Marks given by hand are kept; the system's new suggestion is shown beside them.
+- **The quiz owner's written-answer card** also uses marks boxes per point, out of each point's fixed marks, in place of ticks.
+- **Part marks** show as ◐ for the person.
+
+Name and icon
+- **Every page title is "Novintix Quiz Platform".** The browser-tab icon is the orange X from the Novintix logo on navy, also used for phones' home screens. Teams cards and reports use the new name too.
+
+Checks: every suite passes (t1–t34, including new t32 panel review API 22, t33 panel review in the browser 22, t34 marking 12). Screens checked: the Self Assessment tab, the reviewer picker, the person's waiting screen, the review screen and the owner's marks.
+
+---
+
+## 2026.12.18.1037 — built locally, not deployed (replaced by 2026.12.18.1205)
 
 Includes 2026.12.18.0851 and everything before it that was not deployed (data moves: take a backup first).
 

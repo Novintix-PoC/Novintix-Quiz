@@ -258,7 +258,7 @@ function reportHtml(rec) {
   const needHelp = players.filter((p) => { const a = (p.results || []).filter(Boolean).length; return a && pct(p.correctCount, a) < 50; }).length;
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(rec.title)} · Report</title><style>${REPORT_CSS}</style><link rel="stylesheet" href="/report.css"></head><body>
+<title>${esc(rec.title)} · Report</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><style>${REPORT_CSS}</style><link rel="stylesheet" href="/report.css"></head><body>
 <div class="toolbar"><button onclick="window.print()">Print or save as PDF</button><span class="muted">In the print window, choose "Save as PDF" as the destination.</span></div>
 <div class="rp-band" style="border-radius:16px;margin-bottom:14px"><div class="rp-top"><span class="rp-k">Quiz Battle · Host report</span><img src="/brand/novintix-logo.png" alt="Novintix"></div>
 <h1>${esc(rec.title)}</h1><p>Game code ${esc(rec.code)} · ${esc(istWhen(rec.startedAt, rec.endedAt))} · ${rec.finished ? 'Finished' : 'Not finished when this report was made'}</p></div>
@@ -501,7 +501,7 @@ export class HubCore {
     this.meta = new Map(); // WebSocket -> { role, code, playerId }
     this.rooms = new Map(); // room name -> Set<WebSocket>
     this.pinFails = new Map();
-    this.qb = createQbank({ normalizeQuiz, str, json, randHex, clampInt, normText });
+    this.qb = createQbank({ normalizeQuiz, str, json, randHex, clampInt, normText, onReviewWaiting: (a) => this.reviewWaiting(a) });
     this.entra = createEntra({ randHex }); // Sign in with Microsoft
     this.handover = createHandover({ randHex }); // moving content between accounts
     this.hreq = createHostRequests({ str, json, randHex, normId, handover: this.handover }); // requests to host, time-limited access
@@ -778,6 +778,97 @@ export class HubCore {
   // Once: every question bank becomes a quiz (in the "Knowledge Tests" folder, with its owner and shares), and the
   // bank's tests take their questions from that quiz from then on. Test codes, links, attempts and retakes are
   // unchanged. The banks themselves are kept (not shown) as they were.
+  // ---- panel review
+  // The people on a Self Assessment's panel: emails, and the members of any group on it.
+  async panelEmails(t) {
+    const out = new Set();
+    for (const x of (t && t.panel) || []) {
+      if (x.startsWith('group:')) { const g = await this.ctx.storage.get('group:' + x.slice(6)); for (const e of (g && g.emails) || []) out.add(String(e.email || e).toLowerCase()); }
+      else if (x.includes('@')) out.add(x);
+    }
+    return [...out];
+  }
+  async canReview(t, me) {
+    if (!t || !me || !me.email && !me.id) return false;
+    if (me.role === 'admin') return true;
+    if (isShared(t.panel || [], me)) return true;
+    const q = t.quizId ? await this.ctx.storage.get('quiz:' + t.quizId) : null;
+    return !!q && this.canEdit(q, me);
+  }
+  async reviewsFor(me) {
+    const tests = new Map();
+    for (const t of (await this.ctx.storage.list({ prefix: 'qb:test:' })).values()) if (t && (t.review === 'panel' || (t.panel || []).length)) tests.set(t.id, t);
+    const can = new Map();
+    const out = [];
+    for (const a of (await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()) {
+      if (!a || !a.done || !a.review || !tests.has(a.testId)) continue;
+      if (!can.has(a.testId)) can.set(a.testId, await this.canReview(tests.get(a.testId), me));
+      if (can.get(a.testId)) out.push({ a, t: tests.get(a.testId) });
+    }
+    return out;
+  }
+  async reviewCount(me) { try { return (await this.reviewsFor(me)).filter((x) => x.a.review === 'pending').length; } catch { return 0; } }
+  // On any review panel (so the Reviews page shows in the menu even when nothing is waiting).
+  async reviewerOn(me) { try { return [...(await this.ctx.storage.list({ prefix: 'qb:test:' })).values()].some((t) => t && t.review === 'panel' && isShared(t.panel || [], me)); } catch { return false; } }
+  async reviewWaiting(att) {
+    const t = await this.ctx.storage.get('qb:test:' + att.testId);
+    if (!t || !this.env.TEAMS || !this.env.TEAMS.personal) return;
+    const when = new Date(att.finishedAt || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ' IST';
+    await this.env.TEAMS.personal({ people: await this.panelEmails(t), title: `${att.name || att.email} is waiting for your review`, facts: [['Self Assessment', att.title], ['Finished', when]], link: '/host?view=reviews', linkText: 'Open Reviews' });
+  }
+  async reviewRoute(me, p, m, body) {
+    let mm;
+    if (p === '/api/reviews' && m === 'GET') {
+      const all = await this.reviewsFor(me);
+      const row = ({ a, t }) => ({ id: a.id, title: a.title, name: a.name, email: a.email, finishedAt: a.finishedAt || a.startedAt, review: a.review,
+        marking: a.answers.filter((x) => x && x.mark && x.mark.status === 'marking').length, written: a.questions.filter((q) => q.type === 'essay').length,
+        reviewedByName: a.reviewedByName || '', reviewedAt: a.reviewedAt || 0, testId: t.id });
+      const waiting = all.filter((x) => x.a.review === 'pending').sort((x, y) => (x.a.finishedAt || 0) - (y.a.finishedAt || 0)).map(row);
+      const done = all.filter((x) => x.a.review === 'released').sort((x, y) => (y.a.reviewedAt || 0) - (x.a.reviewedAt || 0)).slice(0, 30).map(row);
+      return json({ waiting, done });
+    }
+    if ((mm = p.match(/^\/api\/reviews\/([a-f0-9]{32})(\/release|\/remark)?$/))) {
+      const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
+      const t = att && att.testId ? await this.ctx.storage.get('qb:test:' + att.testId) : null;
+      if (!att || !att.review || !t || !(await this.canReview(t, me))) return json({ error: 'Not found' }, 404);
+      if (!mm[2] && m === 'GET') {
+        return json({ id: att.id, title: att.title, name: att.name, email: att.email, finishedAt: att.finishedAt || att.startedAt, review: att.review,
+          reviewedByName: att.reviewedByName || '', reviewedAt: att.reviewedAt || 0, reviewComment: att.reviewComment || '',
+          score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: this.qb.reportRows(att).map((r, i) => ({ ...r, i, type: att.questions[i].type })) });
+      }
+      if (mm[2] === '/remark' && m === 'POST') {
+        if (att.review !== 'pending') return json({ error: 'This result has already been released.' }, 409);
+        const b = await body();
+        const r = await this.qb.remark(this.env, this.ctx.storage, att.id, clampInt(b && b.i, 0, 199, -1));
+        return r.error ? json({ error: r.error }, 400) : json({ ok: true });
+      }
+      if (mm[2] === '/release' && m === 'POST') {
+        if (att.review !== 'pending') return json({ error: 'This result has already been released.' }, 409);
+        const b = await body();
+        const marks = b && typeof b.marks === 'object' && b.marks ? b.marks : {};
+        for (const [k, met] of Object.entries(marks)) {
+          const i = clampInt(k, 0, 199, -1);
+          if (i < 0 || !att.questions[i] || att.questions[i].type !== 'essay' || !Array.isArray(met)) continue;
+          const r = await this.qb.hostMark(this.ctx.storage, att.id, i, met.map((v) => (typeof v === 'number' ? v : !!v)), me.id);
+          if (r.error) return json({ error: r.error }, 400);
+        }
+        const done = await this.qb.locked(att.id, async () => {
+          const a = await this.ctx.storage.get('qb:attempt:' + att.id);
+          if (a.review !== 'pending') return null;
+          Object.assign(a, { review: 'released', reviewedBy: me.email || me.id, reviewedByName: me.name || me.email || me.id, reviewedAt: Date.now(), reviewComment: str(b.comment, 1000).trim() });
+          await this.ctx.storage.put('qb:attempt:' + a.id, a);
+          return a;
+        });
+        if (!done) return json({ error: 'This result has already been released.' }, 409);
+        if (this.env.TEAMS && this.env.TEAMS.personal) {
+          this.env.TEAMS.personal({ people: [done.email], title: `Your result for ${done.title} is ready`, facts: [['Score', `${this.qb.scoreOfAtt(done)} out of ${done.questions.length}`], ['Reviewed by', done.reviewedByName]], link: '/me', linkText: 'Open My results', kind: 'review' }).catch((e) => console.error('[review]', e.message));
+        }
+        return json({ ok: true });
+      }
+    }
+    return null;
+  }
+
   // Self Assessment and Knowledge Tests become one Self Assessment per quiz (after banks became quizzes).
   async selfOnce() {
     if (this.selfDone) return;
@@ -1100,14 +1191,16 @@ export class HubCore {
     // groups and people a test is for, and telling them in Teams. (Courses were retired; their data stays stored.)
     // They also make and edit their own quizzes (the questions of their Knowledge Tests), but do not host Quiz
     // Battles or switch on Self Assessment.
-    const ldQuiz = (p === '/api/quizzes' || /^\/api\/quizzes\/[\w-]+(\/(pin|export))?$/.test(p) || p === '/api/quizzes/organise' || (p === '/api/images' && m === 'POST'));
+    const ldQuiz = p.startsWith('/api/reviews') || (p === '/api/quizzes' || /^\/api\/quizzes\/[\w-]+(\/(pin|export))?$/.test(p) || p === '/api/quizzes/organise' || (p === '/api/images' && m === 'POST'));
     if ((me.role === 'ld' || me.role === 'ldlead') && !(p === '/api/auth/me' || p.startsWith('/api/qbank') || p.startsWith('/api/groups') || p.startsWith('/api/people')
       || p === '/api/departments' || p === '/api/teams/status' || p === '/api/teams/announce' || ldQuiz)) return json({ error: 'L&D accounts work on quizzes and Self Assessments only.' }, 403);
     // People signed in with Microsoft who are not hosts (or whose access has not started or has ended): only their requests.
+    // Panel review of Self Assessments: anyone signed in who is on a panel (and the quiz owner and the admin).
+    if (p.startsWith('/api/reviews')) { const r = await this.reviewRoute(me, p, m, body); if (r) return r; }
     if (me.role === 'member') {
       // Dashboard series shared with them (by email or group) they can view, like a host can.
       const dashShared = async () => [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter((x) => isShared(x.sharedWith, me)).length;
-      if (p === '/api/auth/me' && m === 'GET') return json({ ...me, dashShared: await dashShared() });
+      if (p === '/api/auth/me' && m === 'GET') return json({ ...me, dashShared: await dashShared(), reviewsWaiting: await this.reviewCount(me), reviewer: await this.reviewerOn(me) });
       if (p === '/api/people/names' && m === 'GET') return json(await this.peopleNames());
       const dashView = m === 'GET' && (p === '/api/dashboard/series' || /^\/api\/dashboard\/series\/[\w-]{36}(\/data)?$/.test(p));
       if (!dashView) return json({ error: me.hostAccess === 'ended' ? 'Your hosting access has ended. You can ask for more time.' : me.hostAccess === 'upcoming' ? 'Your hosting access has not started yet.' : 'You do not have host access. Ask to host a contest.', member: true }, 403);
@@ -1136,7 +1229,7 @@ export class HubCore {
       const text = await request.text();
       const rows = text.split('\n').filter((l) => l.trim());
       const head = (() => { try { return JSON.parse(rows[0]); } catch { return null; } })();
-      if (!head || head.quizLiveExport !== 1) return json({ error: 'This is not a Quiz Live export file.' }, 400);
+      if (!head || head.quizLiveExport !== 1) return json({ error: 'This is not a Novintix Quiz Platform export file.' }, 400);
       if (url.searchParams.get('replace') === '1') {
         let all = [...(await this.ctx.storage.list()).keys()].filter((k) => !k.startsWith('session:'));
         for (let i = 0; i < all.length; i += 128) await this.ctx.storage.delete(all.slice(i, i + 128));
@@ -1160,9 +1253,10 @@ export class HubCore {
       // Hosts see the Dashboard menu only when the admin has shared a series with them.
       const u = await this.getUser(me.id);
       const extra = { hasPassword: !!(u && u.hash), access: u && u.access ? { from: u.access.from, until: u.access.until } : null, master: me.role === 'admin', entra: this.entra.configured(this.env) };
-      if (me.role === 'admin') return json({ ...me, ...extra });
+      const reviewsWaiting = await this.reviewCount(me), reviewer = await this.reviewerOn(me);
+      if (me.role === 'admin') return json({ ...me, ...extra, reviewsWaiting, reviewer });
       const shared = [...(await this.ctx.storage.list({ prefix: 'dash:series:' })).values()].filter((x) => isShared(x.sharedWith, me)).length;
-      return json({ ...me, ...extra, dashShared: shared });
+      return json({ ...me, ...extra, dashShared: shared, reviewsWaiting, reviewer });
     }
     if (p === '/api/me/password' && m === 'POST') {
       const b = await body();
@@ -1956,6 +2050,14 @@ export class HubCore {
       return new Response(zipStore(files), { headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="Quiz CSV files ${ist(Date.now())}.zip"` } });
     }
     // The quiz owner or the admin marks a written answer by hand (replacing Claude's marks for that answer).
+    if ((mm = p.match(/^\/api\/practice-attempts\/([\w-]+)\/remark$/)) && m === 'POST') {
+      const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
+      if (!att || !(att.source === 'self' || att.quizId)) return json({ error: 'Self assessment attempt not found' }, 404);
+      if (!this.canDeletePractice(this.qb.selfRecord(att), me)) return json({ error: 'Only the quiz owner or the admin can mark written answers' }, 403);
+      const b = await body();
+      const r = await this.qb.remark(this.env, this.ctx.storage, att.id, clampInt(b && b.i, 0, 199, -1));
+      return r.error ? json({ error: r.error }, 400) : json({ ok: true });
+    }
     if ((mm = p.match(/^\/api\/practice-attempts\/([\w-]+)\/mark$/)) && m === 'POST') {
       const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
       if (!att || !(att.source === 'self' || att.quizId)) return json({ error: 'Self assessment attempt not found' }, 404);
@@ -1963,7 +2065,7 @@ export class HubCore {
       if (!this.canSeePractice(rec, me)) return json({ error: 'Self assessment attempt not found' }, 404);
       if (!this.canDeletePractice(rec, me)) return json({ error: 'Only the quiz owner or the admin can change marks.' }, 403);
       const b = await body();
-      const r = await this.qb.hostMark(this.ctx.storage, att.id, clampInt(b.i, 0, 199, -1), Array.isArray(b.met) ? b.met.map(Boolean) : [], me.id);
+      const r = await this.qb.hostMark(this.ctx.storage, att.id, clampInt(b.i, 0, 199, -1), Array.isArray(b.met) ? b.met.map((v) => (typeof v === 'number' ? v : !!v)) : [], me.id);
       if (r.error) return json({ error: r.error }, 400);
       return json({ ...this.qb.selfRecord(r.att), canDelete: true });
     }
@@ -2633,7 +2735,7 @@ export class HubCore {
       'Novintix Quiz',
     ].join('\n');
     const topPct = ranked.length > 1 ? Math.round(((ranked.length - p.rank) / (ranked.length - 1)) * 100) : 100;
-    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Your results</title><link rel="stylesheet" href="/report.css"></head><body style="margin:0;background:#F4F7F9">
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Your results</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="stylesheet" href="/report.css"></head><body style="margin:0;background:#F4F7F9">
 <div class="rp"><div class="rp-tools tools"><span class="hint">Choose "Save as PDF" in the print window.</span><button onclick="window.print()">Save as PDF / Print</button></div>
 <div class="rp-sheet">
 <div class="rp-band"><div class="rp-top"><span class="rp-k">Quiz Battle · Your results</span><img src="/brand/novintix-logo.png" alt="Novintix"></div>
@@ -2650,7 +2752,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
 <table style="width:100%;border-collapse:collapse;font-size:14px">
 ${ranked.map((x) => `<tr style="border-top:1px solid #e1e7ec;${x.id === p.id ? 'background:#fff4dc;font-weight:bold' : ''}"><td style="padding:6px;width:40px">${x.rank}</td><td style="padding:6px">${esc(x.name)}</td><td style="padding:6px;text-align:right">${esc(x.score)}</td></tr>`).join('')}
 </table>
-<p class="rp-foot">Novintix Quiz Live · results for ${esc(p.name)}.</p>
+<p class="rp-foot">Novintix Quiz Platform · results for ${esc(p.name)}.</p>
 </div></div></div></body></html>`;
     return { title, html, rows };
   }

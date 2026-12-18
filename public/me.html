@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>My results · Quiz Live</title>
+  <title>My results · Novintix Quiz Platform</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <style>
     .me { max-width: 920px; margin: 0 auto; padding: clamp(24px, 5vw, 56px) max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); }
@@ -42,7 +42,7 @@
 <body>
   <header class="brand"><a href="/"><img src="/brand/novintix-logo.png" alt="Novintix" height="34"></a></header>
   <main class="me">
-    <span class="kicker">Quiz Live · My results</span>
+    <span class="kicker">Novintix Quiz Platform · My results</span>
     <h1>Everything you have done</h1>
     <p class="who" id="who">Loading…</p>
     <div class="top-actions"><a class="button btn" href="/">← Home</a><button class="btn" type="button" id="out">Sign out</button></div>
@@ -76,6 +76,8 @@ function row(x, i) {
   } else if (x.kind === 'crossroads') {
     score = '<span class="pill good">Submitted</span>';
     acts = `<a class="button btn" href="${esc(x.report)}" target="_blank" rel="noopener">Open report</a>`;
+  } else if (x.waiting) {
+    score = '<span class="pill">Waiting for review</span>';
   } else {
     score = `<div class="big">${x.pct}%</div><div class="meta">${x.right}/${x.total} right</div>`;
     if (x.part) meta.splice(1, 0, x.part);

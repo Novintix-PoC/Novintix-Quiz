@@ -153,22 +153,25 @@ let shuffleDraft = null;
   }
   // The pages each kind of account can open: used by the side bar (wide screens) and the Menu drawer (narrow ones).
   function navParts(current) {
+    const reviewsItem = me && (me.reviewsWaiting > 0 || me.reviewer) ? menuItem(current, 'reviews', `Reviews${me.reviewsWaiting ? ` (${me.reviewsWaiting})` : ''}`, '🧑‍⚖️', showReviews) : null;
     const admin = me && me.role === 'admin';
     const out = (label) => h('button', { class: 'menu-item', onclick: () => go(signOut) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, '⏻'), label);
     if (isLd()) return [
       h('div', { class: 'menu-sec' }, 'Learning and development'),
       menuItem(current, 'quizzes', 'Quizzes', '📚', showHome),
       menuItem(current, 'results', 'Results', '📊', showHistory),
+      reviewsItem,
       menuItem(current, 'groups', 'Groups', '👥', showGroups),
       h('div', { class: 'menu-sec' }, 'Account'),
       me.hasPassword && me.role === 'admin' ? menuItem(current, 'password', 'Change backup password', '🔑', showPassword) : null,
       out('Sign out')];
-    if (me && me.role === 'member') return [menuItem(current, 'myrequests', 'My requests', '🙋', () => showMyRequests()), me.dashShared > 0 ? menuItem(current, 'dashboard', 'Dashboard', '📈', showDashboard) : null, out('Sign out')].filter(Boolean);
+    if (me && me.role === 'member') return [reviewsItem, menuItem(current, 'myrequests', 'My requests', '🙋', () => showMyRequests()), me.dashShared > 0 ? menuItem(current, 'dashboard', 'Dashboard', '📈', showDashboard) : null, out('Sign out')].filter(Boolean);
     return [
       h('div', { class: 'menu-sec' }, 'Quizzes'),
       menuItem(current, 'quizzes', 'Quizzes', '📚', showHome),
       h('div', { class: 'menu-sec' }, 'Results'),
       menuItem(current, 'results', 'Results', '📊', showHistory),
+      reviewsItem,
       admin || (me && me.dashShared > 0) ? menuItem(current, 'dashboard', 'Dashboard', '📈', showDashboard) : null,
       h('div', { class: 'menu-sec' }, 'Setup'),
       menuItem(current, 'groups', 'Groups', '👥', showGroups),
@@ -335,8 +338,8 @@ let shuffleDraft = null;
     // Soft shapes behind the sign-in page (removed once signed in).
     if (!document.querySelector('body > .v2-shapes')) document.body.prepend(h('div', { class: 'v2-shapes', 'aria-hidden': 'true' }, ...Array.from({ length: 12 }, () => h('i'))));
     const intro = h('div', { class: 'login-intro' },
-      h('span', { class: 'kicker' }, 'Novintix · Quiz Live'),
-      h('h1', null, setup ? 'Set up Quiz Live' : requesting ? 'Host a contest for your team' : 'Welcome back'),
+      h('span', { class: 'kicker' }, 'Novintix · Quiz Platform'),
+      h('h1', null, setup ? 'Set up the Quiz Platform' : requesting ? 'Host a contest for your team' : 'Welcome back'),
       h('p', null, setup ? 'First time only: create the admin account that adds hosts and approves requests.'
         : requesting ? 'Sign in, tell the admin what you would like to run and when. Once approved, you host it for that time.'
         : 'Run live Quiz Battles and Self Assessments, and see how your teams are doing.'),
@@ -846,10 +849,10 @@ let shuffleDraft = null;
   function writtenCard(rec, w, id, back) {
     const mk = w.mark || {};
     const pts = w.keyPoints.map((k, n) => ({ ...k, ...(mk.points && mk.points[n] ? mk.points[n] : { met: false, reason: '', quote: '' }) }));
-    const ticks = pts.map((x) => !!x.met);
+    const ticks = pts.map((x) => Number(x.marks) || 0);
     const who = { marked: 'Marked by the system', host: 'Marked by hand', marking: 'Being marked…', failed: 'The system could not mark it: please mark it', off: 'Marking is not connected: please mark it', empty: 'No answer written' }[mk.status] || '';
     const got = h('b');
-    const paintGot = () => { got.textContent = `${pts.reduce((t, x, n) => t + (ticks[n] ? x.marks : 0), 0)} of ${pts.reduce((t, x) => t + x.marks, 0)} marks`; };
+    const paintGot = () => { got.textContent = `${pts.reduce((t, x, n) => t + Math.min(w.keyPoints[n].marks, ticks[n] || 0), 0)} of ${w.keyPoints.reduce((t, k) => t + k.marks, 0)} marks`; };
     paintGot();
     const canEdit = rec.canDelete && w.answer;
     const save = h('button', { class: 'primary', hidden: true, onclick: async (e) => {
@@ -861,15 +864,22 @@ let shuffleDraft = null;
       h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:baseline' }, h('h3', { class: 'card-h', style: 'margin:0' }, `✍ Question ${w.n}: written answer`), h('span', { class: 'spacer' }), got, h('span', { class: 'muted small' }, who)),
       h('p', { style: 'margin:0' }, w.text),
       h('div', { class: 'wa-answer' }, w.answer || h('i', { class: 'muted' }, 'No answer')),
-      h('ul', { class: 'kp' }, pts.map((x, n) => h('li', { class: ticks[n] ? 'ok' : 'no' },
-        h('label', { class: 'check', style: 'font-weight:600' },
-          canEdit ? h('input', { type: 'checkbox', checked: ticks[n], onchange: (e) => { ticks[n] = e.target.checked; e.target.closest('li').className = ticks[n] ? 'ok' : 'no'; paintGot(); save.hidden = false; } }) : null,
-          ` ${x.text} `, h('span', { class: 'muted small' }, `(${x.marks} mark${x.marks === 1 ? '' : 's'})`)),
+      h('ul', { class: 'kp' }, pts.map((x, n) => h('li', { class: liClass(ticks[n], w.keyPoints[n].marks) },
+        h('div', { class: 'row', style: 'gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
+          h('b', null, x.text),
+          markBox(ticks[n], w.keyPoints[n].marks, x.text, !canEdit, (v, el) => { ticks[n] = v; el.closest('li').className = liClass(v, w.keyPoints[n].marks); paintGot(); save.hidden = false; })),
         x.reason ? h('div', { class: 'small' }, x.reason) : null,
         x.quote ? h('q', { class: 'small' }, x.quote) : null))),
       mk.comment ? h('p', { class: 'small', style: 'margin:0' }, h('b', null, 'Comment to the person: '), mk.comment) : null,
       w.modelAnswer ? h('details', { class: 'qt-model' }, h('summary', null, 'Explanation (what a good answer says)'), h('p', null, w.modelAnswer)) : null,
-      canEdit ? h('div', { class: 'row', style: 'gap:8px' }, save, h('span', { class: 'muted small' }, 'Tick or untick key points to change the marks.')) : null);
+      mk.status === 'host' && mk.system ? h('p', { class: 'muted small', style: 'margin:0' }, `The system suggests ${mk.system.got} of ${mk.system.max} marks${mk.system.points ? ' (' + mk.system.points.map((p2, n) => `${n + 1} ${p2.met ? '✓' : '✗'}`).join(', ') + ')' : ''}.`) : null,
+      canEdit ? h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, save,
+        h('button', { type: 'button', class: 'ghost', title: 'Ask the system to mark this answer again with today’s rules', onclick: async (e) => {
+          e.currentTarget.disabled = true; e.currentTarget.textContent = 'Marking…';
+          try { await api('POST', `/api/practice-attempts/${id}/remark`, { i: w.i }); QL.toast(mk.status === 'host' ? 'Marked again. Your marks stay; the system’s suggestion is updated.' : 'Marked again. The score is updated.'); showPractice(id, back); }
+          catch (x) { e.currentTarget.disabled = false; e.currentTarget.textContent = '↻ Mark again'; if (x.message !== 'AUTH') QL.toast(x.message); }
+        } }, '↻ Mark again'),
+        h('span', { class: 'muted small' }, 'Change the marks for any point, out of its fixed marks.')) : null);
   }
 
   // ------------------------------------------------ groups: named lists of work emails
@@ -1704,13 +1714,13 @@ let shuffleDraft = null;
     const go = h('button', { class: 'primary', onclick: async () => {
       go.disabled = true; msg.textContent = '';
       const keys = [...shown.entries()].map(([k, x]) => (x.kind === 'group' ? x.key || k : x.email || k));
-      try { await save(keys); close(); QL.toast(keys.length ? `Shared with ${keys.length} ${keys.length === 1 ? 'person or group' : 'people and groups'}` : 'Not shared with anyone now'); if (done) done(); }
+      try { await save(keys); close(); QL.toast(kind === 'review' ? `${keys.length} on the panel. Save the settings to keep it.` : keys.length ? `Shared with ${keys.length} ${keys.length === 1 ? 'person or group' : 'people and groups'}` : 'Not shared with anyone now'); if (done) done(); }
       catch (e) { go.disabled = false; if (e.message !== 'AUTH') msg.textContent = e.message; }
-    } }, 'Save');
+    } }, kind === 'review' ? 'Done' : 'Save');
     ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
     document.addEventListener('keydown', onKey);
     ov.append(h('div', { class: 'card stack qb-modal-box sh-box' },
-      h('h3', { class: 'card-h', style: 'margin:0' }, `🤝 Share ${what}`),
+      h('h3', { class: 'card-h', style: 'margin:0' }, kind === 'review' ? '👥 Review panel' : `🤝 Share ${what}`),
       h('p', { class: 'muted small', style: 'margin:0' }, note),
       h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Add people'), search, found),
       h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Or a group'), groupSel,
@@ -2012,8 +2022,8 @@ let shuffleDraft = null;
         h('div', { class: 'card stack' },
           h('h3', { style: 'margin:0' }, '1. Get the channel’s address in Teams'),
           h('ol', { class: 'small', style: 'margin:0;padding-left:20px' },
-            h('li', null, 'In Teams, open the channel (for example a private “Quiz Live admin” channel), choose ⋯ next to its name, then Workflows.'),
-            h('li', null, 'Pick “Post to a channel when a webhook request is received”, name it “Quiz Live”, and choose Next, then Add workflow.'),
+            h('li', null, 'In Teams, open the channel (for example a private “Quiz Platform admin” channel), choose ⋯ next to its name, then Workflows.'),
+            h('li', null, 'Pick “Post to a channel when a webhook request is received”, name it “Novintix Quiz Platform”, and choose Next, then Add workflow.'),
             h('li', null, 'Copy the web address it shows, and paste it below.')),
           h('p', { class: 'muted small', style: 'margin:0' }, 'Keep the address private: anyone who has it can post to that channel.')),
         h('form', { class: 'card stack', onsubmit: async (e) => { e.preventDefault(); await save(); showNotify(); } },
@@ -2815,6 +2825,120 @@ let shuffleDraft = null;
       qz.practiceOn ? h('p', { class: 'muted small', style: 'margin:0' }, `Code ${qz.practiceSlug || qz.id}. Results are in Results → Self Assessment.`) : null);
   }
 
+  // ---- Reviews: Self Assessments waiting for the review panel (anyone on a panel, the quiz owner, the admin).
+  async function showReviews() {
+    app.classList.remove('live-mode');
+    history.replaceState(null, '', location.pathname);
+    mount(app, pageHead({ current: 'reviews', title: 'Reviews', sub: 'Self Assessments that wait for a reviewer before the person sees the result. Open one, check the written answers (the system suggests the marks), add a comment if you like, and release it. One reviewer is enough.' }), h('p', { class: 'muted' }, 'Loading…'));
+    let r;
+    try { r = await api('GET', '/api/reviews'); } catch (e) { if (e.message !== 'AUTH') mount(app, h('p', { class: 'err' }, e.message)); return; }
+    try { me = await api('GET', '/api/auth/me'); renderSide('reviews'); } catch { /* the menu count updates next time */ }
+    const when = (t) => (t ? QL.fmtIST(t) : '');
+    const row = (x, done) => h('div', { class: 'qb-test' },
+      h('div', { class: 't' }, h('b', null, x.name || x.email), h('div', { class: 'muted small' }, `${x.title} · ${x.email} · finished ${when(x.finishedAt)}${x.written ? ` · ${x.written} written answer${x.written === 1 ? '' : 's'}` : ''}${x.marking ? ' · being marked…' : ''}`),
+        done ? h('div', { class: 'muted small' }, `Released by ${x.reviewedByName} · ${when(x.reviewedAt)}`) : null),
+      h('div', { class: 'qb-rowbtns' }, h('button', { class: done ? '' : 'cta', onclick: () => showReview(x.id) }, done ? 'View' : 'Review')));
+    mount(app, pageHead({ current: 'reviews', title: 'Reviews', sub: 'Self Assessments that wait for a reviewer before the person sees the result. Open one, check the written answers (the system suggests the marks), add a comment if you like, and release it. One reviewer is enough.' }),
+      h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, `Waiting (${r.waiting.length})`),
+        r.waiting.length ? h('div', { class: 'stack', style: 'gap:8px' }, ...r.waiting.map((x) => row(x, false))) : h('p', { class: 'muted', style: 'margin:0' }, 'Nothing is waiting for review.')),
+      r.done.length ? h('details', { class: 'card' }, h('summary', null, h('b', null, `Released recently (${r.done.length})`)), h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' }, ...r.done.map((x) => row(x, true)))) : null);
+  }
+  // Marks for one key point, out of its fixed marks, in halves.
+  const markBox = (val, of, label, disabled, onset) => h('span', { class: 'mk-in' },
+    h('input', { type: 'number', min: 0, max: of, step: 0.5, value: val, disabled, 'aria-label': `Marks for: ${label} (out of ${of})`,
+      onchange: (e) => { let v = Math.round(Number(e.target.value) * 2) / 2; if (!Number.isFinite(v) || v < 0) v = 0; if (v > of) v = of; e.target.value = v; onset(v, e.target); } }),
+    h('span', { class: 'muted small' }, `of ${of}`));
+  const liClass = (v, of) => (v >= of ? 'ok' : v > 0 ? 'part' : 'no');
+  async function showReview(id) {
+    app.classList.remove('live-mode');
+    let a;
+    try { a = await api('GET', `/api/reviews/${id}`); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    const pending = a.review === 'pending';
+    const essays = a.rows.filter((r) => r.essay);
+    // The reviewer's own marks: start empty; the system's marks are a suggestion they can use.
+    const ticks = {}, decided = new Set();
+    for (const r of essays) {
+      if (!pending || r.essay.status === 'host') { ticks[r.i] = r.essay.points.map((p) => Number(p.marks) || 0); decided.add(r.i); }
+      else ticks[r.i] = r.essay.points.map(() => 0);
+    }
+    const sugg = (r) => r.essay.suggested || (r.essay.status === 'marked' ? { got: r.essay.got, max: r.essay.max, comment: r.essay.comment, points: r.essay.points } : null);
+    const comment = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'A note for the person (optional)', 'aria-label': 'Comment to the person', disabled: !pending }, a.reviewComment || '');
+    const totalLine = h('b'), left = h('span', { class: 'muted small' });
+    const release = h('button', { class: 'primary' }, 'Approve and release');
+    const paintTotal = () => {
+      let n = 0;
+      for (const r of a.rows) {
+        if (r.essay) { const t = ticks[r.i]; const got = r.essay.points.reduce((s2, p, k) => s2 + Math.min(p.of, t[k] || 0), 0); const max = r.essay.points.reduce((s2, p) => s2 + p.of, 0); n += max ? Math.round((got / max) * 10) / 10 : 0; }
+        else n += r.points || 0;
+      }
+      totalLine.textContent = `Score: ${Math.round(n * 10) / 10} out of ${a.total}`;
+      const todo = essays.filter((r) => !decided.has(r.i)).length;
+      release.disabled = todo > 0;
+      left.textContent = todo ? `Mark ${todo === 1 ? 'the written answer' : `all ${todo} written answers`} first: give marks for each point, or use the system's marks.` : 'They see their result and your comment, and get a Teams message.';
+    };
+    const cards = new Map();
+    const paintCard = (r) => QL.mount(cards.get(r.i), ...essayBody(r));
+    const useSystem = (r) => { const sg = sugg(r); if (!sg) return; ticks[r.i] = r.essay.points.map((p, k) => ((sg.points[k] || {}).met ? p.of : 0)); decided.add(r.i); paintCard(r); paintTotal(); };
+    const essayBody = (r) => {
+      const t = ticks[r.i], sg = sugg(r);
+      const sysLine = (k) => {
+        const sp = sg && sg.points[k];
+        if (!sp) return null;
+        return h('div', { class: 'rv-sys small' }, h('b', null, sp.met ? 'System: ✓ given' : 'System: ✗ not given'),
+          sp.unsure ? h('span', { class: 'rv-unsure' }, ' · ⚠ the system was unsure, please check') : null,
+          sp.reason ? h('span', null, ` · ${sp.reason}`) : null, sp.quote ? h('q', null, sp.quote) : null);
+      };
+      return [
+        h('div', { class: 'row', style: 'gap:8px;align-items:baseline;flex-wrap:wrap' }, h('b', null, `${r.n}. ${r.text}`), decided.has(r.i) ? null : h('span', { class: 'pill' }, 'Not marked yet')),
+        h('div', { class: 'wa-answer' }, r.yours || h('i', { class: 'muted' }, 'No answer')),
+        h('div', { class: 'rv-sugg' },
+          r.essay.status === 'marking' ? h('span', { class: 'muted small' }, 'The system is still marking this. Open it again in a moment.')
+            : sg ? h('span', { class: 'small' }, h('b', null, `The system suggests ${sg.got} of ${sg.max} marks.`), sg.comment ? ` “${sg.comment}”` : '')
+            : h('span', { class: 'muted small' }, 'The system could not mark this.'),
+          pending && sg ? h('button', { type: 'button', class: 'ghost', onclick: () => useSystem(r) }, '✓ Use the system’s marks') : null,
+          pending ? h('button', { type: 'button', class: 'ghost', title: 'Ask the system to mark this answer again', onclick: async (e) => {
+            e.currentTarget.disabled = true; e.currentTarget.textContent = 'Marking…';
+            try { await api('POST', `/api/reviews/${id}/remark`, { i: r.i }); const fresh = await api('GET', `/api/reviews/${id}`); const nr = fresh.rows.find((x) => x.i === r.i); r.essay = nr.essay; paintCard(r); QL.toast('Marked again. The new suggestion is shown.'); }
+            catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); paintCard(r); }
+          } }, '↻ Mark again') : null),
+        h('ul', { class: 'kp' }, r.essay.points.map((p, k) => h('li', { class: liClass(t[k], p.of) },
+          h('div', { class: 'row', style: 'gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
+            h('b', null, p.text),
+            markBox(t[k], p.of, p.text, !pending, (v) => { t[k] = v; decided.add(r.i); paintCard(r); paintTotal(); })),
+          sysLine(k)))),
+        pending && !decided.has(r.i) ? h('button', { type: 'button', class: 'ghost small', onclick: () => { decided.add(r.i); paintCard(r); paintTotal(); } }, 'Give no marks for this answer') : null,
+      ];
+    };
+    const qCard = (r) => {
+      if (!r.essay) {
+        return h('div', { class: 'card stack rv-q' }, h('b', null, `${r.n}. ${r.text}`),
+          h('div', { class: 'small' }, h('span', { class: `rv-st ${r.status === 'Right' ? 'ok' : 'no'}` }, r.status === 'Right' ? '✓ Right' : r.status === 'No answer' ? '— No answer' : '✗ Wrong'),
+            r.yours ? h('span', null, ` · Their answer: ${r.yours}`) : null),
+          r.status === 'Right' ? null : h('div', { class: 'muted small' }, `Right answer: ${r.correct}`));
+      }
+      const box = h('div', { class: 'card stack rv-q' });
+      cards.set(r.i, box);
+      return box;
+    };
+    release.onclick = async () => {
+      release.disabled = true;
+      try { await api('POST', `/api/reviews/${id}/release`, { marks: ticks, comment: comment.value }); QL.toast(`Released. ${a.name || 'They'} can see the result now.`); showReviews(); }
+      catch (x) { release.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
+    };
+    const sysComments = essays.map((r) => (sugg(r) || {}).comment).filter(Boolean);
+    const anySugg = essays.some((r) => sugg(r));
+    mount(app,
+      subHead({ back: showReviews, title: a.title, actions: [h('span', { class: 'pill' }, pending ? 'Waiting for review' : `Released by ${a.reviewedByName}`)] }),
+      h('div', { class: 'card stack' }, h('div', null, h('b', null, a.name), ` · ${a.email} · finished ${QL.fmtIST(a.finishedAt)}`), totalLine,
+        pending && essays.length > 1 && anySugg ? h('div', null, h('button', { type: 'button', onclick: () => essays.forEach(useSystem) }, '✓ Use the system’s marks for all written answers')) : null),
+      ...a.rows.map(qCard),
+      h('div', { class: 'card stack' }, h('label', null, 'Comment to the person (optional)'), comment,
+        pending && sysComments.length ? h('div', null, h('button', { type: 'button', class: 'ghost', onclick: () => { comment.value = [comment.value.trim(), ...sysComments].filter(Boolean).join('\n'); comment.focus(); } }, '✓ Use the system’s feedback')) : null,
+        pending ? h('div', { class: 'row', style: 'gap:10px;align-items:center;flex-wrap:wrap' }, release, left) : null));
+    for (const r of essays) paintCard(r);
+    paintTotal();
+  }
+
   // ---- the quiz's Self Assessment tab: one per quiz, with its own link and code. (Self Assessment and Knowledge Tests
   // were merged: the right answer can show after each question or at the end; questions can be all, some at random,
   // or a mix by category and difficulty; optional dates and groups.)
@@ -2831,6 +2955,7 @@ let shuffleDraft = null;
         title: t ? t.title : qz.title, pick: t ? t.pick : 'all', count: t && t.count ? t.count : Math.min(10, pool.length || 1),
         draw: t && t.draw && t.draw.length ? t.draw.map((d) => ({ ...d })) : [{ category: cats[0] || '', difficulty: 'any', count: 1 }],
         reveal: t ? !!t.reveal : true, keepOrder: t ? !!t.keepOrder : true,
+        mode: t ? (t.review === 'panel' ? 'panel' : t.reveal ? 'after' : 'end') : 'after', panel: t ? [...(t.panel || [])] : [],
         timing: t ? t.timing : (qz.noQuestionTimer ? 'none' : 'quiz'), seconds: t && t.seconds ? t.seconds : 30,
         total: t ? t.totalMinutes || 0 : 0, opensAt: t ? t.opensAt : null, closesAt: t ? t.closesAt : null,
         groupIds: t ? t.groupIds || [] : [], open: t ? !!t.open : true,
@@ -2841,8 +2966,13 @@ let shuffleDraft = null;
         h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label },
           ...opts.map(([k, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(st[key] === k), class: st[key] === k ? 'on' : '', onclick: () => { st[key] = k; after(); } }, l))));
       const revealBox = h('div');
-      const paintReveal = () => revealBox.replaceChildren(seg('Show the right answer', 'reveal', [[true, 'After each question'], [false, 'At the end']], paintReveal),
-        h('p', { class: 'muted small', style: 'margin:4px 0 0' }, st.reveal ? 'After each answer the person sees whether it was right and the explanation, then presses Next. Good for learning.' : 'Nothing is shown until the end, like an exam. The report then shows every answer.'));
+      const paintReveal = () => QL.mount(revealBox, seg('Show the right answer', 'mode', [['after', 'After each question'], ['end', 'At the end'], ['panel', 'After panel review']], paintReveal),
+        h('p', { class: 'muted small', style: 'margin:4px 0 0' }, st.mode === 'after' ? 'After each answer: right or wrong and the explanation, then Next.'
+          : st.mode === 'end' ? 'Nothing is shown until the end, like an exam.' : 'The result is shown only after a reviewer on the panel has checked and released it.'),
+        st.mode === 'panel' ? h('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
+          h('button', { type: 'button', onclick: () => assignDialog({ what: 'the review panel', owner: null, current: st.panel, kind: 'review',
+            save: async (keys) => { st.panel = keys; }, done: () => { if (/reviewer/.test(msg.textContent)) msg.textContent = ''; paintReveal(); } }) }, `👥 Choose reviewers (${st.panel.length})`),
+          QL.info('Anyone who signs in with Microsoft can be a reviewer: pick people or groups. One reviewer is enough to release a result. Reviewers see every answer; they mark written answers (the system suggests the marks) and can add a comment. They get a Teams message when someone is waiting.')) : null);
       paintReveal();
       const pickBox = h('div', { class: 'stack', style: 'gap:8px' });
       const paintPick = () => {
@@ -2889,7 +3019,7 @@ let shuffleDraft = null;
       const openSw = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.open, onchange: (e) => { st.open = e.target.checked; } }), ' Open: people can take it');
       const saveBtn = h('button', { class: 'primary', onclick: async () => {
         msg.className = 'small'; msg.textContent = 'Saving…';
-        const body = { title: st.title.trim(), pick: st.pick, count: st.count, draw: st.draw, reveal: st.reveal, keepOrder: st.keepOrder, timing: st.timing, seconds: Number(st.seconds),
+        const body = { title: st.title.trim(), pick: st.pick, count: st.count, draw: st.draw, reveal: st.mode === 'after', review: st.mode === 'panel' ? 'panel' : '', panel: st.panel, keepOrder: st.keepOrder, timing: st.timing, seconds: Number(st.seconds),
           totalMinutes: st.total || 0, opensAt: st.opensAt, closesAt: st.closesAt, groupIds: st.groupIds };
         try {
           let r = t ? await api('POST', `/api/qbank/tests/${t.id}/update`, body) : await api('POST', '/api/qbank/tests', { ...body, quizId: qz.id, open: st.open });
@@ -4176,6 +4306,6 @@ let shuffleDraft = null;
     if (wantsRequest()) { if (token) showMyRequests('new'); else getHostReq().pubPage(); return; }
     // Names for account ids and emails (owners, hosts), so pages show "Priya R" and not "priya.r".
     if (token) { try { const n = await Promise.race([api('GET', '/api/people/names'), new Promise((r) => setTimeout(() => r(null), 2500))]); if (n) QL.names = n; } catch {} }
-    if (token && param('view') === 'status') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showStatus(); })(); else if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
+    if (token && param('view') === 'reviews') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showReviews(); })(); else if (token && param('view') === 'status') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showStatus(); })(); else if (token && param('view') === 'qbank') showQbank(); else if (token && param('view') === 'dashboard') (async () => { try { if (!me) me = await api('GET', '/api/auth/me'); } catch {} showDashboard(); })(); else if (token) showHome(); else showLogin();
   })();
 })();

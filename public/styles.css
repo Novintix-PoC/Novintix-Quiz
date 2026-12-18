@@ -522,6 +522,10 @@ summary.sect { font-weight: 700; font-size: 1rem; }
 .kp li { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); border-left-width: 4px; background: var(--surface); }
 .kp li.ok { border-left-color: var(--good); }
 .kp li.no { border-left-color: var(--bad); }
+.kp li.part { border-left-color: #f79009; }
+.kp li.part > b { color: #b54708; }
+.mk-in { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.mk-in input { width: 64px; text-align: center; padding: 4px 6px; }
 .kp li.ok > b { color: var(--good-text); }
 .kp li.no > b { color: var(--bad-text); }
 .kp q { display: block; margin-top: 4px; font-style: italic; color: var(--muted); }

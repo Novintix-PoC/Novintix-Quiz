@@ -35,12 +35,12 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
 
   function card(title, facts, link, linkText) {
     const body = [
-      { type: 'TextBlock', text: 'Quiz Live', size: 'Small', weight: 'Bolder', color: 'Accent', spacing: 'None' },
+      { type: 'TextBlock', text: 'Novintix Quiz Platform', size: 'Small', weight: 'Bolder', color: 'Accent', spacing: 'None' },
       { type: 'TextBlock', text: title, size: 'Medium', weight: 'Bolder', wrap: true, spacing: 'Small' },
       { type: 'FactSet', facts: facts.filter((f) => f && f[1]).map(([t, v]) => ({ title: t, value: String(v).slice(0, 300) })) },
     ];
     const content = { $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', body,
-      actions: link ? [{ type: 'Action.OpenUrl', title: linkText || 'Open Quiz Live', url: link }] : [] };
+      actions: link ? [{ type: 'Action.OpenUrl', title: linkText || 'Open Novintix Quiz Platform', url: link }] : [] };
     return { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content }] };
   }
 
@@ -83,7 +83,7 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     }
     if ((mm = path.match(/^\/api\/practice-quiz\/([\w-]+)\/retake-request$/))) {
       const email = String(b.email || '').toLowerCase();
-      return send('retake', `${b.name || email} asked to retake a Self Assessment`, [['Who', `${b.name || ''} (${email})`], ['Quiz', await practiceTitle(mm[1])]], '/host', 'Open Quiz Live');
+      return send('retake', `${b.name || email} asked to retake a Self Assessment`, [['Who', `${b.name || ''} (${email})`], ['Quiz', await practiceTitle(mm[1])]], '/host', 'Open Novintix Quiz Platform');
     }
     if ((mm = path.match(/^\/api\/qbank\/t\/([\w-]+)\/retake$/))) {
       if (out.status !== 'pending') return;
@@ -132,10 +132,23 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     const s = await get();
     if (!s.players || !people.length) return { skipped: true };
     const head = `${by} shared ${what === 'dashboard' ? 'a Dashboard' : 'a ' + what} with you`;
-    const c = card(head, [['Name', title], ['What you can do', { dashboard: 'View its rankings', quiz: 'Launch it and run its Quiz Battle', 'question bank': 'Run Knowledge Tests from it' }[what] || 'Open it']], site() ? site() + link : '', 'Open Quiz Live');
+    const c = card(head, [['Name', title], ['What you can do', { dashboard: 'View its rankings', quiz: 'Launch it and run its Quiz Battle', 'question bank': 'Run Knowledge Tests from it' }[what] || 'Open it']], site() ? site() + link : '', 'Open Novintix Quiz Platform');
     const list = people.slice(0, 1000);
     const res = await post(s.players, { ...c, recipients: list, card: c.attachments[0].content, title: head, link: site() ? site() + link : '' });
     await record('share', `${head}: ${title} (${list.length} ${list.length === 1 ? 'person' : 'people'})`, res);
+    return res;
+  }
+
+  // Panel review of Self Assessments: a personal message to each person (reviewers when someone is waiting; the person
+  // when their result is released), if the personal-messages workflow is set up.
+  async function personal({ people, title, facts = [], link = '', linkText = 'Open Novintix Quiz Platform', kind = 'review' }) {
+    const s = await get();
+    const list = [...new Set((people || []).map((x) => String(x || '').toLowerCase()).filter(Boolean))].slice(0, 1000);
+    if (!s.players || !list.length) return { skipped: true };
+    const url = site() && link ? site() + link : '';
+    const c = card(title, facts, url, linkText);
+    const res = await post(s.players, { ...c, recipients: list, card: c.attachments[0].content, title, link: url });
+    await record(kind, `${title} (${list.length} ${list.length === 1 ? 'person' : 'people'})`, res);
     return res;
   }
 
@@ -147,6 +160,7 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     announce,
     health,
     sharedWith,
+    personal,
     site,
     seen(origin) { if (origin && !local(origin) && /^https?:\/\//.test(origin)) learned = origin.replace(/\/+$/, ''); },
     async playersSet() { return !!(await get()).players; },
@@ -175,7 +189,7 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
     async test() {
       const s = await get();
       if (!s.url) return { error: 'Paste the Teams workflow address first, and save.' };
-      const res = await post(s.url, card('Test message: Teams alerts are working', [['Sent', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST']], site() ? site() + '/host' : '', 'Open Quiz Live'));
+      const res = await post(s.url, card('Test message: Teams alerts are working', [['Sent', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST']], site() ? site() + '/host' : '', 'Open Novintix Quiz Platform'));
       await record('test', 'Test message', res);
       return res.ok ? { ok: true } : { error: res.error };
     },

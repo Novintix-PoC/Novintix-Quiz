@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Quiz Host</title>
+  <title>Novintix Quiz Platform</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <style>
     .hdr { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -25,6 +25,11 @@
     .lib .qpin:focus-visible { outline: 2px solid var(--ring, var(--accent)); }
     .lib .qpin.on { color: #F5A302; }
     .libfilters[hidden] { display: none; }
+    .rv-st { font-weight: 700; } .rv-st.ok { color: var(--good-text, #067647); } .rv-st.no { color: var(--bad-text, #b42318); }
+    .rv-q { gap: 8px; }
+    .rv-sugg { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--surface-2, #eef3f6); }
+    .rv-sys { margin: 4px 0 0 26px; color: var(--muted, #5b6b78); } .rv-sys q { display: block; font-style: italic; }
+    .rv-unsure { color: #b54708; font-weight: 600; }
     /* Question editor: outline + one question */
     .ed-tabs { margin: 12px 0 0; align-self: flex-start; }
     .ed-wrap { display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 14px; }

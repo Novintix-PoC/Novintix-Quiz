@@ -289,6 +289,17 @@ export function createQbank(h) {
     tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
     return run;
   }
+  // A finished attempt waiting for the review panel: tell the panel once (h.onReviewWaiting, set by the hub).
+  function reviewWaiting(store, att) {
+    if (!att || !att.done || att.review !== 'pending' || att.panelTold || !h.onReviewWaiting) return;
+    locked(att.id, async () => {
+      const a = await store.get(ATT(att.id));
+      if (!a || a.panelTold) return;
+      a.panelTold = Date.now();
+      await store.put(ATT(a.id), a);
+      h.onReviewWaiting(a).catch((e) => console.error('[review]', e.message));
+    });
+  }
   const pendingMarks = (att) => att.answers.filter((a) => a && a.mark && a.mark.status === 'marking').length;
   // Save a finished mark on the attempt (and the score).
   async function saveMark(store, id, i, mark) {
@@ -314,6 +325,23 @@ export function createQbank(h) {
     marking.set(key, job);
     return job;
   }
+  // "Mark again": the system marks one written answer again (with today's rules). An answer a person has marked by hand
+  // keeps that person's marks; the new marking is kept beside it as the system's suggestion.
+  async function remark(env, store, id, i) {
+    const att = await store.get(ATT(id));
+    const q = att && att.questions[i], a = att && att.answers[i];
+    if (!q || q.type !== 'essay' || !a) return { error: 'That written answer was not found.' };
+    const mark = await markAnswer(env, store, q, a.answer);
+    if (mark.status !== 'marked') return { error: mark.error ? `The system could not mark it just now (${mark.error}).` : 'The system could not mark it just now.' };
+    return locked(id, async () => {
+      const now = await store.get(ATT(id));
+      const x = now.answers[i];
+      if (x.mark && x.mark.status === 'host') x.mark.system = { got: mark.got, max: mark.max, comment: mark.comment, points: mark.points };
+      else { x.mark = mark; x.points = share(mark); x.correct = mark.max > 0 && mark.got === mark.max; now.score = scoreOf(now); }
+      await store.put(ATT(id), now);
+      return { att: now };
+    });
+  }
   // After a restart, answers that were being marked are marked again.
   function resumeMarking(env, store, att) {
     att.answers.forEach((a, i) => { if (a && a.mark && a.mark.status === 'marking' && !marking.has(`${att.id}:${i}`)) startMarking(env, store, att, i); });
@@ -327,6 +355,7 @@ export function createQbank(h) {
   function view(att) {
     const total = att.questions.length;
     const now = Date.now();
+    if (att.done && att.review === 'pending') return { title: att.title, done: true, review: 'pending', total, answered: att.answers.filter((a) => a && a.answer !== null && a.answer !== undefined).length, timedOut: !!att.timedOut, now: Date.now() };
     if (att.done) return { title: att.title, done: true, score: att.score, marking: pendingMarks(att), total, answered: att.answers.filter((a) => a && a.answer !== null && a.answer !== undefined).length, timedOut: !!att.timedOut, now };
     return {
       title: att.title, done: false, index: att.index, total, seconds: secsFor(att, att.index),
@@ -395,6 +424,11 @@ export function createQbank(h) {
   // The feedback report: the same layout as the player's report for a live or practice quiz (Novintix Quiz header,
   // question-by-question table, the answer in green or red, the explanation for a wrong answer). Save as PDF from the browser.
   // Each question with the person's answer, the correct answer, right/wrong and the explanation.
+  // What the system suggested for a written answer (kept when a person re-marks it), for reviewers.
+  function sysSuggestion(mark) {
+    const s = mark.status === 'marked' ? mark : mark.system;
+    return s ? { got: s.got, max: s.max, comment: s.comment || '', points: (s.points || []).map((p) => ({ met: !!p.met, reason: p.reason || '', quote: p.quote || '', unsure: !!p.unsure })) } : null;
+  }
   function reportRows(att) {
     return att.questions.map((q, i) => {
       const ans = att.answers[i];
@@ -405,7 +439,7 @@ export function createQbank(h) {
       return { n: i + 1, text: q.text, status, category: q.category || '',
         yours: status === 'No answer' ? '' : answerText(q, ans).replace(/ -> /g, ' → '), correct: correctText(q).replace(/ -> /g, ' → '),
         points: ans ? (typeof ans.points === 'number' ? ans.points : ans.correct ? 1 : 0) : 0, why: q.rationale || '',
-        ...(essay ? { essay: { got: ans.mark.got, max: ans.mark.max, status: ans.mark.status, comment: ans.mark.comment || '', points: (ans.mark.points || []).map((m, k) => ({ text: (q.keyPoints[k] || {}).text || '', met: !!m.met, marks: m.marks, of: m.of, reason: m.reason || '', quote: m.quote || '' })) } } : {}) };
+        ...(essay ? { essay: { got: ans.mark.got, max: ans.mark.max, status: ans.mark.status, comment: ans.mark.comment || '', points: (ans.mark.points || []).map((m, k) => ({ text: (q.keyPoints[k] || {}).text || '', met: !!m.met, marks: m.marks, of: m.of, reason: m.reason || '', quote: m.quote || '', unsure: !!m.unsure })), suggested: sysSuggestion(ans.mark) } } : {}) };
     });
   }
   function reportPage(att) {
@@ -432,14 +466,14 @@ ${[...byKey.entries()].map(([k, r]) => `<tr style="border-top:1px solid #e1e7ec"
     // A written answer: each key point with ✓ / ✗, the person's words that earned it, and the reason.
     const essayRows = (e) => `<tr><td></td><td colspan="4" style="padding:2px 6px 12px;font-size:14px">
 <div style="border:1px solid #e1e7ec;border-radius:8px;padding:8px 10px;background:#fbfcfd">
-${e.points.map((m) => `<div style="margin:4px 0"><b style="color:${m.met ? '#16a34a' : '#b91c1c'}">${m.met ? '✓' : '✗'} ${esc(m.text)}</b> <span style="color:#6b7b86">(${m.marks} of ${m.of})</span><br><span style="color:#33424d">${esc(m.reason)}</span>${m.quote ? `<br><i style="color:#033c59">“${esc(m.quote)}”</i>` : ''}</div>`).join('')}
+${e.points.map((m) => `<div style="margin:4px 0"><b style="color:${m.met ? '#16a34a' : m.marks > 0 ? '#b54708' : '#b91c1c'}">${m.met ? '✓' : m.marks > 0 ? '◐' : '✗'} ${esc(m.text)}</b> <span style="color:#6b7b86">(${m.marks} of ${m.of})</span><br><span style="color:#33424d">${esc(m.reason)}</span>${m.quote ? `<br><i style="color:#033c59">“${esc(m.quote)}”</i>` : ''}</div>`).join('')}
 ${e.comment ? `<p style="margin:8px 0 0;color:#33424d"><b>Comment:</b> ${esc(e.comment)}</p>` : ''}
 ${e.status === 'failed' || e.status === 'off' ? '<p style="margin:8px 0 0;color:#b45309"><b>This answer is waiting for the host to mark it.</b></p>' : ''}
 </div></td></tr>`;
     const rows = reportRows(att);
     const p100 = total ? Math.round((right / total) * 100) : 0;
     const kind = att.source === 'self' || att.quizId ? 'Self Assessment' : att.source === 'course' ? (att.ldKind === 'module' ? 'Module quiz' : 'Final test') : 'Knowledge Test';
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(att.title)} · Your results</title><link rel="stylesheet" href="/report.css"></head><body style="margin:0;background:#F4F7F9">
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(att.title)} · Your results</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="stylesheet" href="/report.css"></head><body style="margin:0;background:#F4F7F9">
 <div class="rp"><div class="rp-tools tools"><span class="hint">Choose "Save as PDF" in the print window.</span><button onclick="window.print()">Save as PDF / Print</button></div>
 <div class="rp-sheet">
 <div class="rp-band"><div class="rp-top"><span class="rp-k">${esc(kind)} · Your results</span><img src="/brand/novintix-logo.png" alt="Novintix"></div>
@@ -448,12 +482,13 @@ ${e.status === 'failed' || e.status === 'off' ? '<p style="margin:8px 0 0;color:
 <div class="rp-hero"><div class="rp-ring" style="--p:${p100};--rp-c:${p100 >= 70 ? '#12B76A' : p100 >= 40 ? '#F5A302' : '#E5383B'}"><span>${p100}%</span></div>
 <div><span class="rp-tag">${esc(kind)}</span><b class="big">You scored ${right} out of ${total}.</b><div class="rp-meta">Hi ${esc(att.name)}, here is how you did, question by question.</div></div></div>
 ${att.source === 'self' || (att.quizId && !att.questions.some((q) => q.category || q.difficulty)) ? '' : breakdown('category', 'By category', 'Category') + '\n' + breakdown('difficulty', 'By difficulty', 'Difficulty')}
+${att.reviewComment ? `<div style="margin:14px 0;padding:12px 14px;border:1px solid #cfe0ea;border-radius:10px;background:#f6fafc"><b>From the review panel${att.reviewedByName ? ` (${esc(att.reviewedByName)})` : ''}:</b><p style="margin:6px 0 0;white-space:pre-line">${esc(att.reviewComment)}</p></div>` : ''}
 <h3 style="color:#033c59;margin:22px 0 8px">Question by question</h3>
 <table style="width:100%;border-collapse:collapse;font-size:14px">
 <tr style="background:#eef3f6;text-align:left"><th style="padding:6px">#</th><th style="padding:6px">Question</th><th style="padding:6px">Your answer</th><th style="padding:6px">Correct answer</th><th style="padding:6px;text-align:right">Points</th></tr>
 ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6px;vertical-align:top">${r.n}</td><td style="padding:6px;vertical-align:top">${esc(r.text)}</td><td style="padding:6px;vertical-align:top;white-space:pre-line;color:${r.status === 'Right' ? '#16a34a' : r.essay ? '#33424d' : '#b91c1c'}">${r.yours ? `<b>${esc(r.status)}:</b> ${esc(r.yours)}` : '<b>No answer</b>'}</td><td style="padding:6px;vertical-align:top;white-space:pre-line">${esc(r.correct)}</td><td style="padding:6px;vertical-align:top;text-align:right">${r.points}</td></tr>${r.essay ? essayRows(r.essay) : ''}${r.why ? `<tr><td></td><td colspan="4" style="padding:0 6px 10px;font-size:14px;white-space:pre-line;${r.status === 'Right' ? 'color:#33424d' : 'color:#b91c1c;font-weight:bold'}">${r.status === 'Right' ? '<b>Explanation:</b>' : 'Why:'} ${esc(r.why)}</td></tr>` : ''}`).join('')}
 </table>
-<p class="rp-foot">Novintix Quiz Live · results for ${esc(att.name)}.</p>
+<p class="rp-foot">Novintix Quiz Platform · results for ${esc(att.name)}.</p>
 </div></div></div></body></html>`;
   }
 
@@ -465,6 +500,10 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     const seconds = timing === 'none' ? 0 : clampInt(b.seconds, 5, 240, 30); // used for 'same'
     const reveal = b.reveal === undefined ? (existing ? !!existing.reveal : true) : !!b.reveal; // the right answer after each question
     const keepOrder = !!b.keepOrder;
+    // "After panel review": results wait until one of the reviewers (people or groups) approves them.
+    const review = b.review === 'panel' ? 'panel' : '';
+    const panel = [...new Set((Array.isArray(b.panel) ? b.panel : []).map((x) => str(x, 120).trim().toLowerCase()).filter(Boolean))].slice(0, 200);
+    if (review && !panel.length) return { error: 'Choose at least one reviewer for the panel.' };
     const totalMinutes = Number(b.totalMinutes) > 0 ? clampInt(b.totalMinutes, 1, 600, 20) : 0; // 0 = no total time
     const pick = b.pick === 'all' || b.pick === 'random' ? b.pick : 'mix';
     let draw = [], total = 0, count = 0;
@@ -491,7 +530,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if (closesAt && endChanged && closesAt <= Date.now()) return { error: 'The end time has already passed.' };
     const groupIds = [...new Set((Array.isArray(b.groupIds) ? b.groupIds : []).map((x) => str(x, 60)).filter(Boolean))].slice(0, 20);
     for (const gid of groupIds) if (!(await store.get('group:' + gid))) return { error: 'One of the chosen groups no longer exists. Pick again.' };
-    return { settings: { title, seconds, timing, reveal, keepOrder: pick === 'all' && keepOrder, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
+    return { settings: { title, seconds, timing, reveal: review ? false : reveal, review, panel: review ? panel : [], keepOrder: pick === 'all' && keepOrder, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
   }
 
   async function publicRoute({ store, request, url, p, m, body, domain, env }) {
@@ -563,6 +602,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       const att = {
         id: randHex(16), testId: t.id, owner: t.owner, title: t.title, name, email, ...(t.quizId ? { quizId: t.quizId } : {}),
         reveal: !!t.reveal, // the right answer after each question (the next timer starts on Next)
+        ...(t.review === 'panel' ? { review: 'pending' } : {}), // the result waits for the review panel
         seconds: timing === 'same' ? t.seconds : 30, untimed: timing === 'none',
         questions: picked.map((q) => prepare(timing === 'quiz' ? q : (({ time, ...rest }) => rest)(q))), answers: [], index: 0, score: 0, done: false,
         startedAt: now, clock: newClock(t.totalMinutes || 0, now),
@@ -612,6 +652,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       });
       if (!att) return json({ error: 'Attempt not found' }, 404);
       resumeMarking(env, store, att);
+      reviewWaiting(store, att);
       return json(view(att));
     }
     if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/answer$/)) && m === 'POST') {
@@ -671,6 +712,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       });
       if (!out) return json({ error: 'Attempt not found' }, 404);
       let { att, feedback } = out;
+      reviewWaiting(store, att);
       if (essayAt >= 0) {
         const q = att.questions[essayAt];
         const job = startMarking(env, store, att, essayAt);
@@ -732,6 +774,11 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       advance(att, Date.now());
       if (!att.done) return json({ error: 'Finish the test first, then open your report.' }, 409);
       await store.put(ATT(att.id), att);
+      if (att.review === 'pending') {
+        const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(att.title)} · Waiting for review</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/favicon.svg"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="stylesheet" href="/report.css"></head><body style="margin:0"><div class="rp"><div class="rp-sheet"><div class="rp-band"><div class="rp-top"><span class="rp-k">Self Assessment</span><img src="/brand/novintix-logo.png" alt="Novintix"></div><h1>${esc(att.title)}</h1></div><div class="rp-body"><p style="font-size:1.1rem"><b>Your answers are with the review panel.</b></p><p>Your result and report will be here once a reviewer has checked them. You will also find it in My results.</p></div></div></div></body></html>`,
+          { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+      }
       return new Response(reportPage(att), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     }
     return null;
@@ -1110,12 +1157,16 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       const a = att && att.answers[i];
       if (!q || q.type !== 'essay' || !a) return { error: 'That written answer was not found.' };
       const prev = a.mark || {};
+      // Each point gets marks out of its own fixed marks (in halves); true/false still means all or nothing.
       const points = q.keyPoints.map((k, n) => {
         const was = (prev.points || [])[n] || {};
-        const on = !!(Array.isArray(met) && met[n]);
-        return { met: on, quote: on ? was.quote || '' : '', reason: on === !!was.met ? was.reason || '' : on ? 'Given by the host.' : 'Not given by the host.', marks: on ? k.marks : 0, of: k.marks };
+        const v = Array.isArray(met) ? met[n] : 0;
+        const marks = typeof v === 'number' && Number.isFinite(v) ? Math.min(k.marks, Math.max(0, Math.round(v * 2) / 2)) : v ? k.marks : 0;
+        const on = marks > 0, same = marks === (Number(was.marks) || 0);
+        return { met: marks >= k.marks, quote: on ? was.quote || '' : '', reason: same ? was.reason || '' : marks >= k.marks ? 'Given by hand.' : on ? `${marks} of ${k.marks} marks, given by hand.` : 'Not given (marked by hand).', marks, of: k.marks };
       });
-      a.mark = { ...prev, status: 'host', points, got: points.reduce((t, x) => t + x.marks, 0), max: q.keyPoints.reduce((t, k) => t + k.marks, 0), by, at: Date.now(), claude: prev.status === 'marked' ? { got: prev.got } : prev.claude };
+      const changed = points.some((x, n) => x.marks !== (Number(((prev.points || [])[n] || {}).marks) || 0));
+      a.mark = { ...prev, status: 'host', points, comment: changed ? '' : prev.comment || '', got: points.reduce((t, x) => t + x.marks, 0), max: q.keyPoints.reduce((t, k) => t + k.marks, 0), by, at: Date.now(), claude: prev.status === 'marked' ? { got: prev.got } : prev.claude, system: prev.status === 'marked' ? { got: prev.got, max: prev.max, comment: prev.comment || '', points: prev.points || [] } : prev.system };
       a.points = share(a.mark);
       a.correct = a.mark.got === a.mark.max;
       att.score = scoreOf(att);
@@ -1173,5 +1224,5 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     return moved;
   }
 
-  return { publicRoute, hostRoute, newTestCode, startSelf, selfRecord, USED, ATT, QT, cleanQuestion, startCustom, reportRows, refresh, publicQuestion, hostMark, scoreOf, practiceToAssessments };
+  return { publicRoute, hostRoute, newTestCode, startSelf, selfRecord, USED, ATT, QT, TEST, locked, scoreOfAtt: (a) => scoreOf(a), cleanQuestion, startCustom, reportRows, refresh, publicQuestion, hostMark, remark, scoreOf, practiceToAssessments };
 }
