@@ -157,6 +157,7 @@ let shuffleDraft = null;
     const out = (label) => h('button', { class: 'menu-item', onclick: () => go(signOut) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, '⏻'), label);
     if (isLd()) return [
       h('div', { class: 'menu-sec' }, 'Learning and development'),
+      menuItem(current, 'quizzes', 'Quizzes', '📚', showHome),
       menuItem(current, 'qbank', 'Knowledge Tests', '🧮', () => showQbank()),
       menuItem(current, 'results', 'Results', '📊', showHistory),
       menuItem(current, 'groups', 'Groups', '👥', showGroups),
@@ -1441,11 +1442,11 @@ let shuffleDraft = null;
 
   // Practice: a quiz can be switched to practice. Anyone with the link can take it once per email.
   // The practice link is permanent: it uses a short code made once, so it does not change when practice is switched on and off.
-  function practiceControls(q) {
+  function practiceControls(q, after) {
     const link = `${location.origin}/play?code=${q.practiceSlug || q.id}`;
     const sw = h('label', { class: 'practice-switch', title: 'Let people check their own knowledge with this quiz' },
       h('input', { type: 'checkbox', role: 'switch', checked: !!q.practiceOn, 'aria-label': `Self assessment on for ${q.title}`,
-        onchange: (e) => togglePractice(q, e.target.checked, e.target) }),
+        onchange: (e) => togglePractice(q, e.target.checked, e.target, after) }),
       h('span', { class: 'track' }, h('i')),
       h('span', { class: 'lbl' }, q.practiceOn ? 'Self assessment on' : 'Self assessment off'));
     // Optional total time for the whole self assessment, in whole minutes. Empty = no total time.
@@ -1464,12 +1465,12 @@ let shuffleDraft = null;
     ];
   }
 
-  async function togglePractice(q, on, input) {
+  async function togglePractice(q, on, input, after) {
     if (input) input.disabled = true;
     try {
       await api('POST', `/api/quizzes/${q.id}/practice`, { on });
       QL.toast(on ? 'Self assessment is on. The link stays the same.' : 'Self assessment is off. Existing results are kept.');
-      showHome();
+      (after || showHome)();
     } catch (x) {
       if (x.message !== 'AUTH') QL.toast(x.message);
       if (input) { input.disabled = false; input.checked = !on; }
@@ -1493,13 +1494,26 @@ let shuffleDraft = null;
       h('div', { class: 'muted small' }, `${q.count} question${q.count === 1 ? '' : 's'} · ${runText(q)}`),
       h('div', { class: 'muted small' }, q.archived ? `archived ${dayText(q.archivedAt)}` : `edited ${dayText(q.updatedAt)}`),
       q.mine && q.assignedTo.length ? h('div', { class: 'muted small' }, `Shared with ${q.assignedTo.join(', ')}`) : null,
+      q.kt ? h('button', { type: 'button', class: 'linkish small kt-line', title: 'Open its Knowledge Test settings', onclick: () => openEditor(q.id, null, 'kt') }, `🧮 Knowledge Test · ${ktState(q.kt)}`) : null,
       q.archived
         ? h('div', { class: 'qcard-actions' }, q.mine || admin ? h('button', { class: 'primary', onclick: () => ctx.restore(q) }, '↩ Restore') : null)
+        : isLd() ? h('div', { class: 'qcard-actions' },
+          h('button', { class: 'primary', onclick: () => openEditor(q.id, null, 'kt') }, '🧮 Knowledge Test'),
+          h('button', { onclick: () => openEditor(q.id) }, 'Edit'))
         : h('div', { class: 'qcard-actions' },
           h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
           q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
           q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null),
-      q.archived ? null : h('div', { class: 'qcard-foot' }, ...practiceControls(q)))));
+      q.archived || isLd() ? null : h('div', { class: 'qcard-foot' }, ...practiceControls(q)))));
+  }
+  // A quiz's Knowledge Test in a few words: open, closed, or when it opens / closes.
+  function ktState(kt) {
+    const now = Date.now();
+    const d = (ms) => new Date(ms).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+    if (!kt.open) return 'not accepting attempts';
+    if (kt.opensAt && now < kt.opensAt) return `opens ${d(kt.opensAt)}`;
+    if (kt.closesAt && now > kt.closesAt) return `closed ${d(kt.closesAt)}`;
+    return kt.closesAt ? `open until ${d(kt.closesAt)}` : 'open';
   }
   function pinBtn(q, ctx) {
     return h('button', { type: 'button', class: `qpin${q.pinned ? ' on' : ''}`, 'aria-pressed': String(!!q.pinned), title: q.pinned ? 'Unpin' : 'Pin to the top of your list', 'aria-label': q.pinned ? `Unpin ${q.title}` : `Pin ${q.title}`, onclick: () => ctx.pin(q) }, q.pinned ? '★' : '☆');
@@ -1514,8 +1528,10 @@ let shuffleDraft = null;
         q.folder ? `📁 ${q.folder} · ` : '',
         `${q.count} question${q.count === 1 ? '' : 's'} · ${runText(q)} · ${q.archived ? `archived ${dayText(q.archivedAt)}` : `edited ${dayText(q.updatedAt)}`}`,
         admin || !q.mine ? ` · owner: ${q.owner ? QL.nameOf(q.owner) : 'admin'}` : '',
-        q.mine && q.assignedTo.length ? ` · shared with ${q.assignedTo.join(', ')}` : '')),
-      ...(q.archived ? [q.mine || admin ? h('button', { class: 'primary', onclick: () => ctx.restore(q) }, '↩ Restore') : null] : [
+        q.mine && q.assignedTo.length ? ` · shared with ${q.assignedTo.join(', ')}` : '',
+        q.kt ? ` · 🧮 test ${ktState(q.kt)}` : '')),
+      ...(q.archived ? [q.mine || admin ? h('button', { class: 'primary', onclick: () => ctx.restore(q) }, '↩ Restore') : null]
+        : isLd() ? [h('button', { onclick: () => openEditor(q.id) }, 'Edit'), h('button', { class: 'primary', onclick: () => openEditor(q.id, null, 'kt') }, '🧮 Knowledge Test')] : [
         q.mine || admin ? h('button', { onclick: () => openEditor(q.id) }, 'Edit') : null,
         q.mine || admin ? h('button', { onclick: () => showShare(q) }, `🤝 Share${(q.assignedTo || []).length ? ` (${q.assignedTo.length})` : ''}`) : null,
         h('button', { class: 'primary', onclick: (e) => launch(q.id, e.currentTarget) }, '▶ Host battle'),
@@ -1824,21 +1840,48 @@ let shuffleDraft = null;
       const box = h('div', { class: 'st-chart-wrap' }); box.innerHTML = svg;
       return h('div', { class: 'stack', style: 'gap:6px' }, box, h('p', { class: 'small', style: 'margin:0' }, h('span', { class: 'st-key l1' }), ' Database  ', h('span', { class: 'st-key l2' }), ' Pictures and music'));
     };
-    // Written answers in Self Assessments, marked by Claude.
+    // Written answers in Self Assessments, marked by Claude. The key comes from Azure's settings, or is pasted here.
     const markingCard = () => {
       const mk = r.marking;
       if (!mk) return null;
       const usd = (n) => (n < 0.01 && n > 0 ? 'under $0.01' : `$${n.toFixed(2)}`);
       const line = (label, u) => h('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, h('b', { style: 'min-width:110px' }, label),
         h('span', null, `${u.answers} marked`), u.failed ? h('span', { class: 'st-pill warn' }, `${u.failed} failed`) : null,
-        h('span', { class: 'muted' }, `about ${usd(u.usd)}`));
+        h('span', { class: 'muted' }, u.usd > 0 && u.usd < 0.01 ? 'under $0.01' : `about ${usd(u.usd)}`));
+      const keyIn = h('input', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: 'sk-ant-…', 'aria-label': 'Claude API key', style: 'min-width:280px;flex:1' });
+      const modelSel = h('select', { 'aria-label': 'Claude model', style: 'width:auto' },
+        ...[['claude-haiku-4-5', 'Claude Haiku 4.5 (fast, low cost)'], ['claude-sonnet-4-5', 'Claude Sonnet 4.5 (more careful, about 3× the cost)']]
+          .map(([v, l]) => h('option', { value: v, selected: (mk.stored ? mk.stored.model : mk.model) === v }, l)));
+      const err = h('p', { class: 'small err', role: 'alert', style: 'margin:0' });
+      const saveKey = h('button', { class: 'primary', onclick: async (e) => {
+        err.textContent = '';
+        if (!keyIn.value.trim()) { err.textContent = 'Paste the key first.'; return; }
+        e.currentTarget.disabled = true; e.currentTarget.textContent = 'Checking with Anthropic…';
+        try { const x = await api('POST', '/api/admin/marking/key', { key: keyIn.value.trim(), model: modelSel.value }); keyIn.value = ''; QL.toast(`Claude is connected (key ending ${x.last4}).`); showStatus(); }
+        catch (x) { err.textContent = x.message === 'AUTH' ? '' : x.message; e.currentTarget.disabled = false; e.currentTarget.textContent = 'Save and check'; }
+      } }, 'Save and check');
+      const form = (title) => h('div', { class: 'stack', style: 'gap:8px' },
+        h('b', null, title),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'From platform.claude.com → API keys. It is checked with Anthropic, then kept in the app’s database scrambled with the app’s own secret. It is never shown again here: only its last 4 characters.'),
+        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, keyIn, modelSel, saveKey), err);
+      const removeBtn = h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Remove the key? Marking stops.', async () => {
+        try { await api('DELETE', '/api/admin/marking/key'); QL.toast('Key removed. Written answers now wait for you to mark them.'); showStatus(); } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
+      }) }, 'Remove key');
+      const replaceBox = h('div', { hidden: true }, form('Replace the key'));
+      const status = mk.source === 'azure' ? `Connected · ${mk.model} · key in the Azure settings`
+        : mk.source === 'app' ? `Connected · ${mk.model} · key ending …${mk.last4}` : 'Not connected';
       return h('div', { class: 'card stack' },
         h('div', { class: 'row', style: 'gap:10px;align-items:center' }, h('h3', { style: 'margin:0' }, '✍ Written-answer marking'), h('span', { class: 'spacer' }),
-          h('span', { class: `st-pill ${mk.on ? 'good' : 'warn'}` }, mk.on ? `Connected · ${mk.model}` : 'Not connected')),
-        mk.on
-          ? h('div', { class: 'stack', style: 'gap:6px' }, line('Today', mk.today), line('Last 30 days', mk.month),
-            h('p', { class: 'muted small', style: 'margin:0' }, 'Written answers in Self Assessments are marked by Claude against their key points. The cost is an estimate from the words sent and received; your Claude Console shows the exact bill.'))
-          : h('p', { class: 'muted small', style: 'margin:0' }, 'Written answers are kept, and wait for you to mark them in Results. To have Claude mark them, add ANTHROPIC_API_KEY to the app\'s settings in Azure (Environment variables), then restart the app.'));
+          h('span', { class: `st-pill ${mk.on ? 'good' : 'warn'}` }, status)),
+        mk.on ? h('div', { class: 'stack', style: 'gap:6px' }, line('Today', mk.today), line('Last 30 days', mk.month),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'Written answers in Self Assessments are marked by Claude against their key points. The cost is an estimate from the words sent and received; your Claude Console shows the exact bill.')) : null,
+        mk.broken ? h('p', { class: 'small err', style: 'margin:0' }, 'The saved key can no longer be read (the app’s secret was changed). Paste it again below.') : null,
+        mk.source === 'app' ? h('div', { class: 'stack', style: 'gap:8px' },
+          h('p', { class: 'muted small', style: 'margin:0' }, `Saved ${mk.stored && mk.stored.savedAt ? QL.fmtIST(mk.stored.savedAt) : ''} on this page.`),
+          h('div', { class: 'row', style: 'gap:8px' }, h('button', { onclick: () => { replaceBox.hidden = !replaceBox.hidden; } }, 'Replace key'), removeBtn), replaceBox) : null,
+        mk.source === 'azure' ? (mk.stored ? h('p', { class: 'muted small', style: 'margin:0' }, `A key pasted here (ending …${mk.stored.last4}) is not used while the Azure setting is there.`) : null)
+          : !mk.on ? form('Connect Claude') : null,
+        !mk.on ? h('p', { class: 'muted small', style: 'margin:0' }, 'Until then, written answers are kept and wait for you to mark them in Results.') : null);
     };
     // Each Quiz Battle's highest load (read every 5 seconds while it runs; 90 days kept).
     const gamesCard = () => {
@@ -2201,6 +2244,14 @@ let shuffleDraft = null;
   }
 
   // ------------------------------------------------ editor
+  // The editor shows an outline of the questions and one question at a time (edSel: its id). On a phone the outline
+  // and the question are two screens (edView). edTab: the quiz's Questions or Settings tab.
+  let edSel = null, edSelIdx = 0, edView = 'list', edFind = '', edTab = 'questions';
+  let edGo = () => {};
+  document.addEventListener('keydown', (e) => {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !document.querySelector('.ed-wrap')) return;
+    e.preventDefault(); edGo(e.key === 'ArrowDown' ? 1 : -1);
+  });
   let editing = null;
   let editorErrors = [];
   const blankQuiz = () => ({ title: '', speedScoring: true, streakBonus: true, readSeconds: 5, questions: [] });
@@ -2372,10 +2423,14 @@ let shuffleDraft = null;
     return j.url;
   }
 
-  async function openEditor(id, errors) {
+  async function openEditor(id, errors, tab) {
     editorErrors = errors || [];
     editorTarget = 'live';
     shuffleDraft = null;
+    edSel = null; edSelIdx = 0; edView = 'list'; edFind = ''; edTab = tab || 'questions';
+    // problems from launching: open the first question that has one
+    const firstBad = (errors || []).map((e) => /^Question (\d+):/.exec(e)).find(Boolean);
+    if (firstBad) { edSelIdx = Number(firstBad[1]) - 1; edView = 'question'; }
     if (id) {
       try { editing = await api('GET', `/api/quizzes/${id}`); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
     } else {
@@ -2459,7 +2514,7 @@ let shuffleDraft = null;
           h('button', { class: 'primary', disabled: !liveQuizzes.length, onclick: () => moveToLive(q, pick.value) }, 'Move'),
           h('button', { onclick: () => { moveLiveFor = null; renderEditor(); } }, 'Cancel')));
     };
-    const cards = qz.questions.map((q, i) => {
+    const cardFor = (q, i) => {
       if (!q.options || !q.options.length) q.options = ['', '', '', ''];
       if (!Array.isArray(q.accepted)) q.accepted = [];
       if (!Array.isArray(q.pairs)) q.pairs = [{ left: '', right: '' }, { left: '', right: '' }];
@@ -2545,10 +2600,8 @@ let shuffleDraft = null;
       }
       return h('div', { class: 'card qcard stack' },
         h('div', { class: 'qhead' },
-          moveControls(q, i),
-          shuffleDraft
-            ? h('input', { type: 'number', class: 'qnum-input', min: 1, max: qz.questions.length, step: 1, inputmode: 'numeric', 'aria-label': `New number for question ${i + 1}`, value: shuffleDraft.nums[q.id] ?? '', oninput: (e) => { shuffleDraft.nums[q.id] = e.target.value; } })
-            : h('span', { class: 'qnum' }, `${i + 1}`),
+          // (moving: drag in the outline, or ↑ ↓ here)
+          h('span', { class: 'qnum' }, `${i + 1}`),
           h('span', { class: 'spacer' }),
           ...(isBank && !isCourse ? [h('button', { class: 'move-live-btn', title: 'Move this question to one of your quizzes', onclick: () => openMoveLive(q) }, '→ Quiz')] : []),
           h('button', { class: 'icon-btn', title: 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
@@ -2579,27 +2632,111 @@ let shuffleDraft = null;
           q.type === 'essay' ? null : field('Points', sel(q.points, withCurrentPairs([[0, 'No points'], [500, 'Half (500)'], [1000, 'Standard (1000)'], [2000, 'Double (2000)']], q.points), (v) => { q.points = Number(v); })),
           ])),
         field('Question', h('textarea', { rows: 2, maxlength: 500, value: q.text, placeholder: 'Type your question', oninput: (e) => { q.text = e.target.value; } })),
+        isBank || q.type === 'essay' ? null : h('div', { class: 'row ed-labels' },
+          h('span', { class: 'muted small' }, 'Knowledge Test labels (optional):'),
+          h('input', { type: 'text', list: 'qcat-list', maxlength: 40, value: q.category || '', placeholder: 'Category, e.g. Safety', 'aria-label': 'Category', style: 'max-width:220px',
+            oninput: (e) => { q.category = e.target.value; } }),
+          h('select', { 'aria-label': 'Difficulty', style: 'width:auto', onchange: (e) => { q.difficulty = e.target.value || undefined; } },
+            ...[['', 'Difficulty: none'], ['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']].map(([v, l]) => h('option', { value: v, selected: (q.difficulty || '') === v }, l)))),
         field(q.type === 'pic' ? 'Picture (required: players tap the right spot on it)' : 'Picture (optional)', pictureUi(q)),
         q.type === 'essay'
           ? field('Explanation: what a good answer says (required). Claude makes the key points from it; the person sees it after answering.', h('textarea', { rows: 6, maxlength: 2000, value: q.rationale || '', placeholder: 'e.g. Stop the machine at once and keep people away. Report it to the supervisor. Do not restart until the guard is fixed and checked.', oninput: (e) => { q.rationale = e.target.value; } }))
           : field('Explanation (optional, shown to every player after they answer; press Enter for a new line)', h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
         answerUi,
         isBank && !isCourse && moveLiveFor === q.id ? movePanel(q) : null);
-    });
+    };
+
+    // ---- outline (left) + one question (right)
+    for (const q of qz.questions) if (!q.id) q.id = blankQ().id;
+    const nQ = qz.questions.length;
+    let si = qz.questions.findIndex((q) => q.id === edSel);
+    if (si < 0) si = Math.max(0, Math.min(edSelIdx, nQ - 1));
+    edSel = nQ ? qz.questions[si].id : null; edSelIdx = si;
+    const pick = (i, view = 'question') => { if (i < 0 || i >= qz.questions.length) return; edSel = qz.questions[i].id; edSelIdx = i; edView = view; renderEditor(); const m = document.querySelector('.ed-main'); if (m && m.getBoundingClientRect().top < 0) m.scrollIntoView({ block: 'start' }); };
+    edGo = (d) => pick(edSelIdx + d);
+    const addQ = (type) => {
+      const q = blankQ(type);
+      if (type === 'tf') q.correct = true;
+      if (type === 'essay') { q.keyPoints = []; q.kpSource = 'claude'; }
+      qz.questions.splice(nQ ? si + 1 : 0, 0, q);
+      edSel = q.id; edView = 'question'; renderEditor();
+    };
+    const TYPES_ADD = [['mcq', '🔘 Multiple choice'], ['tf', '✔ True / False'], ['text', '⌨ Type the answer'], ['match', '🔗 Match the answers'], ['pic', '🖼 Click the picture'], ...(isBank ? [] : [['essay', '✍ Written answer (Self Assessment)']])];
+    const QICON = { mcq: '🔘', tf: '✔', text: '⌨', match: '🔗', pic: '🖼', essay: '✍' };
+    const serverIssue = new Map(); // question number -> the server's message
+    for (const e of editorErrors) { const m = /^Question (\d+):\s*(.*)$/.exec(e); if (m) serverIssue.set(Number(m[1]), m[2]); }
+    const problemOf = (q, i) => {
+      const t = (x) => String(x || '').trim();
+      if (!t(q.text)) return 'No question text yet';
+      if (q.type === 'mcq') { if ((q.options || []).filter(t).length < 2) return 'Needs 2 options'; if (!(q.correct || []).length) return 'Mark the correct option'; }
+      if (q.type === 'text' && !q.open && !(q.accepted || []).some(t)) return 'Add an accepted answer';
+      if (q.type === 'match' && (q.pairs || []).filter((p) => (t(p.left) || p.leftImage) && (t(p.right) || p.rightImage)).length < 2) return 'Needs 2 complete pairs';
+      if (q.type === 'pic') { if (!q.image) return 'Add a picture'; if (!q.target) return 'Draw the box on the picture'; }
+      if (q.type === 'essay' && !t(q.rationale) && !(q.keyPoints || []).length) return 'Write the explanation';
+      return serverIssue.get(i + 1) || '';
+    };
+    const listEl = h('div', { class: 'ed-list', role: 'listbox', 'aria-label': 'Questions' });
+    let dragFrom = null;
+    const paintList = () => {
+      const f = edFind.trim().toLowerCase();
+      const items = qz.questions.map((q, i) => ({ q, i })).filter(({ q }) => !f || String(q.text || '').toLowerCase().includes(f) || (q.options || []).some((o) => String(o).toLowerCase().includes(f)));
+      listEl.replaceChildren(...(items.length ? items.map(({ q, i }) => {
+        const issue = problemOf(q, i);
+        const num = shuffleDraft
+          ? h('input', { type: 'number', class: 'ed-num-in', min: 1, max: nQ, step: 1, inputmode: 'numeric', 'aria-label': `New number for question ${i + 1}`, value: shuffleDraft.nums[q.id] ?? '', onclick: (e) => e.stopPropagation(), oninput: (e) => { shuffleDraft.nums[q.id] = e.target.value; } })
+          : h('span', { class: 'ed-num' }, String(i + 1));
+        return h('div', { class: `ed-item${i === si ? ' on' : ''}${issue ? ' bad' : ''}`, role: 'option', tabindex: i === si ? 0 : -1, 'aria-selected': String(i === si), draggable: shuffleDraft ? 'false' : 'true', title: issue || q.text || '',
+          onclick: () => pick(i),
+          onkeydown: (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const k = i + (e.key === 'ArrowDown' ? 1 : -1); if (k >= 0 && k < nQ) { edSel = qz.questions[k].id; edSelIdx = k; renderEditor(); const el = document.querySelector('.ed-item.on'); if (el) el.focus(); } }
+            if (e.key === 'Enter') pick(i);
+          },
+          ondragstart: (e) => { dragFrom = i; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(i)); } catch { /* some browsers */ } },
+          ondragover: (e) => { if (dragFrom === null) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.classList.toggle('drop-above', e.clientY < r.top + r.height / 2); e.currentTarget.classList.toggle('drop-below', e.clientY >= r.top + r.height / 2); },
+          ondragleave: (e) => e.currentTarget.classList.remove('drop-above', 'drop-below'),
+          ondrop: (e) => { e.preventDefault(); if (dragFrom === null) return; const r = e.currentTarget.getBoundingClientRect(); const slot = e.clientY < r.top + r.height / 2 ? i : i + 1; const from = dragFrom; dragFrom = null; edSel = qz.questions[from].id; moveTo(from, slot); },
+          ondragend: () => { dragFrom = null; },
+        }, num, h('span', { class: 'ed-ic', 'aria-hidden': 'true' }, QICON[q.type] || '•'),
+          h('span', { class: 'ed-t' }, String(q.text || '').trim() || h('i', { class: 'muted' }, 'Untitled question')),
+          issue ? h('span', { class: 'ed-warn', title: issue, 'aria-label': issue }, '⚠') : null);
+      }) : [h('p', { class: 'muted small', style: 'margin:6px' }, nQ ? 'No question matches.' : 'No questions yet.')]));
+    };
+    paintList();
+    const problems = qz.questions.map((q, i) => problemOf(q, i)).filter(Boolean).length;
+    const addSel = h('select', { class: 'ed-add', 'aria-label': 'Add a question', onchange: (e) => { const v = e.target.value; e.target.value = ''; if (v) addQ(v); } },
+      h('option', { value: '' }, '＋ Add a question…'), ...TYPES_ADD.map(([v, l]) => h('option', { value: v }, l)));
+    const outline = h('aside', { class: 'ed-outline' },
+      h('input', { type: 'search', class: 'ed-find', value: edFind, placeholder: 'Search questions', 'aria-label': 'Search questions', oninput: (e) => { edFind = e.target.value; paintList(); } }),
+      h('div', { class: 'muted small ed-sum' }, `${nQ} question${nQ === 1 ? '' : 's'}${problems ? ` · ⚠ ${problems} to fix` : ''}`),
+      listEl,
+      shuffleDraft
+        ? h('div', { class: 'stack', style: 'gap:6px' }, h('span', { class: 'muted small' }, 'Type the new number on each question, then Apply.'),
+          shuffleDraft.error ? h('p', { class: 'err small', role: 'alert', style: 'margin:0' }, shuffleDraft.error) : null,
+          h('div', { class: 'row', style: 'gap:6px' }, h('button', { type: 'button', onclick: cancelShuffle }, 'Cancel'), h('button', { type: 'button', class: 'primary', onclick: applyShuffle }, 'Apply order')))
+        : h('div', { class: 'stack', style: 'gap:6px' }, addSel,
+          nQ > 1 ? h('button', { type: 'button', class: 'ghost small', onclick: startShuffle, title: 'Number every question for its new place' }, '⇅ Reorder by number') : null,
+          h('span', { class: 'muted small' }, 'Drag a question to move it. Alt + ↑ / ↓ goes to the previous or next question.')));
+    const cur = nQ ? qz.questions[si] : null;
+    const main = h('section', { class: 'ed-main', 'aria-label': 'Selected question' },
+      cur ? h('div', { class: 'ed-bar' },
+        h('button', { type: 'button', class: 'ghost small ed-back', onclick: () => { edView = 'list'; renderEditor(); } }, '← All questions'),
+        h('b', null, `Question ${si + 1} of ${nQ}`), h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'small', disabled: si === 0, onclick: () => pick(si - 1) }, '‹ Previous'),
+        h('button', { type: 'button', class: 'small', disabled: si === nQ - 1, onclick: () => pick(si + 1) }, 'Next ›')) : null,
+      cur ? cardFor(cur, si) : h('div', { class: 'card stack' }, h('b', null, 'No questions yet'), h('p', { class: 'muted', style: 'margin:0' }, 'Add your first question from "＋ Add a question…".')),
+      cur && si === nQ - 1 ? h('div', { class: 'row', style: 'gap:8px;justify-content:flex-end' }, h('span', { class: 'muted small' }, 'Last question.'), addSel.cloneNode(true)) : null);
+    // the copy of the add list at the end works like the first one
+    const addCopy = main.querySelector('select.ed-add');
+    if (addCopy) addCopy.onchange = (e) => { const v = e.target.value; e.target.value = ''; if (v) addQ(v); };
+    const edWrap = h('div', { class: `ed-wrap view-${edView}` }, outline, main);
 
     const shared = [
-      editorErrors.length ? h('ul', { class: 'errlist', style: 'margin-top:14px' }, editorErrors.map((e) => h('li', null, e))) : null,
-      shuffleDraft ? shuffleBar() : h('div', { class: 'row' }, h('button', { type: 'button', onclick: startShuffle }, '⇅ Shuffle order')),
-      h('div', { class: 'qlist', style: 'margin-top:14px' }, cards),
-      h('div', { class: 'addbar' },
-        h('button', { onclick: () => QXlsx.downloadTemplate(isBank ? 'bank' : 'live') }, '⬇ Excel template'),
-        h('button', { onclick: () => { sheetKind = isCourse ? 'course' : isBank ? 'bank' : 'live'; sheetInput.click(); } }, '⬆ Upload Excel'),
-        h('button', { onclick: () => { qz.questions.push(blankQ('mcq')); renderEditor(); scrollBottom(); } }, '+ Multiple choice'),
-        h('button', { onclick: () => { const q = blankQ('tf'); q.correct = true; qz.questions.push(q); renderEditor(); scrollBottom(); } }, '+ True / False'),
-        h('button', { onclick: () => { qz.questions.push(blankQ('text')); renderEditor(); scrollBottom(); } }, '+ Type answer'),
-        h('button', { onclick: () => { qz.questions.push(blankQ('match')); renderEditor(); scrollBottom(); } }, '+ Match the answers'),
-        h('button', { onclick: () => { qz.questions.push(blankQ('pic')); renderEditor(); scrollBottom(); } }, '+ Click the picture'),
-        isBank ? null : h('button', { title: 'Self Assessment only: Claude marks it against key points made from your explanation', onclick: () => { const q = blankQ('essay'); q.keyPoints = []; q.kpSource = 'claude'; qz.questions.push(q); renderEditor(); scrollBottom(); } }, '+ Written answer')),
+      editorErrors.length ? h('ul', { class: 'errlist', style: 'margin-top:14px' }, editorErrors.map((e) => {
+        const m = /^Question (\d+):/.exec(e);
+        return h('li', null, m ? h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); pick(Number(m[1]) - 1); } }, e) : e);
+      })) : null,
+      edWrap,
+      isBank ? null : h('datalist', { id: 'qcat-list' }, ...[...new Set(qz.questions.map((x) => String(x.category || '').trim()).filter(Boolean))].sort().map((c) => h('option', { value: c }))),
     ];
     if (isCourse) {
       const host = document.getElementById('course-qeditor');
@@ -2618,16 +2755,22 @@ let shuffleDraft = null;
       const host = document.getElementById('bank-editor');
       if (!host) return;
       host.replaceChildren(...shared.filter((x) => x != null), h('div', { class: 'sticky row' },
-        h('button', { class: 'ghost', 'data-back': '1', onclick: () => { const b = document.getElementById('edit-back'); if (b) b.click(); } }, '← Back'), ...jumpButtons(),
+        h('button', { class: 'ghost', 'data-back': '1', onclick: () => { const b = document.getElementById('edit-back'); if (b) b.click(); } }, '← Back'),
         h('span', { class: 'muted small' }, `${qz.questions.length} question${qz.questions.length === 1 ? '' : 's'}${bankDirty() ? ' · unsaved changes' : ''}`),
         h('span', { class: 'spacer' }),
         h('button', { class: 'primary', onclick: saveBankQuestions }, 'Save bank')));
       return;
     }
     mount(app,
-      subHead({ back: showHome, title: qz.id ? 'Edit quiz' : 'New quiz', actions: [h('button', { onclick: () => QXlsx.downloadTemplate('live') }, '⬇ Excel template'), h('button', { onclick: () => { sheetKind = 'live'; sheetInput.click(); } }, '⬆ Upload Excel'), h('button', { onclick: copyQuizToBank }, '⧉ Copy to question bank'), h('button', { onclick: exportQuiz }, '⬇ Export'), qz.id ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Delete quiz?', async () => { await api('DELETE', `/api/quizzes/${qz.id}`); showHome(); }) }, 'Delete') : null] }),
-      h('div', { class: 'card stack editor-top' },
-        field('Quiz title', h('input', { type: 'text', maxlength: 120, value: qz.title, placeholder: 'e.g. Friday team trivia', oninput: (e) => { qz.title = e.target.value; } })),
+      subHead({ back: showHome, title: qz.id ? 'Edit quiz' : 'New quiz', actions: [h('button', { onclick: () => QXlsx.downloadTemplate('live') }, '⬇ Excel template'), h('button', { onclick: () => { sheetKind = 'live'; sheetInput.click(); } }, '⬆ Upload Excel'), h('button', { onclick: exportQuiz }, '⬇ Export'), qz.id ? h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Delete quiz?', async () => { await api('DELETE', `/api/quizzes/${qz.id}`); showHome(); }) }, 'Delete') : null] }),
+      h('div', { class: 'card stack ed-title' },
+        field('Quiz title', h('input', { type: 'text', maxlength: 120, value: qz.title, placeholder: 'e.g. Friday team trivia', oninput: (e) => { qz.title = e.target.value; } }))),
+      h('div', { class: 'seg ed-tabs', role: 'tablist', 'aria-label': 'Quiz editor' },
+        ...(isLd() ? [['questions', `Questions (${nQ})${problems ? ' ⚠' : ''}`], ['kt', '🧮 Knowledge Test']]
+          : [['questions', `Questions (${nQ})${problems ? ' ⚠' : ''}`], ['settings', 'Settings'], ['self', `Self Assessment${qz.practiceOn ? ' · on' : ''}`], ['kt', '🧮 Knowledge Test']]).map(([k, l]) =>
+          h('button', { role: 'tab', 'aria-selected': String(edTab === k), class: edTab === k ? 'on' : '', onclick: () => { edTab = k; renderEditor(); } }, l))),
+      edTab !== 'settings' ? null : h('div', { class: 'card stack editor-top' },
+        h('p', { class: 'muted small', style: 'margin:0' }, 'How the quiz runs: timing for Quiz Battles and Self Assessment, and Quiz Battle scoring.'),
         (() => {
           // Total game time (optional, whole minutes). While it is set the game has no reading time.
           const readSel = sel(qz.readSeconds ?? 5, [[0, 'No reading time'], [3, '3 seconds'], [5, '5 seconds'], [10, '10 seconds'], [15, '15 seconds'], [20, '20 seconds'], [30, '30 seconds']], (v) => { qz.readSeconds = Number(v); });
@@ -2659,14 +2802,119 @@ let shuffleDraft = null;
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.speedScoring !== false, disabled: !!qz.noQuestionTimer, onchange: (e) => { qz.speedScoring = e.target.checked; } }), qz.noQuestionTimer ? 'Speed scoring: off while there is no timer per question (every correct answer gets full points)' : 'Speed scoring: faster correct answers earn more points (down to half)'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.streakBonus !== false, onchange: (e) => { qz.streakBonus = e.target.checked; } }), 'Streak bonus: +100 per answer in a row, up to +500')),
 
-      ...shared,
+      edTab === 'self' ? selfPanel(qz) : null,
+      edTab === 'kt' ? ktPanel(qz) : null,
+      ...(edTab === 'questions' ? shared : []),
       h('div', { class: 'sticky row' },
-        h('button', { class: 'ghost', 'data-back': '1', onclick: showHome }, '← Back'), ...jumpButtons(),
+        h('button', { class: 'ghost', 'data-back': '1', onclick: showHome }, '← Back'),
         h('span', { class: 'muted small' }, `${qz.questions.length} questions`),
         h('span', { class: 'spacer' }),
         h('button', { onclick: () => save(false) }, 'Save'),
-        h('button', { class: 'primary', onclick: () => save(true) }, 'Save & launch ▶')));
+        isLd() ? null : h('button', { class: 'primary', onclick: () => save(true) }, 'Save & launch ▶')));
   }
+  // ---- the quiz's Self Assessment tab
+  function selfPanel(qz) {
+    if (!qz.id) return h('div', { class: 'card stack' }, h('b', null, 'Save the quiz first'), h('p', { class: 'muted', style: 'margin:0' }, 'Self Assessment can be switched on once the quiz is saved.'));
+    const after = async () => {
+      try { const fresh = await api('GET', `/api/quizzes/${qz.id}`); Object.assign(editing, { practiceOn: fresh.practiceOn, practiceSlug: fresh.practiceSlug, practiceTotalMinutes: fresh.practiceTotalMinutes }); } catch { /* shown on the next open */ }
+      renderEditor();
+    };
+    return h('div', { class: 'card stack' },
+      h('h3', { class: 'card-h', style: 'margin:0' }, 'Self Assessment'),
+      h('p', { class: 'muted small', style: 'margin:0' }, 'Anyone with the link takes the whole quiz on their own, sees the right answer after each question, and gets their report. Each email takes it once; you can allow retakes. Written answers are marked by Claude.'),
+      h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:center' }, ...practiceControls(qz, after).filter(Boolean)),
+      qz.practiceOn ? h('p', { class: 'muted small', style: 'margin:0' }, `Code ${qz.practiceSlug || qz.id}. Results are in Results → Self Assessment.`) : null);
+  }
+
+  // ---- the quiz's Knowledge Test tab: one test per quiz, with its own link and code.
+  function ktPanel(qz) {
+    const box = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+    if (!qz.id) { box.replaceChildren(h('div', { class: 'card stack' }, h('b', null, 'Save the quiz first'), h('p', { class: 'muted', style: 'margin:0' }, 'A Knowledge Test is made from the saved quiz.'))); return box; }
+    (async () => {
+      let tests = [], groupsList = [];
+      try { [tests, groupsList] = await Promise.all([api('GET', '/api/qbank/tests'), api('GET', '/api/groups').catch(() => [])]); } catch (e) { if (e.message !== 'AUTH') box.replaceChildren(h('p', { class: 'err' }, e.message)); return; }
+      const t = tests.find((x) => x.quizId === qz.id) || null;
+      const pool = (qz.questions || []).filter((q) => q.type !== 'essay');
+      const cats = [...new Set(pool.map((q) => String(q.category || '').trim()).filter(Boolean))].sort();
+      const st = {
+        title: t ? t.title : qz.title, pick: t ? t.pick : 'all', count: t && t.count ? t.count : Math.min(10, pool.length || 1),
+        draw: t && t.draw && t.draw.length ? t.draw.map((d) => ({ ...d })) : [{ category: cats[0] || '', difficulty: 'any', count: 1 }],
+        seconds: t ? t.seconds : 30, total: t ? t.totalMinutes || 0 : 0, opensAt: t ? t.opensAt : null, closesAt: t ? t.closesAt : null,
+        groupIds: t ? t.groupIds || [] : [], open: t ? !!t.open : true,
+      };
+      const msg = h('p', { class: 'small', role: 'status', style: 'margin:0' });
+      const avail = (d) => pool.filter((q) => (!d.category || String(q.category || '').toLowerCase() === d.category.toLowerCase()) && (d.difficulty === 'any' || q.difficulty === d.difficulty)).length;
+      const pickBox = h('div', { class: 'stack', style: 'gap:8px' });
+      const paintPick = () => {
+        const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Which questions' },
+          ...[['all', `All ${pool.length}`], ['random', 'Some, at random'], ['mix', 'A mix by category and difficulty']].map(([k, l]) =>
+            h('button', { type: 'button', role: 'radio', 'aria-checked': String(st.pick === k), class: st.pick === k ? 'on' : '', onclick: () => { st.pick = k; paintPick(); } }, l)));
+        const body = st.pick === 'all' ? h('p', { class: 'muted small', style: 'margin:0' }, `Everyone gets all ${pool.length} questions, in a different order.${(qz.questions || []).length > pool.length ? ' Written answers are left out (they are for Self Assessment).' : ''}`)
+          : st.pick === 'random' ? h('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap' }, 'Each person gets',
+            h('input', { type: 'number', min: 1, max: pool.length, value: st.count, style: 'width:90px', 'aria-label': 'Questions per person', oninput: (e) => { st.count = Number(e.target.value); } }),
+            `of the ${pool.length} questions, picked at random for each person.`)
+          : h('div', { class: 'stack', style: 'gap:6px' },
+            !cats.length && !pool.some((q) => q.difficulty) ? h('p', { class: 'muted small', style: 'margin:0' }, 'Give questions a category or difficulty (on each question, under "Knowledge Test labels") to use a mix.') : null,
+            ...st.draw.map((d, k) => h('div', { class: 'row kt-row', style: 'gap:6px;align-items:center;flex-wrap:wrap' },
+              h('input', { type: 'number', min: 1, max: 100, value: d.count, style: 'width:80px', 'aria-label': `Row ${k + 1}: how many`, oninput: (e) => { d.count = Number(e.target.value); paintPick(); } }),
+              h('select', { 'aria-label': `Row ${k + 1}: difficulty`, style: 'width:auto', onchange: (e) => { d.difficulty = e.target.value; paintPick(); } },
+                ...[['any', 'any difficulty'], ['easy', 'easy'], ['medium', 'medium'], ['hard', 'hard']].map(([v, l]) => h('option', { value: v, selected: d.difficulty === v }, l))),
+              'from',
+              h('select', { 'aria-label': `Row ${k + 1}: category`, style: 'width:auto', onchange: (e) => { d.category = e.target.value; paintPick(); } },
+                h('option', { value: '', selected: !d.category }, 'any category'), ...cats.map((c) => h('option', { value: c, selected: d.category === c }, c))),
+              h('span', { class: `small ${avail(d) < d.count ? 'err' : 'muted'}` }, `${avail(d)} available`),
+              st.draw.length > 1 ? h('button', { type: 'button', class: 'icon-btn', title: 'Remove row', onclick: () => { st.draw.splice(k, 1); paintPick(); } }, '✕') : null)),
+            h('div', null, h('button', { type: 'button', class: 'small', onclick: () => { st.draw.push({ category: '', difficulty: 'any', count: 1 }); paintPick(); } }, '+ Add a row')),
+            h('p', { class: 'muted small', style: 'margin:0' }, `${st.draw.reduce((n, d) => n + (Number(d.count) || 0), 0)} questions per person.`));
+        pickBox.replaceChildren(h('label', null, 'Which questions'), seg, body);
+      };
+      paintPick();
+      const title = h('input', { type: 'text', maxlength: 120, value: st.title, 'aria-label': 'Test title', oninput: (e) => { st.title = e.target.value; } });
+      const secs = h('select', { style: 'width:auto', 'aria-label': 'Time per question', onchange: (e) => { st.seconds = Number(e.target.value); } },
+        ...[[0, 'No limit'], [10, '10 seconds'], [15, '15 seconds'], [20, '20 seconds'], [30, '30 seconds'], [45, '45 seconds'], [60, '60 seconds'], [90, '90 seconds'], [120, '2 minutes'], [240, '4 minutes']]
+          .map(([v, l]) => h('option', { value: v, selected: Number(st.seconds) === v }, l)));
+      const totIn = h('input', { type: 'number', min: 1, max: 600, value: st.total || 20, style: 'width:90px', 'aria-label': 'Total minutes', hidden: !st.total, oninput: (e) => { st.total = Math.max(1, Number(e.target.value) || 1); } });
+      const totOn = h('input', { type: 'checkbox', checked: !!st.total, onchange: (e) => { st.total = e.target.checked ? Math.max(1, Number(totIn.value) || 20) : 0; totIn.hidden = !e.target.checked; } });
+      const when = (label, key) => h('label', { class: 'check', style: 'gap:6px' }, label, h('input', { type: 'datetime-local', value: toLocal(st[key]), style: 'width:auto', onchange: (e) => { st[key] = toMs(e.target.value); } }));
+      const grpBox = h('div', { class: 'row', style: 'gap:6px 14px;flex-wrap:wrap' },
+        ...(groupsList.length ? groupsList.map((g) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.groupIds.includes(g.id), onchange: (e) => { st.groupIds = e.target.checked ? [...st.groupIds, g.id] : st.groupIds.filter((x) => x !== g.id); } }), ` ${g.name}`))
+          : [h('span', { class: 'muted small' }, 'No groups yet. Leave this empty for anyone with a work email.')]));
+      const openSw = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.open, onchange: (e) => { st.open = e.target.checked; } }), ' Accepting attempts');
+      const saveBtn = h('button', { class: 'primary', onclick: async () => {
+        msg.className = 'small'; msg.textContent = 'Saving…';
+        const body = { title: st.title.trim(), pick: st.pick, count: st.count, draw: st.draw, seconds: Number(st.seconds), totalMinutes: st.total || 0, opensAt: st.opensAt, closesAt: st.closesAt, groupIds: st.groupIds };
+        try {
+          let r = t ? await api('POST', `/api/qbank/tests/${t.id}/update`, body) : await api('POST', '/api/qbank/tests', { ...body, quizId: qz.id, open: st.open });
+          if (t && !!r.open !== st.open) r = await api('POST', `/api/qbank/tests/${r.id}/open`, { open: st.open });
+          QL.toast(t ? 'Knowledge Test saved.' : 'Knowledge Test made. Copy its link to share it.');
+          renderEditor();
+        } catch (e) { msg.className = 'small err'; msg.textContent = e.message === 'AUTH' ? '' : e.message; }
+      } }, t ? 'Save test settings' : 'Make the Knowledge Test');
+      const link = t ? `${location.origin}/play?code=${t.code}` : '';
+      box.replaceChildren(
+        t ? h('div', { class: 'card stack kt-head' },
+          h('div', { class: 'row', style: 'gap:10px;align-items:center;flex-wrap:wrap' },
+            h('b', null, t.title), h('span', { class: `qb-pill ${t.open ? 'on' : 'off'}` }, t.open ? 'Accepting attempts' : 'Not accepting attempts'),
+            h('span', { class: 'muted small' }, `Code ${t.code}`)),
+          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+            h('button', { onclick: async () => QL.toast((await QL.copyLink(link, `Join: ${t.title} (code ${t.code})`)) ? 'Link copied.' : link) }, '🔗 Copy link'),
+            h('button', { onclick: () => teamsDialog({ kind: 'test', code: t.code, title: t.title || 'The test', groupIds: t.groupIds || [] }) }, '📣 Tell people in Teams'),
+            h('button', { onclick: () => { resultsTab = 'qb'; showHistory(); } }, '📊 Results'))) : null,
+        h('div', { class: 'card stack kt-form' },
+          h('h3', { class: 'card-h', style: 'margin:0' }, t ? 'Test settings' : 'Make a Knowledge Test from this quiz'),
+          h('p', { class: 'muted small', style: 'margin:0' }, 'A test with its own link: no answers shown until the end, one go per email (you can allow retakes), and optional dates and groups. It uses the saved questions, so save the quiz after changing them.'),
+          h('div', null, h('label', null, 'Test title'), title),
+          pickBox,
+          h('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;align-items:center' }, h('label', { style: 'margin:0' }, 'Time per question'), secs,
+            h('label', { class: 'check', style: 'margin:0' }, totOn, ' Total time'), totIn),
+          h('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, when('Opens', 'opensAt'), when('Closes', 'closesAt')),
+          h('div', null, h('label', null, 'Who can take it (leave empty for anyone with a work email)'), grpBox),
+          openSw,
+          h('div', { class: 'row', style: 'gap:10px;align-items:center' }, saveBtn, msg)));
+    })();
+    return box;
+  }
+
   const withCurrent = (list, v) => (list.includes(Number(v)) ? list : [...list, Number(v)].sort((a, b) => a - b));
   const withCurrentPairs = (pairs, v) => (pairs.some(([x]) => x === Number(v)) ? pairs : [...pairs, [Number(v), `${v} points`]].sort((a, b) => a[0] - b[0]));
   // ↑ Top / ↓ Bottom for the editors' pinned Save bar. Far jumps are instant.
@@ -3560,12 +3808,47 @@ let shuffleDraft = null;
     </div>
   </div>`;
 
-  function showQbank() {
+  // Knowledge Tests: every test, each made from a quiz (its questions are edited in the quiz). One page lists them all.
+  async function showQbank() {
     app.classList.remove('live-mode');
     history.replaceState(null, '', location.pathname);
-    mount(app, pageHead({ current: 'qbank', title: 'Knowledge Tests', sub: 'Question banks by topic. Each question has a category and a difficulty; a Knowledge Test draws from a bank for each player.' }));
-    app.insertAdjacentHTML('beforeend', '<div class="qb-screen">' + QB_HTML + '</div>');
-    qbInit();
+    editorTarget = 'live';
+    mount(app, pageHead({ current: 'qbank', title: 'Knowledge Tests', sub: 'Tests with their own link: no answers until the end, one go per email, optional dates and groups. Each is made from a quiz, in its 🧮 Knowledge Test tab.' }),
+      h('p', { class: 'muted' }, 'Loading…'));
+    let tests = [], quizzes = [];
+    try { [tests, quizzes] = await Promise.all([api('GET', '/api/qbank/tests'), api('GET', '/api/quizzes')]); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    const when = (ms) => (ms ? new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
+    const pickText = (t) => (t.pick === 'all' ? `all ${t.total} questions` : t.pick === 'random' ? `${t.count} at random from ${t.poolSize ?? '?'}` : `${t.total} questions in a mix`);
+    const state = (t) => {
+      const now = Date.now();
+      if (!t.open) return ['off', 'Not accepting attempts'];
+      if (t.opensAt && now < t.opensAt) return ['off', `Opens ${when(t.opensAt)}`];
+      if (t.closesAt && now > t.closesAt) return ['off', `Closed ${when(t.closesAt)}`];
+      return ['on', t.closesAt ? `Open until ${when(t.closesAt)}` : 'Open'];
+    };
+    const without = quizzes.filter((q) => !q.kt && !q.archived && (q.mine || me.role === 'admin' || isLd()));
+    const pickQuiz = h('select', { 'aria-label': 'Quiz to make a test from', style: 'width:auto;max-width:100%' },
+      h('option', { value: '' }, without.length ? 'Choose a quiz…' : 'Every quiz already has a test'), ...without.map((q) => h('option', { value: q.id }, `${q.title} (${q.count})`)));
+    const rows = tests.filter((t) => t.quizId).map((t) => {
+      const [cls, txt] = state(t);
+      return h('div', { class: 'qb-test' },
+        h('div', { class: 't' }, h('b', null, t.title), h('div', { class: 'muted small' }, `From the quiz "${t.quizTitle || '?'}" · ${pickText(t)} · code ${t.code}`)),
+        h('span', { class: `qb-pill ${cls}` }, txt),
+        h('div', { class: 'qb-rowbtns' },
+          h('button', { class: 'cta', onclick: () => openEditor(t.quizId, null, 'kt') }, t.level === 'edit' ? 'Edit' : 'Open'),
+          h('button', { onclick: async () => { const link = `${location.origin}/play?code=${t.code}`; QL.toast((await QL.copyLink(link, `Join: ${t.title} (code ${t.code})`)) ? 'Link copied.' : link); } }, '🔗 Copy link'),
+          h('button', { onclick: () => teamsDialog({ kind: 'test', code: t.code, title: t.title || 'The test', groupIds: t.groupIds || [] }) }, '📣 Teams'),
+          h('button', { class: 'ghost', onclick: () => { resultsTab = 'qb'; showHistory(); } }, '📊 Results')));
+    });
+    mount(app, pageHead({ current: 'qbank', title: 'Knowledge Tests', sub: 'Tests with their own link: no answers until the end, one go per email, optional dates and groups. Each is made from a quiz, in its 🧮 Knowledge Test tab.' }),
+      h('div', { class: 'card stack' },
+        h('h3', { class: 'card-h', style: 'margin:0' }, 'Make a Knowledge Test'),
+        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, pickQuiz,
+          h('button', { class: 'primary', onclick: () => { if (!pickQuiz.value) return QL.toast('Choose a quiz first.'); openEditor(pickQuiz.value, null, 'kt'); } }, 'Set up its test'),
+          h('span', { class: 'muted small' }, 'or'), h('button', { onclick: () => openEditor(null) }, '＋ New quiz'))),
+      h('div', { class: 'card stack' },
+        h('h3', { class: 'card-h', style: 'margin:0' }, `Tests (${rows.length})`),
+        rows.length ? h('div', { class: 'stack', style: 'gap:8px' }, ...rows) : h('p', { class: 'muted', style: 'margin:0' }, 'No Knowledge Tests yet.')));
   }
 
   // ------------------------------------------------ question banks

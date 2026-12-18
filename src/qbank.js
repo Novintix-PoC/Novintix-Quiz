@@ -165,11 +165,11 @@ export function createQbank(h) {
     const out = [];
     for (const d of draw) {
       const category = str(d && d.category, 40);
-      const difficulty = d && LEVELS.includes(d.difficulty) ? d.difficulty : null;
+      const difficulty = d && LEVELS.includes(d.difficulty) ? d.difficulty : 'any'; // 'any' = every difficulty
       const count = clampInt(d && d.count, 1, MAX_DRAW, 0);
-      if (!category || !count) return { error: 'Each row needs a category and a number of questions.' };
-      if (!difficulty) return { error: `Choose easy, medium or hard for "${category}", so every player gets the same mix.` };
-      if (out.some((x) => x.category === category && x.difficulty === difficulty)) return { error: `"${category}" (${difficulty}) is listed twice.` };
+      if (!count) return { error: 'Each row needs a number of questions.' };
+      if (!category && difficulty === 'any') return { error: 'Each row needs a category, a difficulty, or both.' };
+      if (out.some((x) => x.category.toLowerCase() === category.toLowerCase() && x.difficulty === difficulty)) return { error: `"${category || 'Any category'}" (${difficulty}) is listed twice.` };
       out.push({ category, difficulty, count });
     }
     const total = out.reduce((n, x) => n + x.count, 0);
@@ -177,7 +177,38 @@ export function createQbank(h) {
     return { draw: out, total };
   }
 
-  const poolFor = (bank, d) => bank.filter((q) => q.category === d.category && q.difficulty === d.difficulty);
+  const poolFor = (bank, d) => bank.filter((q) => (!d.category || String(q.category || '').toLowerCase() === d.category.toLowerCase()) && (!d.difficulty || d.difficulty === 'any' || q.difficulty === d.difficulty));
+  // A test's questions: from its quiz (Knowledge Tests made from a quiz), or from its old question bank.
+  // Written answers are for Self Assessment only, so a test leaves them out.
+  async function testPool(store, t) {
+    if (t.quizId) {
+      const qz = await store.get('quiz:' + t.quizId);
+      if (!qz) return [];
+      const { quiz } = normalizeQuiz(qz);
+      // The test's own time per question applies (not the quiz's Quiz Battle timers).
+      return quiz.questions.filter((q) => q.type !== 'essay').map((q, i) => { const { time, points, ...rest } = q; return { ...rest, id: q.id || 'q' + i }; });
+    }
+    return bankQuestions(store, t.owner, t.bankId);
+  }
+  // How a test picks questions for each person: 'all' (every question, in a shuffled order), 'random' (count at
+  // random), or 'mix' (rows of category and difficulty). Tests made before this keep their rows ('mix').
+  const pickOf = (t) => (t.pick === 'all' || t.pick === 'random' ? t.pick : 'mix');
+  function pickQuestions(t, pool) {
+    const k = pickOf(t);
+    if (k === 'all') return pool.length ? { picked: shuffle(pool.slice()) } : { error: 'This test has no questions yet.' };
+    if (k === 'random') {
+      if (pool.length < t.count) return { error: `This test needs ${t.count} questions; the quiz has ${pool.length}.` };
+      return { picked: shuffle(pool.slice()).slice(0, t.count) };
+    }
+    const picked = [];
+    const used = new Set();
+    for (const d of t.draw || []) {
+      const rowPool = shuffle(poolFor(pool, d).filter((q) => !used.has(q.id)));
+      if (rowPool.length < d.count) return { error: `Not enough questions for "${d.category || 'any category'}" (${d.difficulty || 'any'}) yet.` };
+      for (const q of rowPool.slice(0, d.count)) { used.add(q.id); picked.push(q); }
+    }
+    return { picked: shuffle(picked) };
+  }
 
   // Prepare a question for one attempt: a match question gets its own shuffled right column.
   function prepare(q) {
@@ -419,17 +450,27 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
   }
 
   // Check a test's settings (used when creating and when editing). `existing` is the test being edited, if any.
-  async function testSettings(store, owner, b, bankId, existing) {
+  async function testSettings(store, pool, b, existing) {
     const title = str(b.title, 120);
     if (!title) return { error: 'Give the test a title.' };
     const seconds = Number(b.seconds) === 0 ? 0 : clampInt(b.seconds, 5, 240, 30); // 0 = no time limit
     const totalMinutes = Number(b.totalMinutes) > 0 ? clampInt(b.totalMinutes, 1, 600, 20) : 0; // 0 = no total time
-    const v = validateDraw(b.draw);
-    if (v.error) return { error: v.error };
-    const bank = await bankQuestions(store, owner, bankId);
-    const short = v.draw.filter((d) => poolFor(bank, d).length < d.count);
-    if (short.length) {
-      return { error: 'Not enough questions in this bank for: ' + short.map((d) => `${d.category} (${d.difficulty}) need ${d.count}, have ${poolFor(bank, d).length}`).join('; ') };
+    const pick = b.pick === 'all' || b.pick === 'random' ? b.pick : 'mix';
+    let draw = [], total = 0, count = 0;
+    if (pick === 'all') {
+      total = pool.length;
+      if (!total) return { error: 'Add questions to the quiz first.' };
+    } else if (pick === 'random') {
+      count = clampInt(b.count, 1, MAX_DRAW, 0);
+      if (!count) return { error: 'How many questions should each person get?' };
+      if (pool.length < count) return { error: `The quiz has ${pool.length} question${pool.length === 1 ? '' : 's'} for a test; pick ${pool.length} or fewer.` };
+      total = count;
+    } else {
+      const v = validateDraw(b.draw);
+      if (v.error) return { error: v.error };
+      const short = v.draw.filter((d) => poolFor(pool, d).length < d.count);
+      if (short.length) return { error: 'Not enough questions for: ' + short.map((d) => `${d.category || 'any category'} (${d.difficulty}) need ${d.count}, have ${poolFor(pool, d).length}`).join('; ') };
+      draw = v.draw; total = v.total;
     }
     const opensAt = b.opensAt ? Number(b.opensAt) : null;
     const closesAt = b.closesAt ? Number(b.closesAt) : null;
@@ -439,7 +480,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if (closesAt && endChanged && closesAt <= Date.now()) return { error: 'The end time has already passed.' };
     const groupIds = [...new Set((Array.isArray(b.groupIds) ? b.groupIds : []).map((x) => str(x, 60)).filter(Boolean))].slice(0, 20);
     for (const gid of groupIds) if (!(await store.get('group:' + gid))) return { error: 'One of the chosen groups no longer exists. Pick again.' };
-    return { settings: { title, seconds, totalMinutes, draw: v.draw, total: v.total, groupIds, opensAt, closesAt } };
+    return { settings: { title, seconds, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
   }
 
   async function publicRoute({ store, request, url, p, m, body, domain, env }) {
@@ -467,9 +508,9 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       if (!t) return json({ error: 'Test not found' }, 404);
       const st = windowState(t);
       // The question types the test can draw, so the lobby can show how to answer each one. Types only, never answers.
-      const bank = await bankQuestions(store, t.owner, t.bankId);
-      const types = [...new Set((t.draw || []).flatMap((d) => poolFor(bank, d).map((q) => q.type)))];
-      return json({ title: t.title, seconds: t.seconds, totalMinutes: t.totalMinutes || 0, questions: t.total, open: st === 'open', status: st, types,
+      const bank = await testPool(store, t);
+      const types = [...new Set((pickOf(t) === 'mix' ? (t.draw || []).flatMap((d) => poolFor(bank, d)) : bank).map((q) => q.type))];
+      return json({ title: t.title, seconds: t.seconds, totalMinutes: t.totalMinutes || 0, questions: pickOf(t) === 'all' ? bank.length : t.total, open: st === 'open', status: st, types,
         opensAt: t.opensAt || null, closesAt: t.closesAt || null, restricted: (t.groupIds || []).length > 0 });
     }
     if ((mm = p.match(/^\/api\/qbank\/t\/([\w-]+)\/start$/)) && m === 'POST') {
@@ -497,14 +538,9 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
         }
         retake = rq;
       }
-      const bank = await bankQuestions(store, t.owner, t.bankId);
-      const picked = [];
-      for (const d of t.draw) {
-        const pool = shuffle(poolFor(bank, d));
-        if (pool.length < d.count) return json({ error: `Not enough questions for "${d.category}" (${d.difficulty}) in the bank yet.` }, 409);
-        picked.push(...pool.slice(0, d.count));
-      }
-      shuffle(picked);
+      const got = pickQuestions(t, await testPool(store, t));
+      if (got.error) return json({ error: got.error }, 409);
+      const picked = got.picked;
       if (retake) {
         retake.status = 'used';
         retake.usedAt = Date.now();
@@ -703,11 +739,19 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       const level = isAdmin || owner === me.id || (await isLdOwner(owner)) ? 'edit' : isShared(bk.assignedTo, me) ? 'use' : null;
       return level ? { owner, id: bk.id, bk, banks, level } : null;
     }
-    const testAccess = (t) => (t ? bankAccess(`${t.owner}:${t.bankId || MAIN}`) : null);
+    // A quiz's Knowledge Test: 'edit' for the quiz owner, the admin (and the L&D lead for L&D quizzes); 'use' for
+    // people the quiz is shared with.
+    async function quizAccess(quizId) {
+      const qz = quizId ? await store.get('quiz:' + quizId) : null;
+      if (!qz) return null;
+      const level = isAdmin || qz.owner === me.id || (await isLdOwner(qz.owner)) ? 'edit' : isShared(qz.assignedTo, me) ? 'use' : null;
+      return level ? { owner: qz.owner, quiz: qz, level } : null;
+    }
+    const testAccess = (t) => (!t ? null : t.quizId ? quizAccess(t.quizId) : bankAccess(`${t.owner}:${t.bankId || MAIN}`));
     const notFound = () => json({ error: 'Not found' }, 404);
     const editOnly = () => json({ error: 'Only the bank owner or the admin can do that. Ask them if something needs changing.' }, 403);
     const allTests = async () => [...(await store.list({ prefix: 'qb:test:' })).values()];
-    const shape = (t) => ({ ...t, bankId: refOf(t.owner, t.bankId) });
+    const shape = (t) => ({ ...t, bankId: t.quizId ? null : refOf(t.owner, t.bankId), pick: pickOf(t) });
     const routeRef = (s) => { try { return decodeURIComponent(s); } catch { return ''; } };
 
     // ---- topic banks: your own, plus banks assigned to you; the admin sees every host's banks.
@@ -834,15 +878,30 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
           await store.put(CODE(t.code), t.id);
           await store.put(TEST(t.id), t);
         }
-        out.push({ ...shape(t), level: a.level });
+        // A quiz's test: its quiz title, and the number of questions it can draw from now.
+        const extra = t.quizId ? { quizTitle: (a.quiz && a.quiz.title) || '', poolSize: (await testPool(store, t)).length } : {};
+        out.push({ ...shape(t), ...extra, ...(pickOf(t) === 'all' && t.quizId ? { total: extra.poolSize } : {}), level: a.level });
       }
       return json(out.sort((a, b) => b.createdAt - a.createdAt));
     }
     if (p === '/api/qbank/tests' && m === 'POST') {
       const b = await body();
+      if (b.quizId) {
+        // A Knowledge Test made from a quiz: one per quiz.
+        const qa = await quizAccess(str(b.quizId, 60));
+        if (!qa) return json({ error: 'Quiz not found' }, 404);
+        if ((await allTests()).some((x) => x.quizId === qa.quiz.id)) return json({ error: 'This quiz already has a Knowledge Test. Change its settings instead.' }, 409);
+        const s = await testSettings(store, await testPool(store, { quizId: qa.quiz.id }), b, null);
+        if (s.error) return json({ error: s.error }, 400);
+        const code = await newTestCode(store);
+        const t = { id: randHex(6), code, owner: qa.owner, createdBy: me.id, quizId: qa.quiz.id, bankId: null, ...s.settings, open: b.open !== false, createdAt: Date.now() };
+        await store.put(TEST(t.id), t);
+        await store.put(CODE(code), t.id);
+        return json(shape(t));
+      }
       const a = await bankAccess(b.bank);
       if (!a) return json({ error: 'Pick a question bank for this test.' }, 400);
-      const s = await testSettings(store, a.owner, b, a.id, null);
+      const s = await testSettings(store, await bankQuestions(store, a.owner, a.id), b, null);
       if (s.error) return json({ error: s.error }, 400);
       const code = await newTestCode(store);
       const t = { id: randHex(6), code, owner: a.owner, createdBy: me.id, bankId: a.id, ...s.settings, open: true, createdAt: Date.now() };
@@ -853,7 +912,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if ((mm = p.match(/^\/api\/qbank\/tests\/([a-f0-9]{12})\/update$/)) && m === 'POST') {
       const t = await store.get(TEST(mm[1]));
       if (!(await testAccess(t))) return notFound();
-      const s = await testSettings(store, t.owner, await body(), t.bankId || MAIN, t);
+      const s = await testSettings(store, await testPool(store, t), await body(), t);
       if (s.error) return json({ error: s.error }, 400);
       Object.assign(t, s.settings);
       await store.put(TEST(t.id), t);

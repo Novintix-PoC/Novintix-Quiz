@@ -14,7 +14,140 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.0738 — current benchmark (built locally, not deployed)
+## 2026.12.18.0819 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.0811 (Knowledge Tests merged into Quizzes, which moves banks into quizzes: take a backup first) and everything before it that was not deployed.
+
+The Claude key from System status (no Azure access needed)
+- **System status → Written-answer marking** has a form for when there is no key in the Azure settings:
+  - paste the key (a hidden field)
+  - choose the model: Claude Haiku 4.5 (default) or Claude Sonnet 4.5
+  - press **Save and check**
+- **The key is checked with Anthropic before it is saved,** using a free call that lists models.
+  - A wrong format is refused ("starts with sk-ant-"), and so is a key Anthropic does not accept.
+  - If Anthropic cannot be reached, nothing is saved.
+- **It is kept scrambled** in the database (settings:anthropic):
+  - AES-256-GCM, with a key made from the app's SESSION_SECRET
+  - a database export or backup alone does not reveal it
+  - **If SESSION_SECRET changes,** the card says to paste the key again.
+- **It is never sent back to the browser.** The card shows "Connected · model · key ending …abcd" and when it was saved, with **Replace key** and **Remove key** (confirmed).
+- **A key in the Azure settings (ANTHROPIC_API_KEY) always wins.** The card then says "key in the Azure settings", and notes any pasted key that is not being used.
+- **Admin only:** the routes are POST and DELETE /api/admin/marking/key. Marking and key-point making read the key (Azure first, then the pasted one), re-reading it at most once a minute.
+- **Cost line:** shows "under $0.01" instead of "about under $0.01".
+
+Checks
+- **New:** 11 checks, with the server started without an Azure key, as on the live site. They cover:
+  - not connected at first
+  - only the admin can set it
+  - a wrong format refused
+  - a key Anthropic refuses not saved
+  - a good key saved and connected
+  - the key never sent back, and not in the backup files
+  - key points made, with the pasted key sent to Claude
+  - removing it
+- **Also checked:**
+  - the saved record holds only iv, enc and tag (no readable key)
+  - in a browser: pasting, Save and check, then the card showing "key ending …wxyz", with no page errors
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 25, 20, 10, 19, 22, 14, 8, 14 and 5.
+
+## 2026.12.18.0811 — built locally, not deployed (replaced by 2026.12.18.0819)
+
+Includes 2026.12.18.0755 (the new question editor) and everything before it that was not deployed. **Take a backup before deploying: this build moves question banks into quizzes.**
+
+Step 2 of 2: Knowledge Tests merged into Quizzes
+- **One library.** Every quiz can run three ways. The quiz editor has tabs: Questions · Settings (Quiz Battle timing and scoring) · Self Assessment · 🧮 Knowledge Test.
+- **Self Assessment tab:** the on/off switch, total time, Copy link and Tell people in Teams, without leaving the editor. The quiz endpoint now also returns the Self Assessment state.
+- **🧮 Knowledge Test tab:** one test per quiz, with its own link and code.
+  - **Which questions:**
+    - **All** (everyone gets every question, in a different order)
+    - **Some, at random** (N for each person)
+    - **A mix by category and difficulty** (rows such as "2 of any difficulty from Safety" plus "1 hard from Quality", each showing how many are available)
+  - **The other settings:** time per question (or no limit), optional total time, opening and closing dates, groups (who may take it), and accepting attempts on or off.
+  - **When the test exists:** Copy link, Tell people in Teams, and Results.
+  - **Written answers** are left out of tests (they are for Self Assessment).
+  - **The test uses the saved quiz.**
+- **Knowledge Test labels on questions** (optional): each quiz question can have a category (suggested from the quiz's other categories) and a difficulty. These are used only by a test's mix.
+- **The Knowledge Tests page** is now a list of every test: its quiz, how questions are picked, its code, and whether it is open, with Edit (opens the quiz's test tab), Copy link, Teams and Results. "Make a Knowledge Test" picks a quiz, or makes a new one.
+- **Quiz cards** show "🧮 Knowledge Test · open / open until … / closed …", which opens the test tab.
+- **Moving the banks, once, at the first visit:**
+  - **What happens to each bank:** every bank with questions or a test becomes a quiz.
+    - It goes in the "Knowledge Tests" folder.
+    - It keeps the bank's owner, shares, questions and question ids, and each question's category and difficulty.
+  - **Tests:** each bank's test now takes its questions from that quiz, keeping its rows as a mix.
+  - **Unchanged:** test codes, links, attempts, retakes and results.
+  - **The bank records are kept** (not shown), and a record of the move is saved (migrate:banks2quizzes).
+- **L&D Lead and L&D Coordinator:**
+  - **Menu:** Quizzes and Knowledge Tests.
+  - **What they work on:** their own quizzes and quizzes shared with them; the L&D Lead also sees every L&D account's quizzes.
+  - **Editor tabs:** Questions and Knowledge Test only.
+  - **Not available to them:** Host battle, Self Assessment, and Save & launch. The server refuses battles and Self Assessment for L&D accounts.
+- **Server:**
+  - tests can have quizId; pick ('all', 'random' or 'mix'), plus count
+  - mix rows have an optional category and difficulty ('any')
+  - the time per question comes from the test
+  - the quiz list includes each quiz's test
+- **Removed:** "Copy to question bank" in the editor.
+
+Checks
+- **New, on the server:** 22 checks. They cover:
+  - the bank becoming a quiz with its test, labels, ids and shares
+  - the old test link still working and drawing correctly
+  - the move happening once
+  - labels being optional
+  - All (the written answer left out, the test's time used)
+  - one test per quiz
+  - Random, with limits
+  - Mix rows, and refusing short rows
+  - the test list naming its quiz
+  - L&D making quizzes and tests but not battles or Self Assessment
+- **New, in a browser:** 14 checks. They cover:
+  - the Knowledge Tests page, including the moved bank
+  - making a mixed test from the quiz tab, with the available counts
+  - the code shown
+  - labels saved on a question
+  - Self Assessment switched on from its tab
+  - the quiz card line
+  - a person joining and starting the test
+  - the L&D menu, editor tabs and no launch
+  - no page errors
+- **Updated for the merge:** 3 older checks (they now pick the right quiz, and L&D can open their quizzes).
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 25, 20, 10, 19, 8, 14 and 5.
+
+## 2026.12.18.0755 — built locally, not deployed (replaced by 2026.12.18.0811)
+
+Includes 2026.12.18.0738 (written answers from the explanation), 0717 and the 2337 Dashboard fixes.
+
+Step 1 of 2: the new question editor (step 2 merges Knowledge Tests into Quizzes)
+- **Outline plus one question.** On the left is a list of every question: number, type icon and text. Click one to open it on the right. Only that question is open, so the page no longer runs for screens.
+  - **Moving around:** Previous / Next buttons, Alt + ↑ / ↓ from anywhere, and ↑ ↓ keys in the outline.
+  - **Search** filters the outline by question text or options.
+  - **⚠ marks** questions that need fixing (no text, too few options, no correct answer, no accepted answer, incomplete pairs, no picture or box, no explanation for a written answer), plus anything the server reported. The top shows "⚠ n to fix".
+  - **Problems from saving or launching** are listed as links. Clicking one opens that question. Opening the editor from a failed launch goes straight to the first problem.
+  - **"＋ Add a question…"** (in the outline, and again after the last question) adds the chosen type just after the open question and opens it.
+  - **Reordering:** drag a question in the outline, use ↑ ↓ on the question, or "⇅ Reorder by number" (type new numbers in the outline). The old Above / Below / Question no. controls are gone.
+- **Quiz settings are in a Settings tab** beside "Questions (n)": total time, reading time, no timer per question, speed scoring and streak bonus. The quiz title stays above both tabs.
+- **On a phone,** the outline is the first screen. Tapping a question opens it, with "← All questions" to go back.
+- **Knowledge Test banks use the same editor.** The duplicate Excel buttons under the bank list are removed; they stay at the top.
+- **Faster:** only the open question is built, instead of every question on every change.
+
+Checks
+- **New, in a browser:** 19 checks. They cover:
+  - 12 questions in the outline, with one open
+  - opening a question from the outline, Next, and Alt + ↑
+  - edits showing in the outline
+  - search
+  - adding after the open question
+  - the ⚠ mark appearing and clearing
+  - drag to reorder
+  - the Settings tab
+  - saving with the new order
+  - on a phone: the outline, one question, and back
+  - fitting a phone screen
+  - no page errors
+- **The written-answer browser checks are updated** for "Add a question" (20).
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 25, 10, 8, 14 and 5.
+
+## 2026.12.18.0738 — built locally, not deployed (replaced by 2026.12.18.0755)
 
 Includes 2026.12.18.0717 (written answers) and the 2337 Dashboard fixes.
 

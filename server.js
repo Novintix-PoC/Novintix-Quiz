@@ -24,7 +24,7 @@ import { createAuthRouter, requireAuth, entraConfigured } from './src/auth.js';
 import { MongoStore } from './src/mongo-store.js';
 import { HubCore, joinRewrite } from './src/hub.js';
 import { createAzureAI } from './src/azure-openai.js';
-import { markingStatus } from './src/marking.js';
+import { markingStatus, saveStoredKey, removeStoredKey } from './src/marking.js';
 import { moveAccounts } from './src/accounts.js';
 import { createMyResults } from './src/my-results.js';
 import { createNotifier } from './src/notify.js';
@@ -173,6 +173,15 @@ async function start() {
   // Take a snapshot now (it also checks the warnings), instead of waiting for the hourly one.
   app.post('/api/admin/status/snapshot', adminOnly, async (_req, res) => { await status.snapshot(); res.json({ ok: true }); });
   app.put('/api/admin/status/settings', adminOnly, jsonBody, async (req, res) => { const r = await status.saveSettings(req.body || {}); res.status(r.error ? 400 : 200).json(r); });
+
+  // The Claude key for written-answer marking, pasted on System status when Azure's settings cannot be reached.
+  // It is checked with Anthropic, kept scrambled, and never sent back (only its last 4 characters).
+  app.post('/api/admin/marking/key', adminOnly, jsonBody, async (req, res) => {
+    const me = await whoIs(req);
+    const r = await saveStoredKey(process.env, store, req.body || {}, me && (me.email || me.id));
+    res.status(r.error ? 400 : 200).json(r);
+  });
+  app.delete('/api/admin/marking/key', adminOnly, async (_req, res) => res.json(await removeStoredKey(store)));
 
   // Teams alerts (admin): the channel's workflow address, which events, a test message and the recent log.
   app.get('/api/admin/notify', adminOnly, async (_req, res) => res.json(await notifier.settings()));

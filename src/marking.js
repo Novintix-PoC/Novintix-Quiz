@@ -15,21 +15,79 @@
  * Usage is counted per day (marking:usage:<YYYY-MM-DD>) for System status.
  */
 
+import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+
 const DEFAULT_MODEL = 'claude-haiku-4-5';
 // Price per million tokens (input, output) in US dollars, for the estimate on System status.
 const PRICES = { 'claude-haiku-4-5': [1, 5], 'claude-sonnet-4-5': [3, 15], 'claude-sonnet-4-6': [3, 15] };
 const TIMEOUT_MS = 25000;
 const dayKey = (t = Date.now()) => 'marking:usage:' + new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10); // India date
 
+// The key can also be pasted by the admin on System status (for when Azure's settings cannot be reached). It is kept
+// in the database scrambled (AES-256-GCM, with a key made from the app's SESSION_SECRET), so a database export
+// alone does not reveal it, and it is never sent back to the browser (only its last 4 characters).
+// A key in the Azure settings (ANTHROPIC_API_KEY) always wins over a pasted one.
+const STORED = 'settings:anthropic';
+const secretKey = () => createHash('sha256').update('quiz-live/anthropic-key/' + String(process.env.SESSION_SECRET || '')).digest();
+export function sealKey(plain) {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', secretKey(), iv);
+  const enc = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
+  return { iv: iv.toString('base64'), enc: enc.toString('base64'), tag: c.getAuthTag().toString('base64') };
+}
+function openKey(rec) {
+  try {
+    const d = createDecipheriv('aes-256-gcm', secretKey(), Buffer.from(rec.iv, 'base64'));
+    d.setAuthTag(Buffer.from(rec.tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(rec.enc, 'base64')), d.final()]).toString('utf8');
+  } catch { return ''; } // SESSION_SECRET changed: the pasted key has to be pasted again
+}
+let storedCache = null; // { at, rec, key }
+export function forgetStoredKey() { storedCache = null; }
+async function storedKey(store) {
+  if (!store) return null;
+  if (storedCache && Date.now() - storedCache.at < 60e3) return storedCache;
+  const rec = await store.get(STORED).catch(() => null);
+  storedCache = { at: Date.now(), rec, key: rec && rec.enc ? openKey(rec) : '' };
+  return storedCache;
+}
+
 export function markingConfig(env = process.env) {
   const key = env.ANTHROPIC_API_KEY || '';
   return {
     on: !!key,
     key,
+    source: key ? 'azure' : '',
     model: env.ANTHROPIC_MODEL || DEFAULT_MODEL,
     base: String(env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, ''),
   };
 }
+// The settings in use: Azure's key if set, otherwise the one pasted on System status.
+export async function markingConfigFor(env, store) {
+  const cfg = markingConfig(env);
+  if (cfg.on) return cfg;
+  const st = await storedKey(store);
+  if (st && st.key) return { ...cfg, on: true, key: st.key, source: 'app', model: (st.rec && st.rec.model) || cfg.model, last4: st.key.slice(-4) };
+  return { ...cfg, broken: !!(st && st.rec && st.rec.enc && !st.key) };
+}
+
+// Check a key with Anthropic (a free call that lists models), then keep it. Returns { ok } or { error }.
+export async function saveStoredKey(env, store, { key, model }, by) {
+  const k = String(key || '').trim();
+  if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(k)) return { error: 'That does not look like a Claude API key. It starts with sk-ant-.' };
+  const m = String(model || '').trim() || DEFAULT_MODEL;
+  if (!/^claude-[a-z0-9.-]{3,60}$/.test(m)) return { error: 'That model name does not look right, for example claude-haiku-4-5.' };
+  const base = markingConfig(env).base;
+  try {
+    const r = await fetch(`${base}/v1/models?limit=1`, { headers: { 'x-api-key': k, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(15000) });
+    if (r.status === 401 || r.status === 403) return { error: 'Anthropic did not accept this key. Check it was copied in full, and that it is not disabled.' };
+    if (!r.ok) return { error: `Anthropic answered ${r.status}. Try again in a moment.` };
+  } catch { return { error: 'Could not reach Anthropic to check the key. Try again in a moment.' }; }
+  await store.put(STORED, { ...sealKey(k), last4: k.slice(-4), model: m, savedAt: Date.now(), by: by || '' });
+  forgetStoredKey();
+  return { ok: true, last4: k.slice(-4), model: m };
+}
+export async function removeStoredKey(store) { await store.delete(STORED); forgetStoredKey(); return { ok: true }; }
 
 // For comparing a quote with the answer: lower case, curly quotes made straight, punctuation and spacing ignored.
 export const normForQuote = (s) => String(s || '').toLowerCase()
@@ -110,8 +168,8 @@ Rules:
 - Answer only by calling record_key_points.`;
 
 export async function makeKeyPoints(env, store, questionText, explanation) {
-  const cfg = markingConfig(env);
-  if (!cfg.on) throw new Error('Claude is not connected, so key points cannot be made from the explanation. Add them yourself, or add ANTHROPIC_API_KEY.');
+  const cfg = await markingConfigFor(env, store);
+  if (!cfg.on) throw new Error('Claude is not connected, so key points cannot be made from the explanation. Add them yourself, or add the Claude key on System status.');
   let lastErr = '';
   for (let tries = 0; tries < 2; tries++) {
     const ctl = new AbortController();
@@ -211,7 +269,7 @@ export async function markAnswer(env, store, q, answer) {
   const text = String(answer || '').trim();
   const blank = (status, extra = {}) => ({ status, got: 0, max, points: q.keyPoints.map((k) => ({ met: false, quote: '', reason: '', marks: 0, of: k.marks })), comment: '', at: Date.now(), ...extra });
   if (!text) return blank('empty');
-  const cfg = markingConfig(env);
+  const cfg = await markingConfigFor(env, store);
   if (!cfg.on) return blank('off', { error: 'Marking is not connected' });
   let lastErr = '';
   for (let tries = 0; tries < 2; tries++) {
@@ -232,7 +290,7 @@ export const share = (mark) => (mark && mark.max ? Math.round((mark.got / mark.m
 
 // System status: whether marking is connected, and what it has done today and over 30 days.
 export async function markingStatus(env, store) {
-  const cfg = markingConfig(env);
+  const cfg = await markingConfigFor(env, store);
   const today = (await store.get(dayKey())) || { answers: 0, failed: 0, inTok: 0, outTok: 0 };
   let month = { answers: 0, failed: 0, inTok: 0, outTok: 0 };
   for (let d = 0; d < 30; d++) {
@@ -241,5 +299,8 @@ export async function markingStatus(env, store) {
   }
   const [pi, po] = PRICES[cfg.model] || PRICES[DEFAULT_MODEL];
   const cost = (u) => Math.round(((u.inTok * pi + u.outTok * po) / 1e6) * 10000) / 10000;
-  return { on: cfg.on, model: cfg.model, today: { ...today, usd: cost(today) }, month: { ...month, usd: cost(month) } };
+  const st = await storedKey(store);
+  return { on: cfg.on, model: cfg.model, source: cfg.source || '', last4: cfg.source === 'app' ? cfg.last4 : '', broken: !!cfg.broken,
+    stored: st && st.rec ? { last4: st.rec.last4, savedAt: st.rec.savedAt, model: st.rec.model } : null,
+    today: { ...today, usd: cost(today) }, month: { ...month, usd: cost(month) } };
 }

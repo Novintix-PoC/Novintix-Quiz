@@ -422,6 +422,10 @@ function normalizeQuiz(input = {}) {
     const img = str(q.image, 1000);
     if (/^https?:\/\//i.test(img) || /^\/api\/images\/[a-f0-9]{16,40}$/.test(img)) out.image = img;
     if (!out.text) errors.push(`Question ${n}: the question text is empty`);
+    // Optional labels for Knowledge Test mixes ("5 easy questions from Safety").
+    const cat = str(q.category, 40).trim();
+    if (cat) out.category = cat;
+    if (['easy', 'medium', 'hard'].includes(q.difficulty)) out.difficulty = q.difficulty;
     out.rationale = str(q.rationale, type === 'essay' ? 2000 : 500); // optional explanation (line breaks kept): shown to every player after the answer
     if (type === 'mcq') {
       // Several options can be marked correct; a player who picks any of them scores.
@@ -745,8 +749,9 @@ export class HubCore {
 
   // Who may see or edit a quiz, and who may run a live game made from it.
   // Someone without an account here (a signed-in member) has no id, and so no rights over any content.
-  canSee(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || isShared(q.assignedTo, me)); }
-  canEdit(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id); }
+  // The L&D lead works on every L&D coordinator's quizzes like their own (ldOwners: the L&D accounts' ids).
+  canSee(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || isShared(q.assignedTo, me) || (me.role === 'ldlead' && !!this.ldOwners && this.ldOwners.has(q.owner))); }
+  canEdit(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || (me.role === 'ldlead' && !!this.ldOwners && this.ldOwners.has(q.owner))); }
   canRunGame(g, me) { return !!me.id && ['admin', 'host'].includes(me.role) && (me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || isShared(g.assignedTo, me)); }
 
   // Written answers: key points are made by Claude from the explanation when the quiz is saved, once, so everyone is
@@ -770,6 +775,43 @@ export class HubCore {
       }
     }));
     return errors;
+  }
+
+  // Once: every question bank becomes a quiz (in the "Knowledge Tests" folder, with its owner and shares), and the
+  // bank's tests take their questions from that quiz from then on. Test codes, links, attempts and retakes are
+  // unchanged. The banks themselves are kept (not shown) as they were.
+  async banksToQuizzesOnce() {
+    if (this.banksDone || (await this.ctx.storage.get('migrate:banks2quizzes'))) { this.banksDone = true; return; }
+    const st = this.ctx.storage;
+    const tests = [...(await st.list({ prefix: 'qb:test:' })).values()].filter(Boolean);
+    const moved = [];
+    const owners = new Set();
+    for (const k of (await st.list({ prefix: 'qb:banks:' })).keys()) owners.add(k.slice('qb:banks:'.length));
+    for (const k of (await st.list({ prefix: 'qb:bank:' })).keys()) owners.add(k.slice('qb:bank:'.length).split(':')[0]);
+    for (const owner of owners) {
+      const k = 'qb:banks:' + owner;
+      const idx = await st.get(k);
+      const banks = (idx && idx.banks) || [];
+      if (!banks.some((b) => b.id === 'main')) banks.unshift({ id: 'main', name: 'Question bank', createdAt: 0 });
+      let changed = false;
+      for (const bk of banks) {
+        if (bk.quizId) continue;
+        const qs = ((await st.get(bk.id === 'main' ? 'qb:bank:' + owner : `qb:bank:${owner}:${bk.id}`)) || {}).questions || [];
+        const its = tests.filter((t) => t.owner === owner && (t.bankId || 'main') === bk.id);
+        if (!qs.length && !its.length) continue;
+        const { quiz } = normalizeQuiz({ title: bk.name, questions: qs.map((q) => ({ ...q, time: 30, points: 1000 })) });
+        quiz.questions.forEach((q, i) => { if (qs[i] && qs[i].id) q.id = qs[i].id; });
+        const id = crypto.randomUUID();
+        await st.put('quiz:' + id, { id, updatedAt: Date.now(), owner, assignedTo: bk.assignedTo || [], practiceOn: false, practiceSlug: null, practiceTotalMinutes: 0,
+          folder: 'Knowledge Tests', archived: false, archivedAt: 0, lastRunAt: 0, runs: 0, fromBank: { owner, id: bk.id }, ...quiz });
+        bk.quizId = id; changed = true;
+        for (const t of its) { t.quizId = id; t.pick = 'mix'; await st.put('qb:test:' + t.id, t); }
+        moved.push({ owner, bank: bk.name, quizId: id, questions: qs.length, tests: its.length });
+      }
+      if (changed) await st.put(k, { ...(idx || {}), banks });
+    }
+    await st.put('migrate:banks2quizzes', { at: Date.now(), moved });
+    this.banksDone = true;
   }
 
   // Once: fill in "last run" and the number of runs from the saved Quiz Battle results (by quiz id, or by title for
@@ -1021,6 +1063,10 @@ export class HubCore {
 
     // Everything below needs a signed-in host.
     const me = await this.currentUser(request);
+    if (me && me.role === 'ldlead' && (!this.ldOwners || Date.now() - (this.ldOwnersAt || 0) > 60e3)) {
+      this.ldOwners = new Set([...(await this.ctx.storage.list({ prefix: 'user:' })).values()].filter((u) => u && (u.role === 'ld' || u.role === 'ldlead')).map((u) => u.id));
+      this.ldOwnersAt = Date.now();
+    }
     if (!me) return json({ error: 'Please sign in' }, 401);
     const forbidden = () => json({ error: 'Only the admin can do that' }, 403);
     // Ids of the hosts content can be assigned to: hosts with no time limit (time-limited hosts see only their own).
@@ -1033,8 +1079,11 @@ export class HubCore {
     }
     // L&D coordinators and the L&D lead work on Knowledge Tests only: question banks, tests and their results, the
     // groups and people a test is for, and telling them in Teams. (Courses were retired; their data stays stored.)
+    // They also make and edit their own quizzes (the questions of their Knowledge Tests), but do not host Quiz
+    // Battles or switch on Self Assessment.
+    const ldQuiz = (p === '/api/quizzes' || /^\/api\/quizzes\/[\w-]+(\/(pin|export))?$/.test(p) || p === '/api/quizzes/organise' || (p === '/api/images' && m === 'POST'));
     if ((me.role === 'ld' || me.role === 'ldlead') && !(p === '/api/auth/me' || p.startsWith('/api/qbank') || p.startsWith('/api/groups') || p.startsWith('/api/people')
-      || p === '/api/departments' || p === '/api/teams/status' || p === '/api/teams/announce')) return json({ error: 'L&D accounts work on Knowledge Tests only.' }, 403);
+      || p === '/api/departments' || p === '/api/teams/status' || p === '/api/teams/announce' || ldQuiz)) return json({ error: 'L&D accounts work on Knowledge Tests only.' }, 403);
     // People signed in with Microsoft who are not hosts (or whose access has not started or has ended): only their requests.
     if (me.role === 'member') {
       // Dashboard series shared with them (by email or group) they can view, like a host can.
@@ -1083,6 +1132,7 @@ export class HubCore {
       return json({ ok: true, imported: n, expected: head.records });
     }
     if (p.startsWith('/api/qbank')) {
+      await this.banksToQuizzesOnce();
       const r = await this.qb.hostRoute({ store: this.ctx.storage, me, request, url, p, m, body, hostIds, share });
       if (r) return r;
     }
@@ -1376,6 +1426,10 @@ export class HubCore {
     }
     if (p === '/api/quizzes' && m === 'GET') {
       await this.quizRunsOnce();
+      await this.banksToQuizzesOnce();
+      // Each quiz's Knowledge Test, if it has one (shown on its card).
+      const kts = new Map();
+      for (const t of (await this.ctx.storage.list({ prefix: 'qb:test:' })).values()) if (t && t.quizId) kts.set(t.quizId, { id: t.id, open: !!t.open, code: t.code, closesAt: t.closesAt || null, opensAt: t.opensAt || null });
       const list = (await this.listQuizzes(me)).filter((q) => this.canSee(q, me));
       // Quizzes that already had practice on before codes existed get theirs now, so their link stays the same from here on.
       for (const q of list) {
@@ -1388,6 +1442,7 @@ export class HubCore {
       return json(list.sort((a, b) => b.updatedAt - a.updatedAt).map((q) => ({
         id: q.id, title: q.title, count: q.questions.length, updatedAt: q.updatedAt,
         folder: q.folder || '', archived: !!q.archived, archivedAt: q.archivedAt || 0, lastRunAt: q.lastRunAt || 0, runs: q.runs || 0, pinned: pins.has(q.id),
+        kt: kts.get(q.id) || null,
         // Everything the search box looks at: the title, the questions, the answer choices and the correct answers.
         search: [q.title, ...q.questions.flatMap((x) => [x.text, ...(x.options || []), ...(x.accepted || []), ...(x.pairs || []).flatMap((pr) => [pr.left, pr.right]), answerText(x)])].filter(Boolean).join(' | ').toLowerCase(),
         owner: q.owner || null, assignedTo: q.assignedTo || [], mine: q.owner === me.id, practiceOn: !!q.practiceOn, practiceSlug: q.practiceSlug || null, practiceTotalMinutes: q.practiceTotalMinutes || 0, totalMinutes: q.totalMinutes || 0,
@@ -1422,7 +1477,9 @@ export class HubCore {
       const meta = (q) => ({ owner: q.owner || null, assignedTo: q.assignedTo || [], mine: q.owner === me.id });
       if (m === 'GET') {
         // Normalise on read so older quizzes (one correct option) open correctly in the editor.
-        return existing ? json({ id: existing.id, updatedAt: existing.updatedAt, ...meta(existing), ...normalizeQuiz(existing).quiz }) : json({ error: 'Quiz not found' }, 404);
+        // Its Self Assessment state too, for the editor's Self Assessment tab.
+        return existing ? json({ id: existing.id, updatedAt: existing.updatedAt, ...meta(existing), practiceOn: !!existing.practiceOn, practiceSlug: existing.practiceSlug || null,
+          practiceTotalMinutes: existing.practiceTotalMinutes || 0, folder: existing.folder || '', ...normalizeQuiz(existing).quiz }) : json({ error: 'Quiz not found' }, 404);
       }
       if (m === 'PUT') {
         if (existing && !this.canEdit(existing, me)) return json({ error: 'Only the owner can change this quiz. Ask them to assign it to you, or copy it.' }, 403);
