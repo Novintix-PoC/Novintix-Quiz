@@ -15,6 +15,7 @@ You do not need Azure access. The live site (`quiz-live` on Azure App Service) i
 1. Download the new build zip (`novintix-quiz-azure-<version>.zip`) into your **Downloads** folder. Leave the name as it is.
 2. Double-click **`Deploy to Azure.bat`** in the `Novintix-Quiz` folder. It will:
    - find the newest build zip in Downloads. If it is newer than what is in the folder, it asks to put it in (type **Y**). It replaces everything in the folder **except** `.git` and `.env`, so nothing needs deleting by hand
+   - tidy your **Downloads**: it keeps the 2 build zips you downloaded last and moves older `novintix-quiz-azure-*.zip` files to the **Recycle Bin** (restore one from there if you ever need it). Nothing else in Downloads is touched
    - check that this is the right repository, and that no settings file, key or certificate (`.env`, `env`, …) is being sent
    - refuse if the build number is the same as on GitHub
    - show the changes and ask you to type **Y**

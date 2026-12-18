@@ -162,7 +162,7 @@ window.QL.clockIST = (ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone
   let openOne = null;
   const close = () => { if (!openOne) return; openOne.pop.hidden = true; openOne.wrap.append(openOne.pop); openOne.btn.setAttribute('aria-expanded', 'false'); openOne = null; };
   document.addEventListener('click', (e) => { if (openOne && !openOne.wrap.contains(e.target) && !openOne.pop.contains(e.target)) close(); });
-  window.addEventListener('scroll', () => close(), { passive: true, capture: true });
+  window.addEventListener('scroll', (e) => { if (openOne && e.target instanceof Node && openOne.pop.contains(e.target)) return; close(); }, { passive: true, capture: true });
   window.addEventListener('resize', () => close());
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openOne) { const b = openOne.btn; close(); b.focus(); } });
   const make = (text, label) => {
@@ -180,15 +180,38 @@ window.QL.clockIST = (ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone
       document.body.append(pop);
       pop.hidden = false; btn.setAttribute('aria-expanded', 'true'); openOne = { wrap, btn, pop };
       const r = btn.getBoundingClientRect();
-      const w = Math.min(360, window.innerWidth * 0.8);
-      pop.style.top = `${r.bottom + 6}px`;
+      const w = Math.min(wrap.dataset.wide ? 560 : 360, window.innerWidth * 0.9);
+      if (wrap.dataset.wide) pop.style.maxWidth = `${w}px`;
+      // Fits in the window: below the button, or above it when there is more room there; long help scrolls inside.
+      const below = window.innerHeight - r.bottom - 14, above = r.top - 14;
+      pop.style.maxHeight = ''; pop.style.overflowY = '';
+      const tall = pop.offsetHeight || 0;
+      if (tall > below && above > below) {
+        const hgt = Math.min(tall, above);
+        pop.style.top = `${r.top - 6 - hgt}px`;
+        if (tall > above) { pop.style.maxHeight = `${above}px`; pop.style.overflowY = 'auto'; }
+      } else {
+        pop.style.top = `${r.bottom + 6}px`;
+        if (tall > below) { pop.style.maxHeight = `${Math.max(160, below)}px`; pop.style.overflowY = 'auto'; }
+      }
       pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
     });
     wrap.append(btn, pop);
     return wrap;
   };
   window.QL.info = (text) => make(text, '');
+  // A longer help (steps to follow): the bubble is wider. `steps` is a list of lines (text or nodes), shown numbered,
+  // with optional notes before and after.
   window.QL.infoLine = (text, label = 'Help') => { const d = document.createElement('div'); d.className = 'ql-info-line'; d.append(make(text, label)); return d; };
+  window.QL.infoSteps = (label, { intro = '', steps = [], notes = [] } = {}) => {
+    const box = document.createElement('span'); box.className = 'ql-steps';
+    const para = (t) => { const p = document.createElement('span'); p.className = 'ql-steps-p'; p.append(t); return p; };
+    if (intro) box.append(para(intro));
+    if (steps.length) { const ol = document.createElement('ol'); for (const st of steps) { const li = document.createElement('li'); li.append(...[].concat(st)); ol.append(li); } box.append(ol); }
+    for (const n of notes) box.append(para(n));
+    const w = make(box, label); w.dataset.wide = '1';
+    const d = document.createElement('div'); d.className = 'ql-info-line'; d.append(w); return d;
+  };
 })();
 window.QL.fmtIST = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' IST';
 window.QL.hhmmIST = (ms) => {

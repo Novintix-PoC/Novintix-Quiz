@@ -620,3 +620,10 @@ body.in-game .v2-shapes { display: none; }
 .ql-info-pop[hidden] { display: none; }
 .ql-info-line { margin: -2px 0 0; }
 h1 .ql-info, h2 .ql-info, h3 .ql-info { margin-left: 4px; }
+
+/* Steps inside a help bubble */
+.ql-steps { display: block; }
+.ql-steps ol { margin: 6px 0; padding-left: 20px; }
+.ql-steps li { margin: 3px 0; }
+.ql-steps .ql-steps-p { display: block; margin: 4px 0; }
+.ql-steps code { font-size: .85em; background: rgba(3, 60, 89, .07); padding: 1px 4px; border-radius: 4px; user-select: all; word-break: break-all; }

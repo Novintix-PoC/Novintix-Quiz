@@ -1,5 +1,5 @@
-# Deploy to Azure: puts the newest build from Downloads into this folder (if there is one), then sends this folder to
-# GitHub (branch main); GitHub Actions then puts it on Azure App Service.
+# Deploy to Azure: puts the newest build from Downloads into this folder (if there is one), tidies older build zips in
+# Downloads (keeps the 2 newest), then sends this folder to GitHub (branch main); GitHub Actions then puts it on Azure.
 # Run it with "Deploy to Azure.bat". Works with Windows PowerShell 5.1 and PowerShell 7.
 # 'Continue': git writes progress to stderr, which Windows PowerShell 5.1 would otherwise treat as an error.
 $ErrorActionPreference = 'Continue'
@@ -8,7 +8,7 @@ function Say($t, $c = 'Gray') { Write-Host $t -ForegroundColor $c }
 function Stop-Here($t) { Say ''; Say $t 'Red'; Say ''; Read-Host 'Press Enter to close'; exit 1 }
 function Invoke-Git { & git @args 2>&1; if ($LASTEXITCODE -ne 0) { Stop-Here "git $($args -join ' ') failed. See the message above." } }
 
-Say ''; Say '=== Quiz Live: deploy to Azure ===' 'Cyan'; Say ''
+Say ''; Say '=== Novintix Quiz Platform: deploy to Azure ===' 'Cyan'; Say ''
 
 # 1. Git and this repository
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Here 'Git is not installed. Install "Git for Windows" from https://git-scm.com/download/win, then run this again.' }
@@ -56,6 +56,24 @@ if ($newest -and (-not $here -or $newest.Info.version -ne $here)) {
     if (-not (Test-Path 'server.js') -or -not (Test-Path 'public/version.json')) { Stop-Here 'The zip did not unpack as expected. Download it again and run this again.' }
     Say "Build $($newest.Info.version) is now in this folder." 'Green'; Say ''
   } else { Say 'Keeping the files that are in this folder.'; Say '' }
+}
+
+# 1c. Tidy Downloads: keep the 2 build zips downloaded last; older ones go to the Recycle Bin (they can be restored
+#     from there). Only files named novintix-quiz-azure-*.zip are touched.
+if (Test-Path $downloads) {
+  $all = @(Get-ChildItem -Path $downloads -Filter 'novintix-quiz-azure-*.zip' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+  if ($all.Count -gt 2) {
+    $old = $all | Select-Object -Skip 2
+    $moved = 0
+    try { Add-Type -AssemblyName Microsoft.VisualBasic } catch { }
+    foreach ($f in $old) {
+      try {
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
+        $moved++
+      } catch { Say "  Could not move $($f.Name) to the Recycle Bin: $($_.Exception.Message)" 'Yellow' }
+    }
+    if ($moved) { Say "Tidied Downloads: $moved older build zip$(if ($moved -ne 1) { 's' }) moved to the Recycle Bin (kept the 2 newest: $($all[0].Name), $($all[1].Name))."; Say '' }
+  }
 }
 
 # 2. Never send the secret settings file

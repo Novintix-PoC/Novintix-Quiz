@@ -14,7 +14,29 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.1217 — current benchmark (built locally, not deployed)
+## 2026.12.18.1257 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.1217 and everything before it that was not deployed (data moves: take a backup first).
+
+Less text on the pages
+- **Teams alerts:**
+  - It is now two short cards, "Alerts in a Teams channel" and "Personal messages (optional)". Each shows just its address field, choices and buttons.
+  - The setup steps, the Power Automate expressions and the notes are behind "ⓘ How to get this address" and "ⓘ What this is and how to set it up".
+- **Groups → Teams chat:** the steps are behind "ⓘ How to link a chat".
+- **Help bubbles with steps are wider:**
+  - They open above the button when there is more room there, and always fit in the window.
+  - Long ones scroll inside, and scrolling inside no longer closes them.
+  - The expressions can be selected with one click.
+
+Deploy
+- **Deploy to Azure tidies Downloads:** after taking the newest build, it keeps the 2 build zips downloaded last and moves older `novintix-quiz-azure-*.zip` files to the Recycle Bin. Nothing else is touched. The deploy window now says "Novintix Quiz Platform". DEPLOY.md is updated.
+  - This takes effect from the deploy *after* the one that brings it in, because a deploy runs the script that was already in the folder.
+
+Checks: every suite passes (t1–t35). Screens checked: Teams alerts and New group, with the help open.
+
+---
+
+## 2026.12.18.1217 — built locally, not deployed (replaced by 2026.12.18.1257)
 
 Includes 2026.12.18.1205 and everything before it that was not deployed (data moves: take a backup first).
 
