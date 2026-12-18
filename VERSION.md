@@ -14,7 +14,67 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.0819 — current benchmark (built locally, not deployed)
+## 2026.12.18.0851 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.0819 (Claude key on System status), 0811 (banks moved into quizzes), 0755 (the new editor) and everything before that was not deployed. **Take a backup before deploying: this build moves data twice (banks into quizzes, then Self Assessments into one per quiz).**
+
+Self Assessment and Knowledge Tests are one feature: "Self Assessment"
+- **One per quiz,** set up in the quiz's **📝 Self Assessment** tab. The editor's tabs are now Questions · Quiz Battle settings · 📝 Self Assessment (L&D: Questions · Self Assessment).
+- **Settings:**
+  - **Title.**
+  - **Show the right answer:** after each question (the default for new ones: the person sees right or wrong and the explanation, then presses Next) or at the end (like an exam).
+  - **Which questions:** All (with "Keep the quiz's order", on by default), Some at random, or A mix by category and difficulty.
+  - **Time per question:** each question's own time (the default), the same for every question, or no limit.
+  - **Also:** optional total time, opening and closing dates, groups, and open or closed.
+- **Written answers are included** and marked by Claude, whether answers show after each question or at the end.
+- **Removed:** the Knowledge Tests menu item. Old buttons and links to that page open Quizzes with the "Self Assessment open" filter.
+- **Quizzes:**
+  - **Each card shows its Self Assessment:** "📝 Self Assessment · open / open until … / closed …", which opens the tab. A quiz without one has "📝 Set up a Self Assessment".
+  - **The old Self Assessment switch is gone from the cards.**
+  - **The filter is now:** Self Assessment open / not open / none.
+- **Results:**
+  - **Tabs:** Quiz Battles and Self Assessment (L&D: Self Assessment).
+  - **Earlier Self Assessments** (from before today) are listed below, with their retake requests.
+  - **Each person on an assessment's results page has "✍ Answers",** which opens their answers, where written answers can be re-marked.
+- **L&D accounts** start on Quizzes. The start page no longer sends them to the old Knowledge Tests page; before this fix that caused an endless loop. Their Quizzes page does not ask for live games.
+- **Wording:** "Knowledge Test" is now "Self Assessment" on screen, in reports, in Teams messages, in Teams retake alerts and in Excel file names. The folder of moved banks keeps the name "Knowledge Tests".
+- **The one-time move** (migrate:self2assess), done at the first request that reads quizzes, assessments or results:
+  - **A quiz that had both** keeps its test's settings. Its old Self Assessment code also opens it.
+  - **A quiz that had only Self Assessment** gets one with the same behaviour:
+    - all questions, in the quiz's order
+    - answers after each question
+    - each question's own time (or none)
+    - the same total time
+    - open if Self Assessment was on
+  - **Old links keep working:** 8-character Self Assessment links and codes open the new one (join box, /play and the old info route all point to it).
+  - **"Taken once per email" carries over:** someone who took the old Self Assessment can't take it again without a retake.
+  - **Waiting retake requests carry over.**
+  - **Earlier attempts and results stay as they were.**
+- **Server:**
+  - assessments have reveal, keepOrder and timing ('quiz', 'same' or 'none')
+  - attempts carry quizId, so Dashboard series and My results count them as Self Assessments
+  - the host's answers view (and written-answer marking) works for them
+
+Checks
+- **New, in a browser and on the server:** 25 checks. They cover:
+  - the old Self Assessment moved, its old link pointing to it, and its settings (after each question, own times)
+  - someone who took the old one counts as having taken it
+  - no Knowledge Tests menu
+  - "Set up a Self Assessment" on a card
+  - the tabs and the settings (answers after each question by default)
+  - setting it up, with its code
+  - a person sees the quiz's order and a question's own time (15 s), then the right answer and explanation, then Next
+  - switching to "at the end" (no answer shown)
+  - the host opening a person's answers
+  - the card line and the filter
+  - the Results tabs
+  - the L&D menu and editor tabs
+  - no stray "null"
+  - no page errors
+- **Updated for the change:** the Teams message wording; written answers included in assessments; Next pressed when answers show after each question.
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 25, 20, 10, 19, 22, 11, 8, 14 and 5.
+
+## 2026.12.18.0819 — built locally, not deployed (replaced by 2026.12.18.0851)
 
 Includes 2026.12.18.0811 (Knowledge Tests merged into Quizzes, which moves banks into quizzes: take a backup first) and everything before it that was not deployed.
 

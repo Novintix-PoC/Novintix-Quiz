@@ -35,6 +35,7 @@ export function createQbank(h) {
   const USED = (t, email) => 'qb:used:' + t + ':' + email;
   const RETAKE = (id) => 'qb:retake:' + id;
   const RETAKE_OF = (t, email) => 'qb:retakeof:' + t + ':' + email;
+  const QT = (quizId) => 'qb:quiztest:' + quizId; // a quiz's Self Assessment (its test id)
   const GRACE_MS = 1500; // a late answer within this grace still counts
   const MAX_DRAW = 100;
   const MAX_BANKS = 20;
@@ -73,7 +74,12 @@ export function createQbank(h) {
   // A test is found by its code, or by its old id (links made before codes existed still work).
   async function resolveTest(store, key) {
     const tid = (await store.get(CODE(String(key).toUpperCase()))) || key;
-    return store.get(TEST(tid));
+    const t = await store.get(TEST(tid));
+    if (t) return t;
+    // An older Self Assessment link (8 characters, or the quiz id): the quiz's Self Assessment now.
+    const quizId = (await store.get('practiceslug:' + String(key).toLowerCase())) || key;
+    const qt = await store.get(QT(quizId));
+    return qt ? store.get(TEST(qt)) : null;
   }
 
   function shuffle(a) {
@@ -179,23 +185,25 @@ export function createQbank(h) {
 
   const poolFor = (bank, d) => bank.filter((q) => (!d.category || String(q.category || '').toLowerCase() === d.category.toLowerCase()) && (!d.difficulty || d.difficulty === 'any' || q.difficulty === d.difficulty));
   // A test's questions: from its quiz (Knowledge Tests made from a quiz), or from its old question bank.
-  // Written answers are for Self Assessment only, so a test leaves them out.
   async function testPool(store, t) {
     if (t.quizId) {
       const qz = await store.get('quiz:' + t.quizId);
       if (!qz) return [];
       const { quiz } = normalizeQuiz(qz);
-      // The test's own time per question applies (not the quiz's Quiz Battle timers).
-      return quiz.questions.filter((q) => q.type !== 'essay').map((q, i) => { const { time, points, ...rest } = q; return { ...rest, id: q.id || 'q' + i }; });
+      // Written answers are included (Claude marks them). Each question keeps its own time; timingOf() decides.
+      return quiz.questions.map((q, i) => { const { points, ...rest } = q; return { ...rest, id: q.id || 'q' + i }; });
     }
     return bankQuestions(store, t.owner, t.bankId);
   }
   // How a test picks questions for each person: 'all' (every question, in a shuffled order), 'random' (count at
   // random), or 'mix' (rows of category and difficulty). Tests made before this keep their rows ('mix').
   const pickOf = (t) => (t.pick === 'all' || t.pick === 'random' ? t.pick : 'mix');
+  // Time per question: 'quiz' (each question's own time), 'same' (t.seconds for every question) or 'none'.
+  // Tests made before this have one time for every question (or none when seconds is 0).
+  const timingOf = (t) => (t.timing === 'quiz' || t.timing === 'none' || t.timing === 'same' ? t.timing : (t.seconds === 0 ? 'none' : 'same'));
   function pickQuestions(t, pool) {
     const k = pickOf(t);
-    if (k === 'all') return pool.length ? { picked: shuffle(pool.slice()) } : { error: 'This test has no questions yet.' };
+    if (k === 'all') return pool.length ? { picked: t.keepOrder ? pool.slice() : shuffle(pool.slice()) } : { error: 'This test has no questions yet.' };
     if (k === 'random') {
       if (pool.length < t.count) return { error: `This test needs ${t.count} questions; the quiz has ${pool.length}.` };
       return { picked: shuffle(pool.slice()).slice(0, t.count) };
@@ -429,7 +437,7 @@ ${e.status === 'failed' || e.status === 'off' ? '<p style="margin:8px 0 0;color:
 </div></td></tr>`;
     const rows = reportRows(att);
     const p100 = total ? Math.round((right / total) * 100) : 0;
-    const kind = att.source === 'self' ? 'Self Assessment' : att.source === 'course' ? (att.ldKind === 'module' ? 'Module quiz' : 'Final test') : 'Knowledge Test';
+    const kind = att.source === 'self' || att.quizId ? 'Self Assessment' : att.source === 'course' ? (att.ldKind === 'module' ? 'Module quiz' : 'Final test') : 'Knowledge Test';
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(att.title)} · Your results</title><link rel="stylesheet" href="/report.css"></head><body style="margin:0;background:#F4F7F9">
 <div class="rp"><div class="rp-tools tools"><span class="hint">Choose "Save as PDF" in the print window.</span><button onclick="window.print()">Save as PDF / Print</button></div>
 <div class="rp-sheet">
@@ -439,7 +447,7 @@ ${e.status === 'failed' || e.status === 'off' ? '<p style="margin:8px 0 0;color:
 <div class="rp-hero"><div class="rp-ring" style="--p:${p100};--rp-c:${p100 >= 70 ? '#12B76A' : p100 >= 40 ? '#F5A302' : '#E5383B'}"><span>${p100}%</span></div>
 <div><span class="rp-tag">${esc(kind)}</span><b class="big">You scored ${right} out of ${total}.</b><div class="rp-meta">Hi ${esc(att.name)}, here is how you did, question by question.</div></div></div>
 ${att.aiFeedback ? pfb.html(att.aiFeedback) : `<div class="tools" style="margin:14px 0;padding:12px 14px;border:1px dashed #f4a105;border-radius:10px;background:#fffaf0"><button id="ql-fb" onclick="(async function(b){b.disabled=true;b.textContent='Writing your feedback…';try{var r=await fetch('/api/qbank/a/${att.id}/feedback',{method:'POST'});var j=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(j.error||'Could not make the feedback');location.reload();}catch(e){b.disabled=false;b.textContent='✨ Get AI feedback';b.nextElementSibling.textContent=e.message;b.nextElementSibling.style.color='#b42318';}})(this)" style="font:inherit;font-weight:bold;padding:8px 14px;border-radius:8px;border:0;background:#f4a105;color:#1e2a33;cursor:pointer">✨ Get AI feedback</button> <span style="color:#6b7b86;font-size:13px">Personal tips on what you did well and what to revise, written from your answers.</span></div>`}
-${att.source === 'self' ? '' : breakdown('category', 'By category', 'Category') + '\n' + breakdown('difficulty', 'By difficulty', 'Difficulty')}
+${att.source === 'self' || (att.quizId && !att.questions.some((q) => q.category || q.difficulty)) ? '' : breakdown('category', 'By category', 'Category') + '\n' + breakdown('difficulty', 'By difficulty', 'Difficulty')}
 <h3 style="color:#033c59;margin:22px 0 8px">Question by question</h3>
 <table style="width:100%;border-collapse:collapse;font-size:14px">
 <tr style="background:#eef3f6;text-align:left"><th style="padding:6px">#</th><th style="padding:6px">Question</th><th style="padding:6px">Your answer</th><th style="padding:6px">Correct answer</th><th style="padding:6px;text-align:right">Points</th></tr>
@@ -453,7 +461,10 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
   async function testSettings(store, pool, b, existing) {
     const title = str(b.title, 120);
     if (!title) return { error: 'Give the test a title.' };
-    const seconds = Number(b.seconds) === 0 ? 0 : clampInt(b.seconds, 5, 240, 30); // 0 = no time limit
+    const timing = ['quiz', 'same', 'none'].includes(b.timing) ? b.timing : (Number(b.seconds) === 0 ? 'none' : 'same');
+    const seconds = timing === 'none' ? 0 : clampInt(b.seconds, 5, 240, 30); // used for 'same'
+    const reveal = b.reveal === undefined ? (existing ? !!existing.reveal : true) : !!b.reveal; // the right answer after each question
+    const keepOrder = !!b.keepOrder;
     const totalMinutes = Number(b.totalMinutes) > 0 ? clampInt(b.totalMinutes, 1, 600, 20) : 0; // 0 = no total time
     const pick = b.pick === 'all' || b.pick === 'random' ? b.pick : 'mix';
     let draw = [], total = 0, count = 0;
@@ -480,7 +491,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if (closesAt && endChanged && closesAt <= Date.now()) return { error: 'The end time has already passed.' };
     const groupIds = [...new Set((Array.isArray(b.groupIds) ? b.groupIds : []).map((x) => str(x, 60)).filter(Boolean))].slice(0, 20);
     for (const gid of groupIds) if (!(await store.get('group:' + gid))) return { error: 'One of the chosen groups no longer exists. Pick again.' };
-    return { settings: { title, seconds, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
+    return { settings: { title, seconds, timing, reveal, keepOrder: pick === 'all' && keepOrder, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
   }
 
   async function publicRoute({ store, request, url, p, m, body, domain, env }) {
@@ -510,7 +521,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       // The question types the test can draw, so the lobby can show how to answer each one. Types only, never answers.
       const bank = await testPool(store, t);
       const types = [...new Set((pickOf(t) === 'mix' ? (t.draw || []).flatMap((d) => poolFor(bank, d)) : bank).map((q) => q.type))];
-      return json({ title: t.title, seconds: t.seconds, totalMinutes: t.totalMinutes || 0, questions: pickOf(t) === 'all' ? bank.length : t.total, open: st === 'open', status: st, types,
+      return json({ title: t.title, seconds: timingOf(t) === 'none' ? 0 : timingOf(t) === 'quiz' ? null : t.seconds, reveal: !!t.reveal, selfAssessment: !!t.quizId, totalMinutes: t.totalMinutes || 0, questions: pickOf(t) === 'all' ? bank.length : t.total, open: st === 'open', status: st, types,
         opensAt: t.opensAt || null, closesAt: t.closesAt || null, restricted: (t.groupIds || []).length > 0 });
     }
     if ((mm = p.match(/^\/api\/qbank\/t\/([\w-]+)\/start$/)) && m === 'POST') {
@@ -548,9 +559,12 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
         await store.delete(RETAKE_OF(t.id, email));
       }
       const now = Date.now();
+      const timing = timingOf(t);
       const att = {
-        id: randHex(16), testId: t.id, owner: t.owner, title: t.title, name, email,
-        seconds: t.seconds, untimed: t.seconds === 0, questions: picked.map(prepare), answers: [], index: 0, score: 0, done: false,
+        id: randHex(16), testId: t.id, owner: t.owner, title: t.title, name, email, ...(t.quizId ? { quizId: t.quizId } : {}),
+        reveal: !!t.reveal, // the right answer after each question (the next timer starts on Next)
+        seconds: timing === 'same' ? t.seconds : 30, untimed: timing === 'none',
+        questions: picked.map((q) => prepare(timing === 'quiz' ? q : (({ time, ...rest }) => rest)(q))), answers: [], index: 0, score: 0, done: false,
         startedAt: now, clock: newClock(t.totalMinutes || 0, now),
       };
       att.deadline = nextDeadline(att, now);
@@ -695,7 +709,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       if (!att) return json({ error: 'Attempt not found' }, 404);
       if (!att.done) return json({ error: 'Finish the test first.' }, 409);
       if (att.aiFeedback) return json(att.aiFeedback);
-      const f = pfb.facts(att.source === 'self' ? 'Self assessment' : 'Question bank test', att.title, reportRows(att));
+      const f = pfb.facts(att.source === 'self' || att.quizId ? 'Self assessment' : 'Question bank test', att.title, reportRows(att));
       const rec = await pfb.make(env, store, f);
       return locked(att.id, async () => {
         const fresh = await store.get(ATT(att.id));
@@ -751,7 +765,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     const notFound = () => json({ error: 'Not found' }, 404);
     const editOnly = () => json({ error: 'Only the bank owner or the admin can do that. Ask them if something needs changing.' }, 403);
     const allTests = async () => [...(await store.list({ prefix: 'qb:test:' })).values()];
-    const shape = (t) => ({ ...t, bankId: t.quizId ? null : refOf(t.owner, t.bankId), pick: pickOf(t) });
+    const shape = (t) => ({ ...t, bankId: t.quizId ? null : refOf(t.owner, t.bankId), pick: pickOf(t), timing: timingOf(t), reveal: !!t.reveal });
     const routeRef = (s) => { try { return decodeURIComponent(s); } catch { return ''; } };
 
     // ---- topic banks: your own, plus banks assigned to you; the admin sees every host's banks.
@@ -890,13 +904,14 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
         // A Knowledge Test made from a quiz: one per quiz.
         const qa = await quizAccess(str(b.quizId, 60));
         if (!qa) return json({ error: 'Quiz not found' }, 404);
-        if ((await allTests()).some((x) => x.quizId === qa.quiz.id)) return json({ error: 'This quiz already has a Knowledge Test. Change its settings instead.' }, 409);
+        if ((await allTests()).some((x) => x.quizId === qa.quiz.id)) return json({ error: 'This quiz already has a Self Assessment. Change its settings instead.' }, 409);
         const s = await testSettings(store, await testPool(store, { quizId: qa.quiz.id }), b, null);
         if (s.error) return json({ error: s.error }, 400);
         const code = await newTestCode(store);
         const t = { id: randHex(6), code, owner: qa.owner, createdBy: me.id, quizId: qa.quiz.id, bankId: null, ...s.settings, open: b.open !== false, createdAt: Date.now() };
         await store.put(TEST(t.id), t);
         await store.put(CODE(code), t.id);
+        await store.put(QT(t.quizId), t.id);
         return json(shape(t));
       }
       const a = await bankAccess(b.bank);
@@ -1101,5 +1116,54 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     });
   }
 
-  return { publicRoute, hostRoute, newTestCode, startSelf, selfRecord, USED, ATT, cleanQuestion, startCustom, reportRows, refresh, publicQuestion, hostMark, scoreOf };
+  // Once: Self Assessment and Knowledge Tests become one "Self Assessment" per quiz (a test record with quizId).
+  //   - A quiz with a test keeps the test's settings; its Self Assessment code also opens it.
+  //   - A quiz with only Self Assessment gets a test like it: all questions in quiz order, the right answer after each,
+  //     each question's own time (or none), the same total time, open if Self Assessment was on; its code still works.
+  //   - Who has taken it (once per email) and waiting retake requests carry over. Earlier attempts stay as they are.
+  async function practiceToAssessments(store) {
+    const tests = [...(await store.list({ prefix: 'qb:test:' })).values()].filter(Boolean);
+    const byQuiz = new Map(tests.filter((t) => t.quizId).map((t) => [t.quizId, t]));
+    for (const t of byQuiz.values()) if (!(await store.get(QT(t.quizId)))) await store.put(QT(t.quizId), t.id);
+    const selfQuizIds = new Set([...(await store.list({ prefix: 'qb:attempt:' })).values()].filter((a) => a && a.source === 'self').map((a) => a.quizId));
+    const moved = [];
+    for (const q of (await store.list({ prefix: 'quiz:' })).values()) {
+      if (!q || q.selfMovedTo) continue;
+      const had = q.practiceOn || q.practiceSlug || selfQuizIds.has(q.id);
+      if (!had) continue;
+      let t = byQuiz.get(q.id);
+      if (t) {
+        moved.push({ quiz: q.id, test: t.id, merged: true });
+      } else {
+        const code = await newTestCode(store);
+        t = { id: randHex(6), code, owner: q.owner || null, createdBy: q.owner || null, quizId: q.id, bankId: null, title: q.title || 'Self Assessment',
+          pick: 'all', keepOrder: true, reveal: true, timing: q.noQuestionTimer ? 'none' : 'quiz', seconds: 30, count: 0, draw: [], total: (q.questions || []).length,
+          totalMinutes: q.practiceTotalMinutes || 0, groupIds: [], opensAt: null, closesAt: null, open: !!q.practiceOn, createdAt: Date.now() };
+        await store.put(TEST(t.id), t);
+        await store.put(CODE(code), t.id);
+        await store.put(QT(q.id), t.id);
+        moved.push({ quiz: q.id, test: t.id, merged: false });
+      }
+      if (q.practiceSlug) await store.put('practiceslug:' + q.practiceSlug, q.id); // the old code keeps opening it
+      // Once per email: those who took the Self Assessment count as having taken this one.
+      for (const [k, v] of await store.list({ prefix: 'qb:used:' + q.id + ':' })) {
+        const email = k.slice(('qb:used:' + q.id + ':').length);
+        if (!(await store.get(USED(t.id, email)))) await store.put(USED(t.id, email), v);
+      }
+      // Waiting retake requests become requests for this one.
+      for (const [k, v] of await store.list({ prefix: 'retake:' + q.id + ':' })) {
+        if (!v || !v.email) continue;
+        if (!(await store.get(RETAKE_OF(t.id, v.email)))) {
+          const rq = { id: randHex(4), testId: t.id, owner: t.owner, title: t.title, email: v.email, name: v.name || '', status: 'pending', at: v.requestedAt || Date.now() };
+          await store.put(RETAKE(rq.id), rq);
+          await store.put(RETAKE_OF(t.id, v.email), rq.id);
+        }
+        await store.delete(k);
+      }
+      await store.put('quiz:' + q.id, { ...q, selfMovedTo: t.id });
+    }
+    return moved;
+  }
+
+  return { publicRoute, hostRoute, newTestCode, startSelf, selfRecord, USED, ATT, QT, cleanQuestion, startCustom, reportRows, refresh, publicQuestion, hostMark, scoreOf, practiceToAssessments };
 }

@@ -36,7 +36,7 @@ export function createMyResults(store) {
       if (!who) continue;
       const total = (a.questions || []).length;
       const right = (a.answers || []).filter((x) => x && x.correct).length;
-      const item = { kind: a.source === 'self' ? 'self' : 'test', id: a.id, title: a.title || '', at: a.finishedAt || a.startedAt || 0, right, total, pct: pctOf(right, total), report: `/api/qbank/a/${a.id}/report` };
+      const item = { kind: a.source === 'self' || a.quizId ? 'self' : 'test', id: a.id, title: a.title || '', at: a.finishedAt || a.startedAt || 0, right, total, pct: pctOf(right, total), report: `/api/qbank/a/${a.id}/report` };
       add(who, item);
     }
     for (const list of by.values()) list.sort((x, y) => y.at - x.at);

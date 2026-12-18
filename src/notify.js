@@ -10,7 +10,7 @@
 const KEY = 'notify:teams';
 export const EVENTS = {
   hostreq: 'New host requests (and requests for more hosting time)',
-  retake: 'Retake requests (Knowledge Tests and Self Assessments)',
+  retake: 'Retake requests (Self Assessments)',
   health: 'System warnings (storage over 80%, database not answering, many errors)',
 };
 const HOSTS = ['.logic.azure.com', '.powerplatform.com', '.powerautomate.com', '.api.powerplatform.com', '.webhook.office.com'];
@@ -90,7 +90,7 @@ export function createNotifier(store, { baseUrl = '', fetchImpl = fetch } = {}) 
       const tid = (await store.get('qb:code:' + mm[1].toUpperCase())) || mm[1];
       const t = await store.get('qb:test:' + tid);
       const email = String(b.email || '').toLowerCase();
-      return send('retake', `${b.name || email} asked to retake a Knowledge Test`, [['Who', `${b.name || ''} (${email})`], ['Test', t && t.title]], '/host', 'Open retake requests');
+      return send('retake', `${b.name || email} asked to retake a Self Assessment`, [['Who', `${b.name || ''} (${email})`], ['Test', t && t.title]], '/host', 'Open retake requests');
     }
   }
   async function practiceTitle(slug) {

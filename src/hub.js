@@ -780,6 +780,18 @@ export class HubCore {
   // Once: every question bank becomes a quiz (in the "Knowledge Tests" folder, with its owner and shares), and the
   // bank's tests take their questions from that quiz from then on. Test codes, links, attempts and retakes are
   // unchanged. The banks themselves are kept (not shown) as they were.
+  // Self Assessment and Knowledge Tests become one Self Assessment per quiz (after banks became quizzes).
+  async selfOnce() {
+    if (this.selfDone) return;
+    await this.banksToQuizzesOnce();
+    if (await this.ctx.storage.get('migrate:self2assess')) { this.selfDone = true; return; }
+    if (!this.selfRun) this.selfRun = (async () => {
+      const moved = await this.qb.practiceToAssessments(this.ctx.storage);
+      await this.ctx.storage.put('migrate:self2assess', { at: Date.now(), moved });
+      this.selfDone = true;
+    })().finally(() => { this.selfRun = null; });
+    await this.selfRun;
+  }
   async banksToQuizzesOnce() {
     if (this.banksDone || (await this.ctx.storage.get('migrate:banks2quizzes'))) { this.banksDone = true; return; }
     const st = this.ctx.storage;
@@ -906,6 +918,8 @@ export class HubCore {
       return new Response(new Blob(parts, { type: meta.type }), { headers: { 'Content-Type': meta.type, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' } });
     }
 
+    // Before anything that reads Self Assessments or tests (public links included): the one-time moves.
+    if (/^\/api\/(qbank|practice-quiz|join-code|quizzes|practice-attempts|dashboard|my\/)/.test(p)) await this.selfOnce();
     // Question-bank tests (public part): players start and answer; correct answers stay on the server.
     if (p.startsWith('/api/qbank/t/') || p.startsWith('/api/qbank/a/')) {
       const r = await this.qb.publicRoute({ store: this.ctx.storage, request, url, p, m, body, domain: String(this.env.ALLOWED_EMAIL_DOMAIN || '').toLowerCase(), env: this.env });
@@ -928,12 +942,15 @@ export class HubCore {
         const slug = raw.toLowerCase();
         const quizId = await this.ctx.storage.get('practiceslug:' + slug);
         const q = quizId ? await this.ctx.storage.get('quiz:' + quizId) : null;
+        const tid = q ? await this.ctx.storage.get(this.qb.QT(q.id)) : null;
+        const t = tid ? await this.ctx.storage.get('qb:test:' + tid) : null;
+        if (t) return json({ type: 'bank', path: '/play?code=' + t.code }); // now the quiz's Self Assessment
         if (!q || !q.practiceOn) return json({ error: 'No open self assessment quiz has this code.' }, 404);
         return json({ type: 'self', path: '/play?code=' + slug });
       }
       if (raw.length === 10) {
         const code = raw.toUpperCase();
-        if (!(await this.ctx.storage.get('qb:code:' + code))) return json({ error: 'No Knowledge Test has this code.' }, 404);
+        if (!(await this.ctx.storage.get('qb:code:' + code))) return json({ error: 'No Self Assessment has this code.' }, 404);
         return json({ type: 'bank', path: '/play?code=' + code });
       }
       return json({ error: 'Check the code and try again.' }, 400);
@@ -941,7 +958,11 @@ export class HubCore {
 
     // Practice (public): anyone with the link can take a practice quiz once per email, with timers and answers after each question.
     if ((mm = p.match(/^\/api\/practice-quiz\/([\w-]+)$/)) && m === 'GET') {
-      const q = await this.ctx.storage.get('quiz:' + (await this.practiceQuizId(mm[1])));
+      const qid0 = await this.practiceQuizId(mm[1]);
+      const tid0 = await this.ctx.storage.get(this.qb.QT(qid0));
+      const t0 = tid0 ? await this.ctx.storage.get('qb:test:' + tid0) : null;
+      if (t0) return json({ moved: t0.code }); // an old link: the page opens the quiz's Self Assessment instead
+      const q = await this.ctx.storage.get('quiz:' + qid0);
       if (!q) return json({ error: 'Quiz not found' }, 404);
       // The lobby needs the same fields as a question-bank test: the question types (never answers), not the timings.
       return json({ title: q.title, questions: q.questions.length, count: q.questions.length, open: !!q.practiceOn, status: q.practiceOn ? 'open' : 'closed',
@@ -1083,7 +1104,7 @@ export class HubCore {
     // Battles or switch on Self Assessment.
     const ldQuiz = (p === '/api/quizzes' || /^\/api\/quizzes\/[\w-]+(\/(pin|export))?$/.test(p) || p === '/api/quizzes/organise' || (p === '/api/images' && m === 'POST'));
     if ((me.role === 'ld' || me.role === 'ldlead') && !(p === '/api/auth/me' || p.startsWith('/api/qbank') || p.startsWith('/api/groups') || p.startsWith('/api/people')
-      || p === '/api/departments' || p === '/api/teams/status' || p === '/api/teams/announce' || ldQuiz)) return json({ error: 'L&D accounts work on Knowledge Tests only.' }, 403);
+      || p === '/api/departments' || p === '/api/teams/status' || p === '/api/teams/announce' || ldQuiz)) return json({ error: 'L&D accounts work on quizzes and Self Assessments only.' }, 403);
     // People signed in with Microsoft who are not hosts (or whose access has not started or has ended): only their requests.
     if (me.role === 'member') {
       // Dashboard series shared with them (by email or group) they can view, like a host can.
@@ -1132,7 +1153,7 @@ export class HubCore {
       return json({ ok: true, imported: n, expected: head.records });
     }
     if (p.startsWith('/api/qbank')) {
-      await this.banksToQuizzesOnce();
+      await this.selfOnce();
       const r = await this.qb.hostRoute({ store: this.ctx.storage, me, request, url, p, m, body, hostIds, share });
       if (r) return r;
     }
@@ -1426,7 +1447,7 @@ export class HubCore {
     }
     if (p === '/api/quizzes' && m === 'GET') {
       await this.quizRunsOnce();
-      await this.banksToQuizzesOnce();
+      await this.selfOnce();
       // Each quiz's Knowledge Test, if it has one (shown on its card).
       const kts = new Map();
       for (const t of (await this.ctx.storage.list({ prefix: 'qb:test:' })).values()) if (t && t.quizId) kts.set(t.quizId, { id: t.id, open: !!t.open, code: t.code, closesAt: t.closesAt || null, opensAt: t.opensAt || null });
@@ -1670,7 +1691,7 @@ export class HubCore {
         const ldLead = me.role === 'ldlead' && ['ld', 'ldlead'].includes(((await this.getUser(t.owner)) || {}).role);
         if (!(me.role === 'admin' || t.owner === me.id || ldLead || (bk && isShared(bk.assignedTo, me)))) return json({ error: 'Test not found' }, 404);
         if (t.closesAt && t.closesAt <= Date.now()) return json({ error: 'This test has closed.' }, 409);
-        what = { kindLabel: 'Knowledge Test', title: t.title, code: t.code, link: `${base}/play?code=${t.code}`, minutes: t.totalMinutes || 0 };
+        what = { kindLabel: 'Self Assessment', title: t.title, code: t.code, link: `${base}/play?code=${t.code}`, minutes: t.totalMinutes || 0 };
         groupIds = t.groupIds || [];
       } else return json({ error: 'Choose what to announce.' }, 400);
       if (Array.isArray(b.groupIds)) groupIds = b.groupIds.map((x) => str(x, 60)).filter(Boolean).slice(0, 20);
@@ -1792,7 +1813,7 @@ export class HubCore {
         const view = m === 'GET' && (p === '/api/dashboard/series' || /^\/api\/dashboard\/series\/[\w-]{36}(\/data)?$/.test(p));
         if (!view) return forbidden();
       }
-      const selfAttempts = async () => [...(await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()].filter((a) => a.source === 'self' && a.done);
+      const selfAttempts = async () => [...(await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()].filter((a) => (a.source === 'self' || (a.quizId && a.source !== 'course')) && a.done);
       // What can go into a series: saved battles, and self-assessment quizzes with their finished attempts.
       if (p === '/api/dashboard/sources' && m === 'GET') {
         const battles = [...(await this.ctx.storage.list({ prefix: 'result:' })).values()].filter((r) => r.finished !== false)
@@ -1941,7 +1962,7 @@ export class HubCore {
     // The quiz owner or the admin marks a written answer by hand (replacing Claude's marks for that answer).
     if ((mm = p.match(/^\/api\/practice-attempts\/([\w-]+)\/mark$/)) && m === 'POST') {
       const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
-      if (!att || att.source !== 'self') return json({ error: 'Self assessment attempt not found' }, 404);
+      if (!att || !(att.source === 'self' || att.quizId)) return json({ error: 'Self assessment attempt not found' }, 404);
       const rec = this.qb.selfRecord(att);
       if (!this.canSeePractice(rec, me)) return json({ error: 'Self assessment attempt not found' }, 404);
       if (!this.canDeletePractice(rec, me)) return json({ error: 'Only the quiz owner or the admin can change marks.' }, 403);
@@ -1952,7 +1973,7 @@ export class HubCore {
     }
     if ((mm = p.match(/^\/api\/practice-attempts\/([\w-]+)$/))) {
       const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
-      if (!att || att.source !== 'self') return json({ error: 'Self assessment attempt not found' }, 404);
+      if (!att || !(att.source === 'self' || att.quizId)) return json({ error: 'Self assessment attempt not found' }, 404);
       const rec = this.qb.selfRecord(att);
       if (!this.canSeePractice(rec, me)) return json({ error: 'Self assessment attempt not found' }, 404);
       if (m === 'GET') return json({ ...rec, canDelete: this.canDeletePractice(rec, me) });

@@ -39,17 +39,23 @@
 
     // The player who has joined, and the test info. Nothing is recorded on the server until Start test is pressed.
     let joined = null;
+    let revealing = self;        // the right answer is shown after each question
+    let selfLike = self;         // a quiz's Self Assessment (worded as one)
 
     async function start() {
       plain();
       const info = await call(INFO);
+      // An older Self Assessment link: the quiz's Self Assessment now has its own code.
+      if (info.ok && info.data.moved) { location.replace('/play?code=' + encodeURIComponent(info.data.moved)); return; }
+      if (info.ok && !self) { revealing = !!info.data.reveal; selfLike = !!info.data.selfAssessment || revealing; }
       if (!info.ok) { app.innerHTML = `<h2>${self ? 'Quiz not found' : 'Test not found'}</h2><p class="qt-muted">Check the link you were given.</p>`; return; }
       if (!info.data.open) {
         const d = info.data;
+        const what = selfLike ? 'This self assessment' : 'This test';
         const msg = self ? 'Self assessment is closed for this quiz right now.'
-          : d.status === 'before' && d.opensAt ? `This test opens on ${istDate(d.opensAt)}. Come back then.`
-          : d.status === 'after' && d.closesAt ? `This test ended on ${istDate(d.closesAt)}.`
-          : 'This test is closed right now.';
+          : d.status === 'before' && d.opensAt ? `${what} opens on ${istDate(d.opensAt)}. Come back then.`
+          : d.status === 'after' && d.closesAt ? `${what} ended on ${istDate(d.closesAt)}.`
+          : `${what} is closed right now.`;
         app.innerHTML = `<h2 style="margin-top:0">${esc(d.title)}</h2><p class="qt-muted">${esc(msg)}</p>`;
         return;
       }
@@ -84,16 +90,16 @@
       plain();
       window.QLSoloLobby.show(app, {
         title: joined.info.title,
-        tag: course ? (joined.info.kind === 'module' ? 'Module quiz' : 'Final test') + (joined.info.test ? ' · test run' : '') : self ? 'Self assessment' : '',
+        tag: course ? (joined.info.kind === 'module' ? 'Module quiz' : 'Final test') + (joined.info.test ? ' · test run' : '') : selfLike ? 'Self assessment' : '',
         label: 'Start test',
         facts: QL.quizFacts({ count: joined.info.questions || joined.info.count || 0, totalMinutes: joined.info.totalMinutes || 0, seconds: self && joined.info.seconds !== 0 ? null : joined.info.seconds }) + (Array.isArray(joined.info.types) && joined.info.types.includes('essay') ? ' · includes written answers: write in your own words; they are marked on the points you cover' : ''),
         attention: (course && joined.info.kind === 'module' ? 'Practice: after each answer you see the correct answer and press Next. It does not count toward your result.'
           : course ? `There is no time limit per question unless shown above. You pass with ${joined.info.passMark}% or more and get your certificate.` : null)
-          || (self && joined.info && joined.info.seconds === 0 ? 'There is no time limit per question: each one waits for your answer. Then you see the correct answer and press Next.'
-          : self ? 'Each question ends when you answer or time runs out. Then you see the correct answer and press Next.'
+          || (revealing && joined.info && joined.info.seconds === 0 ? 'There is no time limit per question: each one waits for your answer. Then you see the correct answer and press Next.'
+          : revealing ? 'Each question ends when you answer or time runs out. Then you see the correct answer and press Next.'
           : joined.info && joined.info.seconds === 0 ? 'There is no time limit per question. Each question moves on when you submit your answer.'
           : 'Each question ends when you answer or time runs out.')
-          + (joined.info && joined.info.totalMinutes > 0 ? ` The whole ${self ? 'self assessment' : 'test'} must be finished within ${joined.info.totalMinutes} minute${joined.info.totalMinutes === 1 ? '' : 's'}; the clock starts when you press Start${self ? ' and stops while you read each answer' : ''}. When it runs out, the questions left count as not answered.` : ''),
+          + (joined.info && joined.info.totalMinutes > 0 ? ` The whole ${selfLike ? 'self assessment' : 'test'} must be finished within ${joined.info.totalMinutes} minute${joined.info.totalMinutes === 1 ? '' : 's'}; the clock starts when you press Start${self ? ' and stops while you read each answer' : ''}. When it runs out, the questions left count as not answered.` : ''),
         onStart: startAttempt,
       });
       const status = app.querySelector('.lobby-status');
@@ -233,7 +239,7 @@
       if (state.done) {
         plain();
         app.innerHTML = `
-          <h2 style="margin-top:0">${self ? 'Self Assessment finished' : 'Knowledge Test finished'}</h2>
+          <h2 style="margin-top:0">${selfLike ? 'Self Assessment finished' : 'Test finished'}</h2>
           <p style="font-size:1.2rem">You scored <b>${state.score}</b> out of ${state.total}.</p>
           ${state.timedOut ? `<p class="tclock red" style="animation:none">⏱ Time ran out after ${state.answered} of ${state.total} questions answered.</p>` : ''}
           <div class="card center stack">
