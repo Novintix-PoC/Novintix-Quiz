@@ -41,6 +41,7 @@
     let joined = null;
     let revealing = self;        // the right answer is shown after each question
     let selfLike = self;         // a quiz's Self Assessment (worded as one)
+    let skippedNote = '';        // shown once on the next question
 
     async function start() {
       plain();
@@ -222,7 +223,7 @@
       if (state.done && state.marking > 0) {
         // Written answers are still being marked: wait here, then show the result with their marks.
         plain();
-        app.innerHTML = `<div class="card center stack" style="max-width:560px;margin:40px auto"><div class="qt-spin" aria-hidden="true"></div><h3 style="margin:0">Marking your written answer${state.marking === 1 ? '' : 's'}…</h3><p class="muted small" style="margin:0">Your result will show in a moment.</p></div>`;
+        app.innerHTML = `<div class="card center stack" style="max-width:560px;margin:40px auto"><div class="qt-spin" aria-hidden="true"></div><h3 style="margin:0">The system is checking your written answer${state.marking === 1 ? '' : 's'}…</h3><p class="muted small" style="margin:0">Your result will show in a moment.</p></div>`;
         const id = state.id;
         let tries = 0;
         const poll = async () => {
@@ -280,11 +281,11 @@
             <p class="muted small">Type one answer. Capitals, accents and punctuation do not matter.</p>
             <button id="qt-submit" class="primary big full">Submit answer</button></div>`;
       } else if (q.type === 'essay') {
-        // A written answer: kept in this browser as it is typed (a reload does not lose it), marked by Claude.
+        // A written answer: kept in this browser as it is typed (a reload does not lose it), marked by the system.
         const saved = typeof draft === 'string' ? draft : (store.get(essayKey()) || '');
         draft = saved;
         body = `<div class="stack">
-            <p class="center" style="margin:0">Write your answer in your own words${q.maxWords ? ` (up to ${q.maxWords} words)` : ''}. It is marked on the points it covers, not on exact wording.</p>
+            <p class="center" style="margin:0">Write your answer in your own words${q.maxWords ? ` (up to ${q.maxWords} words)` : ''}.</p>
             <textarea id="qt-essay" rows="10" maxlength="8000" placeholder="Write your answer here" aria-label="Your written answer" spellcheck="true">${esc(saved)}</textarea>
             <div class="row" style="justify-content:space-between;gap:8px"><span class="muted small">Pasting is turned off: write it yourself.</span><span id="qt-words" class="small" aria-live="polite"></span></div>
             <button id="qt-submit" class="primary big full">Submit answer</button></div>`;
@@ -329,7 +330,7 @@
             ${q.image && q.type !== 'pic' ? `<img class="qimg" src="${esc(q.image)}" alt="">` : ''}
             ${total ? '<div class="timer" id="tbar"><i></i></div>' : ''}
           </div>
-          <div class="card qright">${body}<div id="qt-err" class="qt-err"></div></div>
+          <div class="card qright">${skippedNote ? `<p class="qt-review warn" role="alert">${esc(skippedNote)}</p>` : ''}${body}<div id="qt-err" class="qt-err"></div></div>
         </div>`;
 
       const tick = () => {
@@ -357,9 +358,9 @@
     // A written answer's marks: each key point with ✓ / ✗, the reason, and the words of yours that earned it.
     function essayMarks(f) {
       const model = f.modelAnswer ? `<details class="qt-model"><summary>Model answer</summary><p>${esc(f.modelAnswer)}</p></details>` : '';
-      if (f.pending) return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">It is still being marked. Your marks will be on your result at the end.</p>${model}`;
+      if (f.pending) return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">The system is still checking it. Your marks will be on your result at the end.</p>${model}`;
       const m = f.mark;
-      if (m.status === 'failed' || m.status === 'off') return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">It could not be marked automatically just now. The host will mark it, and your result will update.</p>${model}`;
+      if (m.status === 'failed' || m.status === 'off') return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">It could not be checked just now. The host will mark it, and your result will update.</p>${model}`;
       const full = m.max && m.got === m.max, none = !m.got;
       return `<h2 style="margin:0;color:${full ? 'var(--good-text)' : none ? 'var(--bad-text)' : 'inherit'}">${full ? '✔' : none ? '✖' : '✍'} ${m.got} of ${m.max} marks</h2>
         <ul class="kp">${m.points.map((p) => `<li class="${p.met ? 'ok' : 'no'}"><b>${p.met ? '✓' : '✗'} ${esc(p.text)}</b> <span class="muted small">${p.marks} of ${p.of}</span>
@@ -375,7 +376,7 @@
       app.className = 'play qt-bare';
       app.innerHTML = `<div class="qsplit">
           <div class="card qleft">
-            <div class="row" style="gap:8px;flex-wrap:wrap"><span class="pill">Question ${answered.index + 1} of ${answered.total}</span>${next.clock ? `<span class="tclock paused ${QL.clockTone(next.clock.left, next.clock.ms)}" title="The clock is stopped while you read the answer">⏸ ${QL.clockText(next.clock.left)} left</span>` : ''}</div>
+            <div class="row" style="gap:8px;flex-wrap:wrap"><span class="pill">Question ${answered.index + 1} of ${answered.total}</span>${next.clock ? `<span class="tclock paused ${QL.clockTone(next.clock.left, next.clock.ms)}" title="The clock is stopped while you read the answer">⏳ ${QL.clockText(next.clock.left)} left</span>` : ''}</div>
             <div class="qtext">${esc(answered.question.text)}</div>
           </div>
           <div class="card qright stack">
@@ -389,14 +390,35 @@
                 }).join('')}</ul>`
               : f.essay ? '' : `<p style="margin:0">Correct answer: <b>${esc(f.correctText)}</b></p>`}
             ${f.rationale ? (f.essay ? `<div class="qt-why ok"><b>Explanation</b><p>${esc(f.rationale)}</p></div>` : `<div class="qt-why ${f.correct ? 'ok' : ''}"><b>${f.correct ? 'Why this is right' : 'Why this is not right'}</b><p>${esc(f.rationale)}</p></div>`) : ''}
+            ${!next.done && next.reviewUntil ? '<p id="qt-review" class="qt-review" role="status" aria-live="polite"></p>' : ''}
             <button id="qt-next" class="primary big full">${next.done ? 'See my result' : 'Next question →'}</button>
           </div>
         </div>`;
+      // Review time: 30 seconds to read with every timer paused; after that the next question's time is running.
+      const rv = document.getElementById('qt-review');
+      if (rv && next.reviewUntil) {
+        const mmss = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+        const nextMs = (next.seconds || 0) * 1000;
+        const paint = () => {
+          const now = Date.now() + offset;
+          const left = next.reviewUntil - now;
+          if (left > 0) { rv.className = 'qt-review'; rv.textContent = `⏳ Review time ${mmss(left)} (timer paused). After that, the next question's time starts.`; return; }
+          if (!nextMs) { rv.className = 'qt-review warn'; rv.textContent = next.clock ? '⏱ The total time is running again. Press Next when ready.' : 'Press Next when ready.'; return; }
+          const rest = nextMs - (now - next.reviewUntil);
+          rv.className = 'qt-review warn';
+          rv.textContent = rest > 0 ? `⏱ Next question: ${mmss(rest)} left. Press Next.` : '⏱ The time for the next question has run out.';
+        };
+        paint();
+        timer = setInterval(paint, 250);
+      }
       document.getElementById('qt-next').onclick = async (e) => {
+        clearInterval(timer);
         e.currentTarget.disabled = true;
         if (next.done) { state = next; render(); return; }
         const r = await call(`/api/qbank/a/${next.id}/next`, { method: 'POST' });
         syncClock(r.data.now);
+        // The next question's time ran out during review: it was skipped (no answer).
+        if (r.data.done ? !next.done : r.data.index > next.index) skippedNote = `The time for question ${next.index + 1} ran out while you were reviewing, so it was skipped.`;
         state = { ...r.data, id: next.id };
         draft = null; selLeft = null;
         render();
@@ -463,6 +485,7 @@
       };
       const submit = document.getElementById('qt-submit');
       if (submit) submit.onclick = () => submitNow(q);
+      skippedNote = '';
     }
 
     // i < 0 empties slot k. Each left item goes in at most one slot, and each slot holds at most one item.
@@ -517,9 +540,9 @@
       clearInterval(timer);
       const answered = state;
       const isEssay = answered.question && answered.question.type === 'essay';
-      if (isEssay && answer) {
+      if (isEssay && answer && revealing) {
         plain(); app.className = 'play qt-bare';
-        app.innerHTML = '<div class="card center stack" style="max-width:560px;margin:40px auto"><div class="qt-spin" aria-hidden="true"></div><h3 style="margin:0">Marking your answer…</h3><p class="muted small" style="margin:0">Claude is checking it against the key points. This takes a few seconds.</p></div>';
+        app.innerHTML = '<div class="card center stack" style="max-width:560px;margin:40px auto"><div class="qt-spin" aria-hidden="true"></div><h3 style="margin:0">The system is checking your answer…</h3><p class="muted small" style="margin:0">⏳ Your timer is paused.</p></div>';
       }
       const r = await call(`/api/qbank/a/${state.id}/answer`, { method: 'POST', body: { answer } });
       if (isEssay && r.ok) store.del(essayKey(answered));

@@ -18,7 +18,6 @@
   let code = ((param('code') || codeFromPath || '').toUpperCase().trim());
   let name = param('name') || store.get('ql:name') || '';
   let avatar = store.get('ql:avatar') || '';
-  let myFeedback = ''; // AI feedback HTML once made (kept across redraws of the end screen)
   const AVATAR_OPTIONS = [['\u{1f469}', 'Woman'], ['\u{1f468}', 'Man'], ['\u{1f467}', 'Girl'], ['\u{1f466}', 'Boy'], ['\u{1f469}\u{200d}\u{1f393}', 'Woman student'], ['\u{1f468}\u{200d}\u{1f393}', 'Man student'], ['\u{1f469}\u{200d}\u{1f52c}', 'Woman scientist'], ['\u{1f468}\u{200d}\u{1f52c}', 'Man scientist'], ['\u{1f469}\u{200d}\u{1f3a8}', 'Woman artist'], ['\u{1f468}\u{200d}\u{1f3a8}', 'Man artist'], ['\u{1f469}\u{200d}\u{1f4bb}', 'Woman coder'], ['\u{1f468}\u{200d}\u{1f4bb}', 'Man coder'], ['\u{1f469}\u{200d}\u{1f680}', 'Woman astronaut'], ['\u{1f468}\u{200d}\u{1f680}', 'Man astronaut'], ['\u{1f469}\u{200d}\u{1f373}', 'Woman chef'], ['\u{1f468}\u{200d}\u{1f373}', 'Man chef'], ['\u{1f469}\u{200d}\u{1f3eb}', 'Woman teacher'], ['\u{1f468}\u{200d}\u{1f3eb}', 'Man teacher'], ['\u{1f469}\u{200d}\u{1f527}', 'Woman engineer'], ['\u{1f468}\u{200d}\u{1f527}', 'Man engineer'], ['\u{1f469}\u{200d}\u{1f4bc}', 'Woman project manager'], ['\u{1f468}\u{200d}\u{1f4bc}', 'Man project manager'], ['\u{1f9d2}', 'Child'], ['\u{1f9d3}', 'Grown-up'], ['\u{1f6e0}\u{fe0f}', 'Developer'], ['\u{1f9ea}', 'Tester'], ['\u{1f31f}', 'Star'], ['\u{1f680}', 'Rocket'], ['\u{1f30d}', 'Save Earth'], ['\u{1f3c3}', 'Jogging'], ['\u{1f3c5}', 'Athlete'], ['\u{1f984}', 'Unicorn'], ['\u{1f427}', 'Penguin'], ['\u{1f981}', 'Lion'], ['\u{1f42f}', 'Tiger'], ['\u{1f436}', 'Dog'], ['\u{1f431}', 'Cat'], ['\u{1f43c}', 'Panda'], ['\u{1f430}', 'Rabbit'], ['\u{1f9f8}', 'Teddy']];
   let avatarErr = '';
   let avatarOpen = false; // the choose-avatar pop-up
@@ -587,24 +586,8 @@
         h('h3', { style: 'margin:0' }, 'Your report'),
         h('p', { class: 'muted small', style: 'margin:0' }, 'Your answers, the correct answers and your points. Open it and choose Save as PDF.'),
         h('div', { class: 'ctl', style: 'justify-content:center' },
-          myFeedback ? null : h('button', { onclick: (e) => getFeedback(e) }, '✨ Get AI feedback'),
           h('button', { class: 'primary', onclick: (e) => getReport(e) }, '🖨 Save as PDF')),
-        (() => { const box = h('div', { id: 'ai-fb', class: 'ai-fb' }); box.innerHTML = myFeedback || ''; return box; })(),
         h('p', { class: 'muted small', style: 'margin:0' }, 'This result is kept in ', h('a', { href: '/me', target: '_blank', rel: 'noopener' }, 'My results'), ' after the host saves the game.')) : null);
-  }
-
-  // Personal AI feedback: what went well and what to revise. Made once, then also included in the report.
-  function getFeedback(e) {
-    const btn = e && e.currentTarget;
-    if (btn) { btn.disabled = true; btn.textContent = 'Writing your feedback…'; }
-    socket.emit('player:feedback', {}, (res) => {
-      if (btn) { btn.disabled = false; btn.textContent = '✨ Get AI feedback'; }
-      if (!res || !res.ok) { QL.toast((res && res.error) || 'Could not make the feedback'); return; }
-      myFeedback = res.html;
-      const box = document.getElementById('ai-fb');
-      if (box) { box.innerHTML = res.html; box.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-      if (btn) btn.remove();
-    });
   }
 
   // Opens this player's own report in a new tab. They choose "Save as PDF / Print" there.

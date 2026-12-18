@@ -7,7 +7,7 @@
  * App settings (Azure → Configuration → Application settings; a .env file next to this one works locally):
  *   MONGODB_URI, SESSION_SECRET (32+ characters), ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET,
  *   ENTRA_REDIRECT_URI (https://<site>/auth/redirect), BASE_URL, INITIAL_ADMIN_EMAIL, UPLOAD_DIR (/home/uploads).
- *   Optional: ALLOWED_EMAIL_DOMAIN, PLAYER_SIGNIN=0 (players join without signing in), AZURE_OPENAI_* (AI feedback).
+ *   Optional: ALLOWED_EMAIL_DOMAIN, PLAYER_SIGNIN=0 (players join without signing in).
  */
 import 'dotenv/config';
 import fs from 'node:fs';
@@ -23,7 +23,6 @@ import { connectDB, getDB, getClient, closeDB } from './src/db.js';
 import { createAuthRouter, requireAuth, entraConfigured } from './src/auth.js';
 import { MongoStore } from './src/mongo-store.js';
 import { HubCore, joinRewrite } from './src/hub.js';
-import { createAzureAI } from './src/azure-openai.js';
 import { markingStatus, saveStoredKey, removeStoredKey } from './src/marking.js';
 import { moveAccounts } from './src/accounts.js';
 import { createMyResults } from './src/my-results.js';
@@ -89,7 +88,6 @@ async function start() {
     ENTRA_CLIENT_ID: process.env.ENTRA_CLIENT_ID || (TEST_SIGNIN ? 'test' : ''),
     ENTRA_CLIENT_SECRET: process.env.ENTRA_CLIENT_SECRET || (TEST_SIGNIN ? 'test' : ''),
     PLAYER_SIGNIN: PLAYER_SIGNIN ? '1' : '',
-    AI: createAzureAI(process.env),
     // Marking written answers with Claude (src/marking.js). The key stays in .env.
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
     ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL || '',
@@ -299,7 +297,7 @@ async function start() {
   });
   setInterval(() => { for (const ws of wss.clients) { try { ws.ping(); } catch { /* closed */ } } }, 30000).unref();
 
-  server.listen(PORT, () => console.log(`[Server] Quiz Live on http://localhost:${PORT} · Microsoft sign-in ${entraConfigured() ? 'on' : TEST_SIGNIN ? 'TEST' : 'NOT SET UP'} · players sign in: ${PLAYER_SIGNIN ? 'yes' : 'no'} · AI ${process.env.AZURE_OPENAI_ENDPOINT ? 'Azure OpenAI' : 'built-in text'}`));
+  server.listen(PORT, () => console.log(`[Server] Quiz Live on http://localhost:${PORT} · Microsoft sign-in ${entraConfigured() ? 'on' : TEST_SIGNIN ? 'TEST' : 'NOT SET UP'} · players sign in: ${PLAYER_SIGNIN ? 'yes' : 'no'}`));
 }
 
 async function shutdown(signal) {

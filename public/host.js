@@ -229,7 +229,7 @@ let shuffleDraft = null;
     return h('header', { class: 'page-head' },
       h('div', { class: 'page-title' },
         h('button', { class: 'menu-btn', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', onclick: () => openMenu(current) }, h('span', { 'aria-hidden': 'true' }, '☰'), ' Menu'),
-        h('div', { class: 'page-words' }, h('h1', null, title), sub ? h('p', { class: 'muted small' }, sub) : null)),
+        h('div', { class: 'page-words' }, h('h1', null, title, sub ? QL.info(sub) : null))),
       actions.length ? h('div', { class: 'page-actions' }, ...actions) : null);
   }
   // The header of a page opened from a list: a Back button, the title and its actions.
@@ -525,7 +525,7 @@ let shuffleDraft = null;
     const card = h('div', { class: 'stack' }, qbRetakesCard(retakes, showHistory));
     const results = h('div', { class: 'card stack' },
       h('h3', { class: 'card-h' }, `Self Assessments${list.length ? ` (${list.length})` : ''}`),
-      h('p', { class: 'muted small' }, 'Open a test for the summary and each player’s report: how many took it, how each category and difficulty did, and each player’s score. ⬇ Excel downloads everyone’s scores.'));
+      QL.infoLine('Open a test for the summary and each player’s report: how many took it, how each category and difficulty did, and each player’s score. ⬇ Excel downloads everyone’s scores.'));
     if (!list.length) { results.append(h('p', { class: 'muted' }, 'No Self Assessment has been taken yet.')); card.append(results); return card; }
     const sorted = [...list].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
     const LIMIT = 5;
@@ -634,7 +634,7 @@ let shuffleDraft = null;
       x.canDelete ? h('button', { class: 'danger icon-btn', title: 'Delete this result', 'aria-label': `Delete ${x.name}'s result`, onclick: (ev) => QL.armed(ev.currentTarget, '🗑?', () => deleteQuizResults([x])) }, '🗑') : null);
     return h('div', { class: 'card stack' },
       h('h3', { class: 'card-h' }, 'Self assessment'),
-      h('p', { class: 'muted small' }, 'One line for each quiz, covering everyone who took it. Open the list to see each person’s report and CSV. ⬇ Excel downloads everyone for that quiz; 🗑 deletes everyone’s results for it. Each email can take a quiz once.'),
+      QL.infoLine('One line for each quiz, covering everyone who took it. Open the list to see each person’s report and CSV. ⬇ Excel downloads everyone for that quiz; 🗑 deletes everyone’s results for it. Each email can take a quiz once.'),
       rows.length
         ? h('div', { class: 'stack' }, rows.map((e) => {
           const deletable = e.rows.filter((x) => x.canDelete);
@@ -714,7 +714,7 @@ let shuffleDraft = null;
   function retakesCard(list) {
     return h('div', { class: 'card stack', id: 'sa-retakes' },
       h('h3', { class: 'card-h' }, `Retake requests${list.length ? ` (${list.length})` : ''}`),
-      h('p', { class: 'muted small' }, 'People who finished a self-assessment quiz and asked to try again. Allow a retake to let them start again.'),
+      QL.infoLine('People who finished a self-assessment quiz and asked to try again. Allow a retake to let them start again.'),
       list.length
         ? h('div', { class: 'qlist' }, list.map((r) => h('div', { class: 'qrow' },
           h('span', { class: 't' }, r.name, h('span', { class: 'muted small' }, ` · ${r.email} · ${r.title} · ${QL.fmtIST(r.requestedAt)}`)),
@@ -847,7 +847,7 @@ let shuffleDraft = null;
     const mk = w.mark || {};
     const pts = w.keyPoints.map((k, n) => ({ ...k, ...(mk.points && mk.points[n] ? mk.points[n] : { met: false, reason: '', quote: '' }) }));
     const ticks = pts.map((x) => !!x.met);
-    const who = { marked: `Marked by Claude (${mk.by || 'Claude'})`, host: 'Marked by hand', marking: 'Being marked…', failed: 'Claude could not mark it: please mark it', off: 'Marking is not connected: please mark it', empty: 'No answer written' }[mk.status] || '';
+    const who = { marked: 'Marked by the system', host: 'Marked by hand', marking: 'Being marked…', failed: 'The system could not mark it: please mark it', off: 'Marking is not connected: please mark it', empty: 'No answer written' }[mk.status] || '';
     const got = h('b');
     const paintGot = () => { got.textContent = `${pts.reduce((t, x, n) => t + (ticks[n] ? x.marks : 0), 0)} of ${pts.reduce((t, x) => t + x.marks, 0)} marks`; };
     paintGot();
@@ -1117,7 +1117,7 @@ let shuffleDraft = null;
         h('div', { class: 'xl-dialog card stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Import people' },
           h('h3', { style: 'margin:0' }, `${found.length} ${found.length === 1 ? 'person' : 'people'} found in ${fname}`),
           bad ? h('p', { class: 'gx-bad', style: 'margin:0' }, `${bad} row${bad === 1 ? ' has' : 's have'} a missing or invalid email. They are marked ⚠ in the list so you can fix them.`) : null,
-          h('p', { class: 'muted', style: 'margin:0' }, 'Add them below the people already in the group, or replace the whole list. Nothing is saved until you press Save group.'),
+          QL.infoLine('Add them below the people already in the group, or replace the whole list. Nothing is saved until you press Save group.'),
           h('div', { class: 'row' }, h('button', { onclick: close }, 'Cancel'), h('span', { class: 'spacer' }),
             h('button', { onclick: () => apply(true) }, 'Replace list'),
             h('button', { class: 'primary', onclick: () => apply(false) }, 'Add to list'))));
@@ -1161,7 +1161,7 @@ let shuffleDraft = null;
     const deptBox = h('div', { class: 'gx-dept' },
       h('label', null, '🏢 From Entra ID departments'), deptSel,
       h('label', { class: 'check' }, syncBox, syncLbl), deptNote,
-      h('p', { class: 'muted small', style: 'margin:0' }, 'Departments come from each person\'s Microsoft account when they sign in, so only people who have signed in at least once are listed.'));
+      QL.infoLine('Departments come from each person\'s Microsoft account when they sign in, so only people who have signed in at least once are listed.'));
     const teams = h('input', { type: 'url', value: gr.teamsUrl || '', placeholder: 'Optional: the address of this group\'s Teams chat workflow', autocomplete: 'off', spellcheck: 'false', oninput: (e) => { gr.teamsUrl = e.target.value.trim(); } });
     const search = h('input', { type: 'search', placeholder: 'Find in this group', 'aria-label': 'Find in this group', oninput: (e) => { filter = e.target.value.trim().toLowerCase(); paintRows(); } });
     async function save() {
@@ -1198,7 +1198,7 @@ let shuffleDraft = null;
               h('li', null, 'Pick "Send webhook alerts to a chat" (for a channel: "Post to a channel when a webhook request is received"), then Next and Add workflow.'),
               h('li', null, 'Copy the web address it shows and paste it here.')),
             teams,
-            h('p', { class: 'muted small', style: 'margin:0' }, 'When a Quiz Battle or Self Assessment for this group opens, "Tell people in Teams" can post it in this chat. Leave empty for none.'))),
+            QL.infoLine('When a Quiz Battle or Self Assessment for this group opens, "Tell people in Teams" can post it in this chat. Leave empty for none.'))),
         deptBox,
         h('div', { class: 'gx-tools' },
           h('button', { onclick: () => { gr.rows.push(blank()); paintRows({ row: gr.rows.length - 1, col: 0 }); } }, '＋ Add row'),
@@ -1206,7 +1206,7 @@ let shuffleDraft = null;
           h('button', { onclick: () => fileIn.click() }, '⬆ Import Excel or CSV'),
           id ? h('button', { onclick: download }, '⬇ Download as Excel') : null,
           h('span', { class: 'spacer' }), search),
-        h('p', { class: 'muted small', style: 'margin:0' }, 'Start typing a name or email to pick from people who have signed in before (their department fills in too). Or type in the table, or copy rows in Excel (Name, Email and Department columns) and paste them into any cell. Department is optional; it is filled in from Entra ID when people sign in. Enter moves to the next row. Rows marked ⚠ need fixing before you save; empty rows are ignored.'),
+        QL.infoLine('Start typing a name or email to pick from people who have signed in before (their department fills in too). Or type in the table, or copy rows in Excel (Name, Email and Department columns) and paste them into any cell. Department is optional; it is filled in from Entra ID when people sign in. Enter moves to the next row. Rows marked ⚠ need fixing before you save; empty rows are ignored.'),
         h('div', { class: 'gx-wrap' }, h('table', { class: 'gx' },
           h('thead', null, h('tr', null, h('th', { class: 'gx-n' }, '#'), h('th', null, 'Name'), h('th', null, 'Email'), h('th', null, 'Department'), h('th', { class: 'gx-st' }, ''), h('th'))),
           tbody), deptList),
@@ -1223,22 +1223,10 @@ let shuffleDraft = null;
     let r;
     try { r = await api('GET', `/api/results/${id}`); } catch (e) { if (e.message !== 'AUTH') { mount(app, h('p', { class: 'err' }, e.message)); } return; }
     const qs = r.questions;
-    // AI feedback the players asked for after the game (saved by email, or by name without one).
-    const fbs = r.feedback || {};
-    const fbOf = (p) => fbs[p.email ? String(p.email).toLowerCase() : 'name:' + String(p.name || '').trim().toLowerCase()];
-    const showFb = (p, fb) => {
-      const body = h('div', { class: 'ai-fb' }); body.innerHTML = fb.html;
-      const ov = h('div', { class: 'qb-modal', onclick: (e) => { if (e.target === ov) ov.remove(); } },
-        h('div', { class: 'card stack qb-modal-box', style: 'max-width:640px;max-height:90vh;overflow:auto', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Feedback for ${p.name}` },
-          h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, `Feedback for ${p.name}`), h('span', { class: 'spacer' }), h('button', { onclick: () => ov.remove() }, 'Close')), body));
-      document.body.append(ov);
-    };
-    const anyFb = r.players.some((p) => fbOf(p));
     const table = h('table', { class: 'results' },
-      h('thead', null, h('tr', null, ['Rank', 'Name', 'Email', 'Score', 'Correct', ...(anyFb ? ['AI feedback'] : []), 'Left page', ...qs.map((_, i) => `Q${i + 1}`)].map((t) => h('th', null, t)))),
+      h('thead', null, h('tr', null, ['Rank', 'Name', 'Email', 'Score', 'Correct', 'Left page', ...qs.map((_, i) => `Q${i + 1}`)].map((t) => h('th', null, t)))),
       h('tbody', null, r.players.map((p) => h('tr', null,
         h('td', null, p.rank), h('td', null, p.name), h('td', null, p.email || '—'), h('td', null, QL.fmtNum(p.score)), h('td', null, p.correctCount),
-        anyFb ? h('td', null, fbOf(p) ? h('button', { class: 'small', onclick: () => showFb(p, fbOf(p)) }, '✨ View') : h('span', { class: 'muted small' }, '—')) : null,
         h('td', null, p.away ? h('span', { class: 'away-flag', title: 'Times the player left the quiz page while a question was open' }, `⚠ ${p.away}× (Q${(p.awayQs || []).join(', Q')})${p.panel ? ` · side panel ${p.panel}×` : ''}`) : '—'),
         ...qs.map((_, i) => h('td', null, p.results[i] ? QL.fmtNum(p.results[i].points) : '—'))))));
     const del = h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Delete this saved game for good?', async () => {
@@ -1629,7 +1617,7 @@ let shuffleDraft = null;
       const ov = h('div', { class: 'qb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add this game to a Dashboard series' },
         h('div', { class: 'card stack qb-modal-box db-ask', style: 'max-width:520px' },
           h('h3', { style: 'margin:0' }, '📈 Add this game to a Dashboard series?'),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'It then counts in that series\' ranking. You can also do this later under Dashboard → Edit events.'),
+          QL.infoLine('It then counts in that series\' ranking. You can also do this later under Dashboard → Edit events.'),
           ticks.length ? h('div', { class: 'db-ask-list' }, ...ticks.map(({ x, cb }) => h('label', { class: 'db-ask-item' }, cb, h('span', null, h('b', null, x.name), h('small', { class: 'muted' }, `${x.battles} game${x.battles === 1 ? '' : 's'} so far`))))) : null,
           h('div', { class: 'stack', style: 'gap:4px' }, h('label', { class: 'db-ask-item' }, newOn, h('span', null, h('b', null, 'New series'))), newName),
           h('div', { class: 'stack', style: 'gap:4px' }, h('label', { class: 'small' }, 'Who organized this game? (optional)'), org),
@@ -1864,7 +1852,7 @@ let shuffleDraft = null;
       } }, 'Save and check');
       const form = (title) => h('div', { class: 'stack', style: 'gap:8px' },
         h('b', null, title),
-        h('p', { class: 'muted small', style: 'margin:0' }, 'From platform.claude.com → API keys. It is checked with Anthropic, then kept in the app’s database scrambled with the app’s own secret. It is never shown again here: only its last 4 characters.'),
+        QL.infoLine('From platform.claude.com → API keys. It is checked with Anthropic, then kept in the app’s database scrambled with the app’s own secret. It is never shown again here: only its last 4 characters.'),
         h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, keyIn, modelSel, saveKey), err);
       const removeBtn = h('button', { class: 'danger', onclick: (e) => QL.armed(e.currentTarget, 'Remove the key? Marking stops.', async () => {
         try { await api('DELETE', '/api/admin/marking/key'); QL.toast('Key removed. Written answers now wait for you to mark them.'); showStatus(); } catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); }
@@ -1876,7 +1864,7 @@ let shuffleDraft = null;
         h('div', { class: 'row', style: 'gap:10px;align-items:center' }, h('h3', { style: 'margin:0' }, '✍ Written-answer marking'), h('span', { class: 'spacer' }),
           h('span', { class: `st-pill ${mk.on ? 'good' : 'warn'}` }, status)),
         mk.on ? h('div', { class: 'stack', style: 'gap:6px' }, line('Today', mk.today), line('Last 30 days', mk.month),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'Written answers in Self Assessments are marked by Claude against their key points. The cost is an estimate from the words sent and received; your Claude Console shows the exact bill.')) : null,
+          QL.infoLine('Written answers in Self Assessments are marked by Claude against their key points. The cost is an estimate from the words sent and received; your Claude Console shows the exact bill.')) : null,
         mk.broken ? h('p', { class: 'small err', style: 'margin:0' }, 'The saved key can no longer be read (the app’s secret was changed). Paste it again below.') : null,
         mk.source === 'app' ? h('div', { class: 'stack', style: 'gap:8px' },
           h('p', { class: 'muted small', style: 'margin:0' }, `Saved ${mk.stored && mk.stored.savedAt ? QL.fmtIST(mk.stored.savedAt) : ''} on this page.`),
@@ -1912,7 +1900,7 @@ let shuffleDraft = null;
       });
       return h('div', { class: 'card stack' },
         h('h3', { style: 'margin:0' }, '🎮 Load during games'),
-        h('p', { class: 'muted small', style: 'margin:0' }, 'The highest values while each Quiz Battle ran, read every 5 seconds. Players: most connected at once, of everyone who joined. Processor: share of the plan\'s processor. Slowest: the longest the server was held up before it could answer (under 100 ms is not noticeable). Games: how many ran at the same time. Kept for 90 days.'),
+        QL.infoLine('The highest values while each Quiz Battle ran, read every 5 seconds. Players: most connected at once, of everyone who joined. Processor: share of the plan\'s processor. Slowest: the longest the server was held up before it could answer (under 100 ms is not noticeable). Games: how many ran at the same time. Kept for 90 days.'),
         list.length ? table(['Game', 'When', 'Players', 'Memory', 'Processor', 'Slowest', 'Games', ''], rows)
           : h('p', { class: 'muted small', style: 'margin:0' }, 'No games recorded yet. The next Quiz Battle will appear here.'));
     };
@@ -1953,10 +1941,10 @@ let shuffleDraft = null;
             try { await api('PUT', '/api/admin/status/settings', { dbLimitMB: dbIn.value === '' ? 0 : Number(dbIn.value), diskLimitMB: Number(diskIn.value), memLimitMB: Number(memIn.value) }); QL.toast('Saved'); showStatus(); }
             catch (ex) { if (ex.message !== 'AUTH') err.textContent = ex.message; } } },
           h('h3', { style: 'margin:0' }, '⚙ Limits'),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'For the percentages and the warnings. Ask IT for the MongoDB Atlas tier. Basic B1 gives 10 GB of disk (10240 MB) and 1.75 GB of memory (1792 MB).'),
+          QL.infoLine('For the percentages and the warnings. Ask IT for the MongoDB Atlas tier. Basic B1 gives 10 GB of disk (10240 MB) and 1.75 GB of memory (1792 MB).'),
           h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:end' }, h('div', null, h('label', null, 'Database limit (MB)'), h('div', { class: 'row', style: 'gap:6px' }, dbIn, preset))),
           h('div', { class: 'row', style: 'gap:16px;flex-wrap:wrap' }, h('div', null, h('label', null, 'File storage limit (MB)'), diskIn), h('div', null, h('label', null, 'Memory (MB)'), memIn)),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'Warnings go to your Teams alerts channel when storage passes 80%, the database stops answering, or there are more than 20 errors in an hour; each at most once a day. Turn them on or off in Menu → Teams alerts ("System warnings").'),
+          QL.infoLine('Warnings go to your Teams alerts channel when storage passes 80%, the database stops answering, or there are more than 20 errors in an hour; each at most once a day. Turn them on or off in Menu → Teams alerts ("System warnings").'),
           err, h('div', null, h('button', { class: 'primary', type: 'submit' }, 'Save limits')))));
   }
 
@@ -2051,7 +2039,7 @@ let shuffleDraft = null;
             h('li', null, 'Add "Apply to each" (called "For each" in the new designer). As its input, use the expression: ', h('code', null, "triggerBody()?['recipients']")),
             h('li', null, 'Inside it, add "Post card in a chat or channel" (Microsoft Teams): Post as Flow bot · Post in Chat with Flow bot · Recipient: the expression ', h('code', null, "item()?['email']"), ' · Adaptive Card: the expression ', h('code', null, "string(triggerBody()?['card'])")),
             h('li', null, 'Save. Open the trigger again, copy its web address, and paste it below.')),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'The messages come from the Workflows bot and run under the account that made the flow. If that person leaves, make it again from another account (a shared account is best). Big groups take a few minutes.'),
+          QL.infoLine('The messages come from the Workflows bot and run under the account that made the flow. If that person leaves, make it again from another account (a shared account is best). Big groups take a few minutes.'),
           h('div', null, h('label', null, 'Personal messages workflow address'), players),
           err2,
           h('div', { class: 'ctl' },
@@ -2160,7 +2148,7 @@ let shuffleDraft = null;
           h('div', { class: 'oc-row' }, FILTERS.filter((f) => f[0] === 'all' || f[0] === hostsFilter || count(f)).map((f) => h('button', { class: 'oc' + (hostsFilter === f[0] ? ' on' : ''), 'aria-pressed': String(hostsFilter === f[0]), onclick: () => { hostsFilter = f[0]; showHosts(); } }, `${f[1]} ${count(f)}`))),
           h('button', { class: 'hosts-add', onclick: addHost }, '＋ Add host')),
         shown.length ? h('ul', { class: 'hlist' }, shown.map(rowOf)) : h('p', { class: 'muted', style: 'margin:12px 16px' }, 'Nobody matches.')),
-      h('p', { class: 'muted small', style: 'text-align:center' }, 'People who need to host only for a while ask through Request to host; approve them in Host requests.'));
+      QL.infoLine('People who need to host only for a while ask through Request to host; approve them in Host requests.'));
   }
 
   // A separate window listing every problem in the uploaded file. It scrolls, so long files show all their errors.
@@ -2571,12 +2559,12 @@ let shuffleDraft = null;
         const edited = () => { q.kpSource = 'host'; delete q.kpFor; };
         const stale = byClaude && q.kpFor !== undefined && String(q.rationale || '').trim() !== String(q.kpFor || '').trim();
         answerUi = h('div', { class: 'stack essay-ed' },
-          h('p', { class: 'muted small', style: 'margin:0' }, '✍ Self Assessment only (a Quiz Battle leaves it out). People write in their own words. Claude marks each answer against the key points below and quotes the words that earn each mark. The question counts as 1 in the score, in proportion to the marks.'),
+          QL.infoLine('✍ Self Assessment only (a Quiz Battle leaves it out). People write in their own words. The system marks each answer against the key points below and quotes the words that earn each mark. The question counts as 1 in the score, in proportion to the marks.'),
           h('div', { class: 'row', style: 'gap:8px;align-items:baseline;flex-wrap:wrap' },
             h('label', { style: 'margin:0' }, q.keyPoints.length ? `Key points (${total} mark${total === 1 ? '' : 's'} in all)` : 'Key points'),
-            h('span', { class: 'muted small' }, !q.keyPoints.length ? 'Claude makes these from the explanation when you press Save.'
-              : stale ? 'The explanation has changed: Claude will make new key points when you save.'
-              : byClaude ? 'Made by Claude from your explanation. Change any if needed.' : 'Set by you. They stay as they are when the explanation changes.')),
+            h('span', { class: 'muted small' }, !q.keyPoints.length ? 'The system makes these from the explanation when you press Save.'
+              : stale ? 'The explanation has changed: the system will make new key points when you save.'
+              : byClaude ? 'Made by the system from your explanation. Change any if needed.' : 'Set by you. They stay as they are when the explanation changes.')),
           ...q.keyPoints.map((k, n) => h('div', { class: 'optrow' },
             h('span', { class: 'muted', style: 'min-width:1.5em' }, `${n + 1}.`),
             h('input', { type: 'text', maxlength: 200, value: k.text, 'aria-label': `Key point ${n + 1}`, oninput: (e) => { k.text = e.target.value; edited(); } }),
@@ -2597,7 +2585,7 @@ let shuffleDraft = null;
         answerUi = h('div', { class: 'stack' },
           h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!q.open, onchange: (e) => { q.open = e.target.checked; renderEditor(); } }), 'Any answer is correct (for slogans, names or opinions, with no single right answer)'),
           q.open
-            ? h('p', { class: 'muted small' }, 'Every player who types something scores. The dashboard shows all the answers so you can read them out.')
+            ? QL.infoLine('Every player who types something scores. The dashboard shows all the answers so you can read them out.')
             : acceptedAnswersBox(q));
       }
       return h('div', { class: 'card qcard stack' },
@@ -2642,8 +2630,8 @@ let shuffleDraft = null;
             ...[['', 'Difficulty: none'], ['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']].map(([v, l]) => h('option', { value: v, selected: (q.difficulty || '') === v }, l)))),
         field(q.type === 'pic' ? 'Picture (required: players tap the right spot on it)' : 'Picture (optional)', pictureUi(q)),
         q.type === 'essay'
-          ? field('Explanation: what a good answer says (required). Claude makes the key points from it; the person sees it after answering.', h('textarea', { rows: 6, maxlength: 2000, value: q.rationale || '', placeholder: 'e.g. Stop the machine at once and keep people away. Report it to the supervisor. Do not restart until the guard is fixed and checked.', oninput: (e) => { q.rationale = e.target.value; } }))
-          : field('Explanation (optional, shown to every player after they answer; press Enter for a new line)', h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
+          ? field(h('span', null, 'Explanation: what a good answer says ', QL.info('Required for a written answer. The system makes the key points from it, and the person sees it after answering.')), h('textarea', { rows: 6, maxlength: 2000, value: q.rationale || '', placeholder: 'e.g. Stop the machine at once and keep people away. Report it to the supervisor. Do not restart until the guard is fixed and checked.', oninput: (e) => { q.rationale = e.target.value; } }))
+          : field(h('span', null, 'Explanation (optional) ', QL.info('Shown to every player after they answer. Press Enter for a new line.')), h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
         answerUi,
         isBank && !isCourse && moveLiveFor === q.id ? movePanel(q) : null);
     };
@@ -2800,7 +2788,7 @@ let shuffleDraft = null;
         })(),
         // No timer per question (live games and self assessment). Speed scoring needs a timer, so it is off meanwhile.
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!qz.noQuestionTimer, onchange: (e) => { qz.noQuestionTimer = e.target.checked; renderEditor(); } }), 'No timer per question'),
-        qz.noQuestionTimer ? h('p', { class: 'muted small', style: 'margin:-4px 0 0 30px' }, 'Live: a question stays open until everyone has answered or you press Reveal. Self assessment: each question waits for the player\'s answer. The total time, if set, still applies. The question time limits below are kept for later.') : null,
+        qz.noQuestionTimer ? QL.infoLine('Live: a question stays open until everyone has answered or you press Reveal. Self assessment: each question waits for the player\'s answer. The total time, if set, still applies. The question time limits below are kept for later.') : null,
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.speedScoring !== false, disabled: !!qz.noQuestionTimer, onchange: (e) => { qz.speedScoring = e.target.checked; } }), qz.noQuestionTimer ? 'Speed scoring: off while there is no timer per question (every correct answer gets full points)' : 'Speed scoring: faster correct answers earn more points (down to half)'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: qz.streakBonus !== false, onchange: (e) => { qz.streakBonus = e.target.checked; } }), 'Streak bonus: +100 per answer in a row, up to +500')),
 
@@ -2822,7 +2810,7 @@ let shuffleDraft = null;
     };
     return h('div', { class: 'card stack' },
       h('h3', { class: 'card-h', style: 'margin:0' }, 'Self Assessment'),
-      h('p', { class: 'muted small', style: 'margin:0' }, 'Anyone with the link takes the whole quiz on their own, sees the right answer after each question, and gets their report. Each email takes it once; you can allow retakes. Written answers are marked by Claude.'),
+      QL.infoLine('Anyone with the link takes the whole quiz on their own, sees the right answer after each question, and gets their report. Each email takes it once; you can allow retakes. Written answers are marked by Claude.'),
       h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:center' }, ...practiceControls(qz, after).filter(Boolean)),
       qz.practiceOn ? h('p', { class: 'muted small', style: 'margin:0' }, `Code ${qz.practiceSlug || qz.id}. Results are in Results → Self Assessment.`) : null);
   }
@@ -2922,7 +2910,7 @@ let shuffleDraft = null;
             h('button', { onclick: () => { resultsTab = 'qb'; showHistory(); } }, '📊 Results'))) : null,
         h('div', { class: 'card stack kt-form' },
           h('h3', { class: 'card-h', style: 'margin:0' }, t ? 'Settings' : 'Set up a Self Assessment for this quiz'),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'A link where each person takes the quiz on their own and gets their report. One go per email (you can allow retakes). Written answers are marked by Claude. It uses the saved questions, so save the quiz after changing them.'),
+          QL.infoLine('A link where each person takes the quiz on their own and gets their report. One go per email (you can allow retakes). Written answers are marked by the system. It uses the saved questions, so save the quiz after changing them.'),
           h('div', null, h('label', null, 'Title'), title),
           revealBox,
           pickBox,
@@ -2948,7 +2936,7 @@ let shuffleDraft = null;
   async function save(andLaunch) {
     try {
       const making = (editing.questions || []).some((q) => q.type === 'essay' && q.rationale && q.kpSource !== 'host' && (!(q.keyPoints || []).length || q.kpFor !== q.rationale));
-      if (making) QL.toast('Saving… Claude is making the key points from your explanation.');
+      if (making) QL.toast('Saving… the system is making the key points from your explanation.');
       const r = await api('PUT', `/api/quizzes/${editing.id || 'new'}`, editing);
       editing = r.quiz;
       editorErrors = r.errors || [];
@@ -3064,7 +3052,7 @@ let shuffleDraft = null;
     const apply = h('button', { class: 'primary', onclick: (e) => applyGroups(e.currentTarget) }, 'Apply to this game');
     return h('div', { class: 'card stack' },
       h('h2', { style: 'margin:0' }, 'Groups for this game'),
-      h('p', { class: 'muted small' }, 'Choose the groups for this game and who can join. You can change this until the quiz starts.'),
+      QL.infoLine('Choose the groups for this game and who can join. You can change this until the quiz starts.'),
       h('div', { class: 'stack' },
         h('div', null, h('button', { onclick: selectGroupsDialog }, '👥 Select groups')),
         h('p', { class: 'muted small' }, chosen.length ? `Selected: ${chosen.join(', ')}` : 'No groups selected')),
@@ -3250,13 +3238,13 @@ let shuffleDraft = null;
             })) }, '🗑') : null));
       };
       tracksPane.replaceChildren(
-        uploadCard || h('p', { class: 'muted small', style: 'margin:0' }, 'The admin adds and manages these files. Play any of them here, and use them in your own profiles.'),
+        uploadCard || QL.infoLine('The admin adds and manages these files. Play any of them here, and use them in your own profiles.'),
         h('div', { class: 'card stack' },
           h('div', { class: 'row ml-tools' }, fbtn('all', 'All', musicLib.length), fbtn('music', '♫ Music', nMusic), fbtn('sfx', '🔊 Sound effects', nSfx), h('span', { class: 'spacer' }), search),
           musicLib.length
             ? (shown.length ? h('div', { class: 'ml-list' }, shown.map(row)) : h('p', { class: 'muted', style: 'margin:0' }, 'No files match.'))
             : h('div', { class: 'ml-empty' }, h('div', { style: 'font-size:2rem' }, '🎵'), h('b', null, 'No audio yet'), h('p', { class: 'muted small', style: 'margin:0' }, isAdmin ? 'Drop MP3 or OGG files in the box above to start your library.' : 'The admin has not added any files yet.')),
-          h('p', { class: 'muted small', style: 'margin:0' }, '♫ Music can be picked for the lobby, questions, leaderboard and final results. 🔊 Sound effects can be picked for the countdown, question open and time up.')));
+          QL.infoLine('♫ Music can be picked for the lobby, questions, leaderboard and final results. 🔊 Sound effects can be picked for the countdown, question open and time up.')));
       repaintPreview();
     };
 
@@ -3597,7 +3585,7 @@ let shuffleDraft = null;
             h('div', { class: 'ctl' }, mins, h('span', null, 'minutes'),
               h('button', { onclick: () => socket.emit('host:cmd', { cmd: 'setTotal', minutes: Number(mins.value) || 0 }, (r) => QL.toast(r && r.ok ? (Number(mins.value) > 0 ? `Total game time: ${Math.round(Number(mins.value))} minutes.` : 'No total game time.') : (r && r.error) || 'Could not set the time')) }, 'Set'),
               hs.clock ? h('button', { onclick: () => socket.emit('host:cmd', { cmd: 'setTotal', minutes: 0 }, () => {}) }, 'Remove') : null),
-            h('p', { class: 'muted small', style: 'margin:0' }, 'Optional. Players see the clock (amber at 30% left, red for the last 10%). No reading time while it is set; Pause stops it.'));
+            QL.infoLine('Optional. Players see the clock (amber at 30% left, red for the last 10%). No reading time while it is set; Pause stops it.'));
         })() : null,
         s === 'lobby' ? h('div', { class: 'card stack' }, h('h3', { class: 'card-h' }, '🕒 Start time (optional)'),
           h('div', { class: 'ctl' },

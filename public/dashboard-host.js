@@ -150,12 +150,12 @@
           h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, search,
             h('button', { onclick: () => { src.battles.filter((b) => !q || (b.title + ' ' + b.host).toLowerCase().includes(q)).forEach((b) => picked.add(b.id)); drawBattles(); } }, 'Tick all shown'),
             h('button', { onclick: () => { picked.clear(); drawBattles(); } }, 'Clear')),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'For each ticked battle you can add the organizer\'s email: the person who ran it. Organizers are thanked on the dashboard and the presentation view.'),
+          QL.infoLine('For each ticked battle you can add the organizer\'s email: the person who ran it. Organizers are thanked on the dashboard and the presentation view.'),
           listBox, known,
           h('label', { class: 'ct-check' }, rewardOn, ' Give each organizer the winner\'s points for the battle they organized'),
-          h('p', { class: 'muted small', style: 'margin:0 0 0 26px' }, 'They are counted as 1st in that battle (same points, same placement points, 100% for Score %), so running a game costs them nothing. It does not count as a win, and their accuracy only uses answers they actually gave. You can switch this on or off later on the dashboard too.')),
+          QL.infoLine('They are counted as 1st in that battle (same points, same placement points, 100% for Score %), so running a game costs them nothing. It does not count as a win, and their accuracy only uses answers they actually gave. You can switch this on or off later on the dashboard too.')),
         h('div', { class: 'card stack' }, h('label', { class: 'ct-check' }, selfOn, ' Include Self Assessment quizzes'),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'Each quiz counts as one event, with everyone who took it ranked together. A person\'s latest finished attempt counts.'), selfBox),
+          QL.infoLine('Each quiz counts as one event, with everyone who took it ranked together. A person\'s latest finished attempt counts.'), selfBox),
         h('div', { class: 'qb-actions' }, h('button', { onclick: () => (id ? series(id) : list()) }, 'Cancel'), h('span', { class: 'spacer' }), h('button', { class: 'primary big', onclick: save }, id ? 'Save' : 'Create series')));
     }
 
@@ -186,7 +186,7 @@
               h('input', { type: 'text', value: s.placement.join(', '), style: 'width:220px', onchange: (e) => { const v = e.target.value.split(/[ ,;]+/).map(Number).filter((x) => Number.isFinite(x) && x >= 0); if (v.length) { s.placement = v.slice(0, 20); draw(); persist(); } } })) : null),
           orgs.length ? h('label', { class: 'ct-check' }, h('input', { type: 'checkbox', checked: !!s.rewardOrganizers, onchange: (e) => { s.rewardOrganizers = e.target.checked; draw(); persist(); } }),
             ` Organizers get the winner's points for the battles they organized (${plural(orgs.length, 'organizer')})`) : null,
-          h('p', { class: 'muted small', style: 'margin:0' }, 'Ties: more correct answers, then more events played. ▲▼ shows the change since the event before the latest one.'));
+          QL.infoLine('Ties: more correct answers, then more events played. ▲▼ shows the change since the event before the latest one.'));
         // Thanks to the organizers: who ran which battles.
         const orgCard = orgs.length ? h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h3', { class: 'card-h', style: 'margin:0' }, 'Organizers'), h('span', { class: 'spacer' }),
             h('span', { class: 'muted small' }, s.rewardOrganizers ? 'Given the winner\'s points for each battle they organized' : 'Recognised only, no points')),
@@ -278,7 +278,7 @@ ${orgs.length ? `<section class="thanks"><h2>Thank you to our organizers</h2><p>
       const pick = h('div', { class: 'xl-scrim', onclick: (e) => { if (e.target === pick) pick.remove(); } },
         h('div', { class: 'xl-dialog card stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Presentation view' },
           h('h3', { style: 'margin:0' }, 'Presentation view'),
-          h('p', { class: 'muted small', style: 'margin:0' }, 'A clean page for a meeting screen or a PDF: top 3, then the ranking. Names and departments only, no emails.'),
+          QL.infoLine('A clean page for a meeting screen or a PDF: top 3, then the ranking. Names and departments only, no emails.'),
           h('label', null, 'Show ', h('select', { onchange: (e) => { s.showTop = Number(e.target.value); api('PUT', `/api/dashboard/series/${data.series.id}`, s).catch(() => {}); } },
             ...[[10, 'Top 10'], [20, 'Top 20'], [0, 'Everyone']].map(([v, t]) => h('option', { value: v, selected: s.showTop === v }, t)))),
           h('div', { class: 'row' }, h('button', { onclick: () => pick.remove() }, 'Cancel'), h('span', { class: 'spacer' }),

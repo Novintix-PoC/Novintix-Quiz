@@ -5,7 +5,6 @@
  * (ALLOWED_EMAIL_DOMAIN, ENTRA_* to know Microsoft sign-in is on, PLAYER_SIGNIN, AI). */
 import { makeKeyPoints } from './marking.js';
 import { createQbank } from './qbank.js';
-import { createPersonalFeedback } from './personal-feedback.js';
 import { encodeValue, decodeValue } from './storage-codec.js';
 import { createEntra } from './entra.js';
 import { createHandover } from './handover.js';
@@ -503,7 +502,6 @@ export class HubCore {
     this.rooms = new Map(); // room name -> Set<WebSocket>
     this.pinFails = new Map();
     this.qb = createQbank({ normalizeQuiz, str, json, randHex, clampInt, normText });
-    this.pfb = createPersonalFeedback({ str }); // personal AI feedback on a player's quiz
     this.entra = createEntra({ randHex }); // Sign in with Microsoft
     this.handover = createHandover({ randHex }); // moving content between accounts
     this.hreq = createHostRequests({ str, json, randHex, normId, handover: this.handover }); // requests to host, time-limited access
@@ -1762,9 +1760,7 @@ export class HubCore {
             headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="quiz-${rec.code}-results.csv"` },
           });
         }
-        const feedback = {};
-        for (const [k, v] of await this.ctx.storage.list({ prefix: `fb:live:${rec.id}:` })) feedback[k.slice(`fb:live:${rec.id}:`.length)] = { html: this.pfb.html(v), source: v.source, at: v.at };
-        return json({ ...rec, canDelete: this.canDeleteResult(rec, me), feedback });
+        return json({ ...rec, canDelete: this.canDeleteResult(rec, me) });
       }
       if (m === 'DELETE') {
         if (!this.canDeleteResult(rec, me)) return json({ error: 'Only the quiz owner or the admin can delete saved results' }, 403);
@@ -2114,7 +2110,6 @@ export class HubCore {
       return reply({ ok: true });
     }
     if (e === 'player:report') return this.playerReport(ws, reply);
-    if (e === 'player:feedback') return this.playerFeedback(ws, reply);
     reply({ ok: false, error: 'Unknown event' });
   }
 
@@ -2595,31 +2590,6 @@ export class HubCore {
     reply({ ok: true, title: report.title, html: report.html });
   }
 
-  // Personal AI feedback for a player after the quiz, made once when they ask, saved for the host's Results page.
-  fbKey(g, p) { return `fb:live:${g.savedId || g.code}:${p.email ? String(p.email).toLowerCase() : 'name:' + String(p.name || '').trim().toLowerCase()}`; }
-  async playerFeedback(ws, reply) {
-    const meta = this.meta.get(ws) || {};
-    const g = meta.role === 'player' && this.games.get(meta.code);
-    const p = g && g.players.get(meta.playerId);
-    if (!p) return reply({ ok: false, error: 'You are not in this game' });
-    if (g.state !== 'ended') return reply({ ok: false, error: 'Feedback is available once the quiz has ended' });
-    try {
-      if (!p.aiFeedback) p.aiFeedback = await this.ctx.storage.get(this.fbKey(g, p));
-      if (!p.aiFeedback) {
-        if (p.fbBusy) return reply({ ok: false, error: 'Your feedback is being written. Try again in a few seconds.' });
-        p.fbBusy = true;
-        try {
-          const rows = this.reportHtml(g, p).rows;
-          const f = this.pfb.facts('Live quiz', g.quiz.title, rows, { rank: p.rank, players: g.players.size });
-          const rec = await this.pfb.make(this.env, this.ctx.storage, f);
-          p.aiFeedback = { ...rec, name: p.name, email: p.email || '' };
-          await this.ctx.storage.put(this.fbKey(g, p), p.aiFeedback);
-        } finally { p.fbBusy = false; }
-      }
-      reply({ ok: true, html: this.pfb.html(p.aiFeedback), source: p.aiFeedback.source });
-    } catch (e) { reply({ ok: false, error: 'Could not make the feedback: ' + ((e && e.message) || e) }); }
-  }
-
   // The player's own answers, points and the final standings, as plain text and as HTML.
   reportHtml(g, p) {
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2671,7 +2641,6 @@ export class HubCore {
 <div class="rp-body">
 <div class="rp-hero"><div class="rp-ring" style="--p:${topPct};--rp-c:${p.rank <= 3 ? '#F5A302' : '#022F46'}"><span>#${p.rank}</span></div>
 <div><span class="rp-tag">Quiz Battle</span><b class="big">You finished #${p.rank} of ${ranked.length} with ${esc(p.score)} points.</b><div class="rp-meta">Hi ${esc(p.name)}, here are your answers and the final standings.</div></div></div>
-${p.aiFeedback ? this.pfb.html(p.aiFeedback) : ''}
 <h3 style="color:#033c59;margin:22px 0 8px">Question by question</h3>
 <table style="width:100%;border-collapse:collapse;font-size:14px">
 <tr style="background:#eef3f6;text-align:left"><th style="padding:6px">#</th><th style="padding:6px">Question</th><th style="padding:6px">Your answer</th><th style="padding:6px">Correct answer</th><th style="padding:6px;text-align:right">Points</th></tr>

@@ -528,6 +528,8 @@ summary.sect { font-weight: 700; font-size: 1rem; }
 .kp q::before { content: '“'; } .kp q::after { content: '”'; }
 .qt-model summary { cursor: pointer; font-weight: 600; }
 .qt-model p { white-space: pre-line; margin: 6px 0 0; }
+.qt-review { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-weight: 600; font-size: .95rem; }
+.qt-review.warn { border-color: var(--warn); color: var(--warn-text, var(--text)); }
 .qt-spin { width: 36px; height: 36px; margin: 0 auto; border-radius: 50%; border: 4px solid var(--line); border-top-color: var(--accent); animation: qtspin 0.9s linear infinite; }
 @keyframes qtspin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .qt-spin { animation-duration: 3s; } }
@@ -602,3 +604,15 @@ body.in-game .v2-shapes { display: none; }
 .kicker::before { content: ''; width: 18px; height: 2px; border-radius: 2px; background: currentColor; }
 /* Big page-level cards are frosted glass, so the drifting shapes show softly through them. */
 #app > .card, #app > section.card, .home-col > .card, #app > div > .card:only-child, .hosts-card, .login-card { background: var(--surface-glass); -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2); }
+
+/* ⓘ help buttons (QL.info / QL.infoLine) */
+.ql-info { position: relative; display: inline-flex; vertical-align: middle; }
+.ql-info-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 6px; border-radius: 999px; color: var(--muted); font-size: .95rem; line-height: 1; }
+.ql-info-btn:hover, .ql-info-btn[aria-expanded="true"] { color: var(--text); background: var(--accent-soft); }
+.ql-info-btn:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+.ql-info-lbl { font-size: .82rem; font-weight: 600; }
+.ql-info-pop { position: fixed; z-index: 1000; top: 0; left: 0; width: max-content; max-width: min(360px, 80vw); padding: 10px 12px; border-radius: 10px;
+  background: #ffffff; color: #1e2a33; border: 1px solid var(--line-strong); box-shadow: 0 10px 26px rgba(0,0,0,.18); font-size: .88rem; font-weight: 400; line-height: 1.45; white-space: normal; text-align: left; text-transform: none; letter-spacing: normal; }
+.ql-info-pop[hidden] { display: none; }
+.ql-info-line { margin: -2px 0 0; }
+h1 .ql-info, h2 .ql-info, h3 .ql-info { margin-left: 4px; }

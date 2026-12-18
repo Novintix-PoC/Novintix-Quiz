@@ -169,7 +169,7 @@ Rules:
 
 export async function makeKeyPoints(env, store, questionText, explanation) {
   const cfg = await markingConfigFor(env, store);
-  if (!cfg.on) throw new Error('Claude is not connected, so key points cannot be made from the explanation. Add them yourself, or add the Claude key on System status.');
+  if (!cfg.on) throw new Error('Automatic marking is not connected, so key points cannot be made from the explanation. Add them yourself, or connect it on System status.');
   let lastErr = '';
   for (let tries = 0; tries < 2; tries++) {
     const ctl = new AbortController();
@@ -182,19 +182,19 @@ export async function makeKeyPoints(env, store, questionText, explanation) {
           messages: [{ role: 'user', content: `<question>\n${questionText}\n</question>\n<explanation>\n${explanation}\n</explanation>` }] }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error((data.error && data.error.message) || `Claude answered ${res.status}`);
+      if (!res.ok) throw new Error((data.error && data.error.message) || `the marking service answered ${res.status}`);
       const use = (data.content || []).find((c) => c.type === 'tool_use' && c.name === KP_TOOL.name);
       const pts = (use && use.input && Array.isArray(use.input.points) ? use.input.points : [])
         .map((x) => ({ text: String(x && x.text || '').replace(/\s+/g, ' ').trim().slice(0, 200), marks: Math.min(3, Math.max(1, Math.round(Number(x && x.marks) || 1))) }))
         .filter((x) => x.text).slice(0, 8);
-      if (!pts.length) throw new Error('Claude did not return key points');
+      if (!pts.length) throw new Error('no key points came back');
       if (store) {
         try { const k = dayKey(); const u = (await store.get(k)) || { answers: 0, failed: 0, inTok: 0, outTok: 0 }; u.setups = (u.setups || 0) + 1; u.inTok += Number(data.usage && data.usage.input_tokens) || 0; u.outTok += Number(data.usage && data.usage.output_tokens) || 0; await store.put(k, u); } catch { /* counting only */ }
       }
       return pts;
-    } catch (e) { lastErr = e.name === 'AbortError' ? 'Claude took too long' : e.message; } finally { clearTimeout(timer); }
+    } catch (e) { lastErr = e.name === 'AbortError' ? 'it took too long' : e.message; } finally { clearTimeout(timer); }
   }
-  throw new Error(`Claude could not make key points from the explanation just now (${lastErr}). Save again in a moment, or add them yourself.`);
+  throw new Error(`Key points could not be made from the explanation just now (${lastErr}). Save again in a moment, or add them yourself.`);
 }
 
 function userMessage(q, answer) {
@@ -217,9 +217,9 @@ async function callClaude(cfg, q, answer) {
       }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data.error && data.error.message) || `Claude answered ${res.status}`);
+    if (!res.ok) throw new Error((data.error && data.error.message) || `the marking service answered ${res.status}`);
     const use = (data.content || []).find((c) => c.type === 'tool_use' && c.name === TOOL.name);
-    if (!use || !use.input || !Array.isArray(use.input.points)) throw new Error('Claude did not return marks');
+    if (!use || !use.input || !Array.isArray(use.input.points)) throw new Error('no marks came back');
     return { input: use.input, usage: data.usage || {} };
   } finally { clearTimeout(timer); }
 }
@@ -278,7 +278,7 @@ export async function markAnswer(env, store, q, answer) {
       const r = checkMarks(q, text, input);
       await count(store, usage, cfg, true);
       return { status: 'marked', ...r, by: cfg.model, at: Date.now() };
-    } catch (e) { lastErr = e.name === 'AbortError' ? 'Claude took too long' : e.message; }
+    } catch (e) { lastErr = e.name === 'AbortError' ? 'it took too long' : e.message; }
   }
   await count(store, null, cfg, false);
   return blank('failed', { error: lastErr });

@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.18.0851",
-  "built": "18 Dec 2026, 8:51 am",
-  "summary": "One Self Assessment per quiz (Self Assessment and Knowledge Tests merged); Knowledge Tests menu removed"
+  "version": "2026.12.18.1037",
+  "built": "18 Dec 2026, 10:37 am",
+  "summary": "Timers paused while marking and for 30 s of review; AI feedback removed; help behind ⓘ"
 }

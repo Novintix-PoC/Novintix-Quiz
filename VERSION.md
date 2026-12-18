@@ -14,7 +14,63 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.0851 — current benchmark (built locally, not deployed)
+## 2026.12.18.1037 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.0851 and everything before it that was not deployed (data moves: take a backup first).
+
+Timers while marking and reviewing
+- **"Show the right answer: after each question":**
+  - **While a written answer is marked,** every timer is paused. The person sees "The system is checking your answer… ⏳ Your timer is paused".
+  - **Once the marks or the right answer are shown,** there are **30 seconds of review** with timers still paused: "⏳ Review time 0:30 (timer paused)".
+  - **After those 30 seconds,** the next question's time (and the total clock) starts, although the next question opens only on **Next**: "⏱ Next question: 0:19 left. Press Next."
+  - **If that time runs out before Next,** the question counts as not answered, and the next screen says it was skipped.
+  - **The server enforces this:** Next starts the question's time from the end of the review if it has passed, and a page reload changes nothing.
+- **"At the end": no waiting.** A written answer is marked in the background, and the next question opens at once with its full time. The result screen waits for any marks still being made, with no timer running.
+
+Removed: AI feedback
+- **Gone:**
+  - "✨ Get AI feedback" after Quiz Battles and on Self Assessment reports
+  - the feedback column in Results, and the feedback route
+  - personal-feedback.js, ai.js, azure-openai.js and the Azure OpenAI settings (from .env.example too)
+- **Feedback saved before** is no longer shown.
+
+Help behind ⓘ
+- **A shared ⓘ help button:** tap to open a small bubble, tap again, elsewhere, or Esc to close. One opens at a time, and it is drawn above everything on the page.
+- **Every page's explanation under its title** is now an ⓘ beside the title.
+- **29 long explanation paragraphs became "ⓘ Help"**, across Results, Groups, System status, Teams alerts, Manage hosts, the editor, the Self Assessment tab, Music library, the live game and the Dashboard.
+- **Kept visible:**
+  - live details (game times, who is still to join)
+  - warnings
+  - anything about deleting or losing data
+  - short hints under choices
+- **The Explanation field labels** in the editor are short, with ⓘ. The writing-box instruction is one sentence.
+
+Wording
+- **People taking assessments** never see "Claude": "The system is checking your answer…", "The system is still checking it…", "It could not be checked just now".
+- **Hosts** see "Made by the system", "Marked by the system" and "The system makes these from the explanation". Error messages say "Key points could not be made…".
+- **System status** still names Claude, where the key is set up.
+- **The ⏸ symbol** (missing in some fonts) is now ⏳, including the paused total clock.
+
+Checks
+- **New:** 9 checks on timing. They cover:
+  - a slow-marked written answer: about 12 s of marking, then the review starts, and the total clock does not run while marking
+  - Next inside the review: the next question gets its full time
+  - reading past the review: the next question's time was already running
+  - far too long: the question is skipped
+  - at the end: no wait, and the next question gets its full time
+- **New:** 20 checks in a browser on help. They cover:
+  - four pages: no explanation paragraph under the title, an ⓘ beside it, opening and closing with Esc
+  - Help lines on System status
+  - one bubble at a time, and a second tap closing it
+  - no page errors
+- **Also checked in a browser:**
+  - the review countdown changes from "Review time" to "Next question: 0:19 left"
+  - a menu crawl shows no page errors for any role
+- **Updated:** wording checks.
+- **All other checks pass again:** 31, 28, 13, 24, 26, 4, 10, 28, 3, 13, 14, 9, 17, 4, 11, 6, 25, 20, 10, 19, 22, 25, 11, 8, 14 and 5.
+- **Test runs only:** they may shorten the review time (TEST_REVIEW_MS, honoured only with the test sign-in on).
+
+## 2026.12.18.0851 — built locally, not deployed (replaced by 2026.12.18.1037)
 
 Includes 2026.12.18.0819 (Claude key on System status), 0811 (banks moved into quizzes), 0755 (the new editor) and everything before that was not deployed. **Take a backup before deploying: this build moves data twice (banks into quizzes, then Self Assessments into one per quiz).**
 

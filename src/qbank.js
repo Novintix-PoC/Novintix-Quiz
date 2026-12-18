@@ -18,13 +18,11 @@
  *   qb:retake:<id>              a retake request: pending, approved, declined or used
  *   qb:retakeof:<test>:<email>  the open retake request id for that email
  */
-import { createPersonalFeedback } from './personal-feedback.js';
 import { markAnswer, share } from './marking.js';
 import { isShared } from './sharing.js';
 
 export function createQbank(h) {
   const { normalizeQuiz, str, json, randHex, clampInt, normText } = h;
-  const pfb = createPersonalFeedback({ str });
 
   const MAIN = 'main';
   const BANKS = (owner) => 'qb:banks:' + owner;
@@ -37,6 +35,9 @@ export function createQbank(h) {
   const RETAKE_OF = (t, email) => 'qb:retakeof:' + t + ':' + email;
   const QT = (quizId) => 'qb:quiztest:' + quizId; // a quiz's Self Assessment (its test id)
   const GRACE_MS = 1500; // a late answer within this grace still counts
+  // After the right answer is shown: 30 seconds to read it before the next question's time starts.
+  // (Local test runs only, with the test sign-in on, may shorten it.)
+  const REVIEW_MS = process.env.TEST_SIGNIN === '1' && Number(process.env.TEST_REVIEW_MS) > 0 ? Number(process.env.TEST_REVIEW_MS) : 30000;
   const MAX_DRAW = 100;
   const MAX_BANKS = 20;
   const TYPES = ['mcq', 'tf', 'text', 'match', 'pic'];
@@ -329,7 +330,7 @@ export function createQbank(h) {
     if (att.done) return { title: att.title, done: true, score: att.score, marking: pendingMarks(att), total, answered: att.answers.filter((a) => a && a.answer !== null && a.answer !== undefined).length, timedOut: !!att.timedOut, now };
     return {
       title: att.title, done: false, index: att.index, total, seconds: secsFor(att, att.index),
-      deadline: att.deadline || null, now, question: publicQuestion(att.questions[att.index]),
+      deadline: att.deadline || null, reviewUntil: att.deadline ? null : att.reviewUntil || null, now, question: publicQuestion(att.questions[att.index]),
       clock: att.clock ? { ms: att.clock.ms, left: clockLeft(att, now), running: !!att.clock.runStart } : null,
     };
   }
@@ -446,7 +447,6 @@ ${e.status === 'failed' || e.status === 'off' ? '<p style="margin:8px 0 0;color:
 <div class="rp-body">
 <div class="rp-hero"><div class="rp-ring" style="--p:${p100};--rp-c:${p100 >= 70 ? '#12B76A' : p100 >= 40 ? '#F5A302' : '#E5383B'}"><span>${p100}%</span></div>
 <div><span class="rp-tag">${esc(kind)}</span><b class="big">You scored ${right} out of ${total}.</b><div class="rp-meta">Hi ${esc(att.name)}, here is how you did, question by question.</div></div></div>
-${att.aiFeedback ? pfb.html(att.aiFeedback) : `<div class="tools" style="margin:14px 0;padding:12px 14px;border:1px dashed #f4a105;border-radius:10px;background:#fffaf0"><button id="ql-fb" onclick="(async function(b){b.disabled=true;b.textContent='Writing your feedback…';try{var r=await fetch('/api/qbank/a/${att.id}/feedback',{method:'POST'});var j=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(j.error||'Could not make the feedback');location.reload();}catch(e){b.disabled=false;b.textContent='✨ Get AI feedback';b.nextElementSibling.textContent=e.message;b.nextElementSibling.style.color='#b42318';}})(this)" style="font:inherit;font-weight:bold;padding:8px 14px;border-radius:8px;border:0;background:#f4a105;color:#1e2a33;cursor:pointer">✨ Get AI feedback</button> <span style="color:#6b7b86;font-size:13px">Personal tips on what you did well and what to revise, written from your answers.</span></div>`}
 ${att.source === 'self' || (att.quizId && !att.questions.some((q) => q.category || q.difficulty)) ? '' : breakdown('category', 'By category', 'Category') + '\n' + breakdown('difficulty', 'By difficulty', 'Difficulty')}
 <h3 style="color:#033c59;margin:22px 0 8px">Question by question</h3>
 <table style="width:100%;border-collapse:collapse;font-size:14px">
@@ -655,7 +655,12 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
           }
           att.index++;
           if (att.index >= att.questions.length) { att.done = true; att.finishedAt = now; }
-          else if (att.reveal) { att.deadline = null; clockPause(att, now); } // the total clock stops while the answer is shown
+          else if (att.reveal) {
+            // The total clock stops while the answer is shown. After REVIEW_MS of reading (counted from when the marks are
+            // shown: for a written answer, once it is marked), the next question's time starts even before Next.
+            att.deadline = null; clockPause(att, now);
+            att.reviewUntil = q.type === 'essay' && essayAt >= 0 ? null : now + REVIEW_MS;
+          }
           else att.deadline = nextDeadline(att, now);
           // The answer came in as the total time ran out: the rest count as not answered.
           if (!att.done && att.clock && att.clock.runStart && now >= clockEnd(att)) timeUp(att, now);
@@ -667,12 +672,20 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       if (!out) return json({ error: 'Attempt not found' }, 404);
       let { att, feedback } = out;
       if (essayAt >= 0) {
-        // Mark now, and wait up to 12 seconds for it; if it takes longer, the marks follow on the results.
         const q = att.questions[essayAt];
         const job = startMarking(env, store, att, essayAt);
-        const mark = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 12000))]);
-        if (att.reveal) feedback = essayFeedback(q, mark);
-        att = (await store.get(ATT(id))) || att;
+        if (att.reveal) {
+          // Showing the answer after each question: wait up to 12 seconds for the marks (every timer is paused), then
+          // the review time starts. If marking takes longer, the marks follow on the results.
+          const mark = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 12000))]);
+          feedback = essayFeedback(q, mark);
+          att = await locked(id, async () => {
+            const a = await store.get(ATT(id));
+            if (a && !a.done && !a.deadline && !a.reviewUntil) { a.reviewUntil = Date.now() + REVIEW_MS; await store.put(ATT(id), a); }
+            return a || att;
+          });
+        }
+        // Answers shown at the end: no waiting. It is marked in the background while the next question runs.
       }
       return json({ ...view(att), feedback });
     }
@@ -699,23 +712,18 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
         const att = await store.get(ATT(mm[1]));
         if (!att) return json({ error: 'Attempt not found' }, 404);
         const now = Date.now();
-        if (!att.done && !att.deadline) { clockResume(att, now); att.deadline = nextDeadline(att, now); await store.put(ATT(att.id), att); }
+        if (!att.done && !att.deadline) {
+          // Read past the free review time: the next question's time (and the total clock) started when it ended.
+          const from = att.reviewUntil && now > att.reviewUntil ? att.reviewUntil : now;
+          clockResume(att, now);
+          if (att.clock && att.clock.runStart) att.clock.runStart = from;
+          att.deadline = nextDeadline(att, from);
+          att.reviewUntil = null;
+          advance(att, now); // its time may already be up
+          att.score = scoreOf(att);
+          await store.put(ATT(att.id), att);
+        }
         return json(view(att));
-      });
-    }
-    // Personal AI feedback, made once on request (by the person or a host opening the report) and saved on the attempt.
-    if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/feedback$/)) && m === 'POST') {
-      const att = await store.get(ATT(mm[1]));
-      if (!att) return json({ error: 'Attempt not found' }, 404);
-      if (!att.done) return json({ error: 'Finish the test first.' }, 409);
-      if (att.aiFeedback) return json(att.aiFeedback);
-      const f = pfb.facts(att.source === 'self' || att.quizId ? 'Self assessment' : 'Question bank test', att.title, reportRows(att));
-      const rec = await pfb.make(env, store, f);
-      return locked(att.id, async () => {
-        const fresh = await store.get(ATT(att.id));
-        if (fresh && fresh.aiFeedback) return json(fresh.aiFeedback); // someone else asked at the same moment
-        await store.put(ATT(att.id), { ...(fresh || att), aiFeedback: rec });
-        return json(rec);
       });
     }
     if ((mm = p.match(/^\/api\/qbank\/a\/([a-f0-9]{32})\/report$/)) && m === 'GET') {

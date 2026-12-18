@@ -155,6 +155,41 @@
 
 // Start-time helpers. The quiz start time is a clock time in India time (IST, UTC+5:30), with no date.
 window.QL.clockIST = (ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+// Help behind an ⓘ button: QL.info(text) is the button with its bubble (put it next to a title or field);
+// QL.infoLine(text) is the same on its own line, labelled "Help", in place of a paragraph of explanation.
+// One bubble is open at a time; it closes on a second tap, a tap elsewhere, or Esc.
+(function () {
+  let openOne = null;
+  const close = () => { if (!openOne) return; openOne.pop.hidden = true; openOne.wrap.append(openOne.pop); openOne.btn.setAttribute('aria-expanded', 'false'); openOne = null; };
+  document.addEventListener('click', (e) => { if (openOne && !openOne.wrap.contains(e.target) && !openOne.pop.contains(e.target)) close(); });
+  window.addEventListener('scroll', () => close(), { passive: true, capture: true });
+  window.addEventListener('resize', () => close());
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openOne) { const b = openOne.btn; close(); b.focus(); } });
+  const make = (text, label) => {
+    const wrap = document.createElement('span'); wrap.className = 'ql-info';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'ql-info-btn'; btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-label', label ? `${label}: more information` : 'More information');
+    btn.innerHTML = '<span aria-hidden="true">ⓘ</span>' + (label ? `<span class="ql-info-lbl">${label}</span>` : '');
+    const pop = document.createElement('span'); pop.className = 'ql-info-pop'; pop.setAttribute('role', 'note'); pop.hidden = true;
+    if (text instanceof Node) pop.append(text); else pop.textContent = String(text || '');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (openOne && openOne.wrap === wrap) return close();
+      close();
+      // Shown above everything on the page (some cards sit on their own layer), just under its button.
+      document.body.append(pop);
+      pop.hidden = false; btn.setAttribute('aria-expanded', 'true'); openOne = { wrap, btn, pop };
+      const r = btn.getBoundingClientRect();
+      const w = Math.min(360, window.innerWidth * 0.8);
+      pop.style.top = `${r.bottom + 6}px`;
+      pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    });
+    wrap.append(btn, pop);
+    return wrap;
+  };
+  window.QL.info = (text) => make(text, '');
+  window.QL.infoLine = (text, label = 'Help') => { const d = document.createElement('div'); d.className = 'ql-info-line'; d.append(make(text, label)); return d; };
+})();
 window.QL.fmtIST = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' IST';
 window.QL.hhmmIST = (ms) => {
   const d = new Date(ms + 5.5 * 3600000);
@@ -174,7 +209,7 @@ window.QL.gameClockLeft = (st) => (!st || !st.clock ? null : st.clock.running ? 
 // Paint a clock element: "⏱ 12:40 left", amber at 30% left, red for the last 10%.
 window.QL.paintClock = (el, left, total, paused) => {
   if (!el || left == null) return;
-  el.textContent = left <= 0 ? "⏱ Time's up" : `${paused ? '⏸' : '⏱'} ${window.QL.clockText(left)} left`;
+  el.textContent = left <= 0 ? "⏱ Time's up" : `${paused ? '⏳' : '⏱'} ${window.QL.clockText(left)} left`;
   el.className = 'tclock ' + window.QL.clockTone(left, total) + (paused ? ' paused' : '');
 };
 // "25 questions · 20 minutes in total" for lobbies and start screens.
