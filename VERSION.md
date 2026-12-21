@@ -14,7 +14,20 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.21.1338 — current benchmark (built locally, not deployed)
+## 2026.12.21.1411 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.21.1338 and everything before it that was not deployed (data moves: take a backup first).
+
+Dashboard: the organizer is worked out from the host
+- **What was wrong:** the host was only filled in while ticking battles in the editor, so existing series showed no organizer on the dashboard.
+- **What changed:**
+  - The dashboard now takes each battle's organizer from the host who ran it, with their name. Nothing needs saving or re-ticking.
+  - An email typed in the editor for a battle still replaces the host.
+  - Battles with no known host show no organizer.
+  - The winner's points for organizers stay opt-in per series.
+- **Checks:** all suites t1–t39 pass (t39 covers host default and override).
+
+## 2026.12.21.1338 — built locally, not deployed (replaced by 2026.12.21.1411)
 
 Includes 2026.12.18.1500 and everything before it that was not deployed (data moves: take a backup first).
 

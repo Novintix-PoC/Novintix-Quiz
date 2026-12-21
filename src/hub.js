@@ -1985,7 +1985,7 @@ export class HubCore {
           // Names and departments from the groups, by email.
           const depts = new Map(), groupNames = new Map();
           for (const gr of (await this.ctx.storage.list({ prefix: 'group:' })).values()) for (const e of gr.emails || []) { const em = String(e.email || '').toLowerCase(); if (e.dept && !depts.has(em)) depts.set(em, e.dept); if (e.name && !groupNames.has(em)) groupNames.set(em, e.name); }
-          const orgs = x.organizers || {};
+          const orgs = x.organizers || {}, hostCache = new Map();
           // The name shown: the latest name used with the person's own email (not a merged-in one), else the latest name.
           const touch = (k, name, email, at) => { const pr = people.get(k) || { key: k, name: '', email: '', at: 0, own: false, emails: new Set(), results: {} }; const own = !!email && String(email).toLowerCase() === k; if ((own && (!pr.own || at >= pr.at)) || (!own && !pr.own && at >= pr.at)) { pr.name = name || pr.name; pr.at = at; pr.own = pr.own || own; } if (email) { pr.emails.add(String(email).toLowerCase()); if (!pr.email || k === String(email).toLowerCase()) pr.email = String(email).toLowerCase(); } people.set(k, pr); return pr; };
           for (const id of x.battleIds) {
@@ -1994,10 +1994,13 @@ export class HubCore {
             const at = r.startedAt || r.savedAt;
             const ev = { id: 'b:' + id, kind: 'battle', title: r.title, at, questions: r.questions.length, players: r.players.length, top: Math.max(0, ...r.players.map((pl) => pl.score || 0)) };
             events.push(ev);
-            if (orgs[id]) {
+            // The organizer is the one typed in for this battle, else the host who ran it (read from the saved result).
+            let em = orgs[id], hostName = '';
+            if (!em) { const hid = r.host || r.savedBy || ''; if (hid) { if (!hostCache.has(hid)) hostCache.set(hid, (await this.ctx.storage.get('user:' + hid)) || null); const hu = hostCache.get(hid); if (hu && hu.email) { em = String(hu.email).toLowerCase(); hostName = hu.name || ''; } } }
+            if (em) {
               // The organizer is listed on the event; the page decides whether they get the winner's points.
-              const em = orgs[id], k = key(em, null);
-              touch(k, groupNames.get(em) || em.split('@')[0], em, 0);
+              const k = key(em, null);
+              touch(k, groupNames.get(em) || hostName || em.split('@')[0], em, 0);
               ev.organizer = { key: k, email: em };
             }
             for (const pl of r.players) {
