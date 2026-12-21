@@ -274,7 +274,7 @@
       if (q.type === 'mcq') {
         body = `<div class="stack">
             <p class="center">${q.multi ? 'Tick every answer you think is correct, then press Submit. Right ones add points, wrong ones take points away.' : 'Select ONE answer, then press Submit.'}</p>
-            <div class="opts">${(q.options || []).map((o, i) => {
+            <div class="${QL.optsClass(q.options)}">${(q.options || []).map((o, i) => {
               const sel = picked.includes(i);
               return `<button class="opt o${i}${sel ? ' picked' : ''}" data-i="${i}" aria-pressed="${sel}"><span class="shape">${SHAPES[i] || ''}</span><span>${esc(o)}</span><span class="tick${q.multi ? ' box' : ''}" aria-hidden="true"></span></button>`;
             }).join('')}</div>

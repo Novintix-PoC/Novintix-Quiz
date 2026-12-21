@@ -14,7 +14,38 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.18.1333 — current benchmark (built locally, not deployed)
+## 2026.12.21.1338 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.18.1500 and everything before it that was not deployed (data moves: take a backup first).
+
+Dashboard series: the organizer comes from the host
+- **What was wrong:** the series editor asked for an "Organizer email" for each battle, but the host who ran the battle is already known. A typed name like "safiyamary" was rejected as not an email.
+- **What changed:**
+  - Each battle in the list now shows "hosted by <name>".
+  - Ticking a battle fills the organizer with that host's email. Change it if someone else organized, or clear it for none.
+  - The sources list now returns the host's email and name for each battle.
+- **Checks:** all suites t1–t39 pass (new t39 covers the host email on battles).
+
+## 2026.12.18.1500 — built locally, not deployed (replaced by 2026.12.21.1338)
+
+Includes 2026.12.18.1333 and everything before it that was not deployed (data moves: take a backup first).
+
+Long answer options fit in their boxes
+- **What was wrong:**
+  - Answer boxes had a capped height (96 px on the player screen), so long answers were cut off at the top and bottom.
+  - A long word with no spaces (e.g. "Hold/Return-for-rework_…") widened its column past the card. On phones it made the whole page wider than the screen.
+- **What changed:**
+  - The two columns are always equal.
+  - Answer text wraps inside its box; normal words wrap whole, and only very long unbroken strings are split.
+  - Boxes grow to fit their text, and the question card scrolls if it ever needs to.
+  - On phones, a question with any long answer shows one answer per row. Short answers keep the 2×2 tiles.
+- **Screens:** the player screens (Quiz Battle and Self Assessment, phone and laptop), the host's live screen and the big-screen board.
+
+Checks: every suite passes (t1–t38, including new t38: long answers measured on all six screens, nothing spills, and no page is wider than the screen).
+
+---
+
+## 2026.12.18.1333 — built locally, not deployed (replaced by 2026.12.18.1500)
 
 Includes 2026.12.18.1310 and everything before it that was not deployed (data moves: take a backup first).
 

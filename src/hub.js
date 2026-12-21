@@ -1911,8 +1911,11 @@ export class HubCore {
       const selfAttempts = async () => [...(await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()].filter((a) => (a.source === 'self' || (a.quizId && a.source !== 'course')) && a.done);
       // What can go into a series: saved battles, and self-assessment quizzes with their finished attempts.
       if (p === '/api/dashboard/sources' && m === 'GET') {
+        // The host account that ran each battle, with the email and name on file (so the organizer can default to the host).
+        const hostOf = new Map();
+        for (const u of (await this.ctx.storage.list({ prefix: 'user:' })).values()) if (u && u.id) hostOf.set(u.id, { email: String(u.email || '').toLowerCase(), name: u.name || '' });
         const battles = [...(await this.ctx.storage.list({ prefix: 'result:' })).values()].filter((r) => r.finished !== false)
-          .map((r) => ({ id: r.id, title: r.title, at: r.startedAt || r.savedAt, players: r.players.length, host: r.host || r.savedBy || '' }))
+          .map((r) => { const host = r.host || r.savedBy || '', u = hostOf.get(host) || {}; return { id: r.id, title: r.title, at: r.startedAt || r.savedAt, players: r.players.length, host, hostEmail: u.email || '', hostName: u.name || '' }; })
           .sort((a, b) => b.at - a.at);
         const byQuiz = new Map();
         for (const a of await selfAttempts()) {

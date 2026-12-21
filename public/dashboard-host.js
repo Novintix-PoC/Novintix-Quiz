@@ -115,9 +115,9 @@
         count.textContent = `${picked.size} of ${src.battles.length} selected`;
         const shown = src.battles.filter((b) => !q || (b.title + ' ' + b.host).toLowerCase().includes(q));
         listBox.replaceChildren(...(shown.length ? shown.map((b) => h('div', { class: 'db-item' },
-          h('label', { class: 'db-t' }, h('input', { type: 'checkbox', checked: picked.has(b.id), onchange: (e) => { if (e.target.checked) picked.add(b.id); else picked.delete(b.id); drawBattles(); } }),
-            h('span', null, h('b', null, b.title), h('span', { class: 'muted small' }, ` · ${day(b.at)} · ${plural(b.players, 'player')}${b.host ? ` · host account ${b.host}` : ''}`))),
-          picked.has(b.id) ? h('input', { type: 'email', class: 'db-org', list: 'db-org-emails', placeholder: 'Organizer email (optional)', 'aria-label': `Organizer email for ${b.title}`, value: d.organizers[b.id] || '',
+          h('label', { class: 'db-t' }, h('input', { type: 'checkbox', checked: picked.has(b.id), onchange: (e) => { if (e.target.checked) { picked.add(b.id); if (b.hostEmail && !d.organizers[b.id] && !(id && x && x.organizers && b.id in x.organizers)) d.organizers[b.id] = b.hostEmail; } else picked.delete(b.id); drawBattles(); drawKnown(); } }),
+            h('span', null, h('b', null, b.title), h('span', { class: 'muted small' }, ` · ${day(b.at)} · ${plural(b.players, 'player')}${b.host ? ` · hosted by ${b.hostName || b.host}` : ''}`))),
+          picked.has(b.id) ? h('input', { type: 'email', class: 'db-org', list: 'db-org-emails', placeholder: b.hostEmail ? `Organizer: ${b.hostEmail} (the host)` : 'Organizer email (optional)', 'aria-label': `Organizer email for ${b.title}`, value: d.organizers[b.id] || '',
             onchange: (e) => { const v = e.target.value.trim().toLowerCase(); if (v && !okEmail(v)) { e.target.classList.add('bad'); return QL.toast('That does not look like an email'); } e.target.classList.remove('bad'); if (v) d.organizers[b.id] = v; else delete d.organizers[b.id]; drawKnown(); } }) : null,
           byTitle.get(b.title).length > 1 ? h('button', { type: 'button', class: 'small', title: 'Tick every saved run of this quiz', onclick: (e) => { e.preventDefault(); byTitle.get(b.title).forEach((i) => picked.add(i)); drawBattles(); } }, `＋ all ${byTitle.get(b.title).length} runs`) : null))
           : [h('p', { class: 'muted', style: 'margin:0' }, src.battles.length ? 'No battles match.' : 'No saved Quiz Battles yet.')]));
@@ -150,7 +150,7 @@
           h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, search,
             h('button', { onclick: () => { src.battles.filter((b) => !q || (b.title + ' ' + b.host).toLowerCase().includes(q)).forEach((b) => picked.add(b.id)); drawBattles(); } }, 'Tick all shown'),
             h('button', { onclick: () => { picked.clear(); drawBattles(); } }, 'Clear')),
-          QL.infoLine('For each ticked battle you can add the organizer\'s email: the person who ran it. Organizers are thanked on the dashboard and the presentation view.'),
+          QL.infoLine('For each ticked battle the organizer is the host who ran it (filled in for you). Change the email if someone else organized it, or clear it for none. Organizers are listed on the dashboard even if they did not play, and are thanked on the dashboard and the presentation view.'),
           listBox, known,
           h('label', { class: 'ct-check' }, rewardOn, ' Give each organizer the winner\'s points for the battle they organized'),
           QL.infoLine('They are counted as 1st in that battle (same points, same placement points, 100% for Score %), so running a game costs them nothing. It does not count as a win, and their accuracy only uses answers they actually gave. You can switch this on or off later on the dashboard too.')),

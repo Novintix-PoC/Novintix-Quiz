@@ -145,8 +145,13 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .timer.low > i { background: var(--bad); }
 
 /* answer options */
-.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-@media (max-width: 420px) { .opts { grid-template-columns: 1fr; } }
+.opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 420px) { .opts { grid-template-columns: minmax(0, 1fr); } }
+/* Long answers: the text wraps inside its box (long words too) and the box grows to fit; on phones, one per row. */
+.opt { min-width: 0; height: auto; overflow-wrap: anywhere; word-break: normal; }
+.opt > span:not(.shape):not(.tick):not(.pct):not(.cnt) { flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+.opt .shape, .opt .tick { flex: none; }
+@media (max-width: 560px) { .opts.long { grid-template-columns: minmax(0, 1fr) !important; } }
 .opt {
   --c: var(--accent); color: var(--opt-ink); background: var(--c); border: none; min-height: 84px; font-size: 1.05rem;
   justify-content: flex-start; text-align: left; padding: 14px 16px; gap: 12px; border-radius: 12px;

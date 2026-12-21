@@ -27,15 +27,15 @@
     .qsplit { display: grid; gap: 12px; }
     .qleft, .qright { min-width: 0; margin: 0; }
     .qright > .stack { gap: 12px; }
-    .qsplit .opts { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .qsplit .opts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .qsplit .opt { min-height: 64px; padding: 10px 12px; font-size: 1rem; }
     @media (min-width: 900px) {
       main.play:has(.qsplit) { max-width: 1200px; padding-bottom: 16px; }
       main.play:has(.lobby-wrap) { max-width: 1100px; }
       .qsplit { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); height: calc(100dvh - 150px); min-height: 440px; }
-      .qsplit > .card { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+      .qsplit > .card { height: 100%; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
       .qright > .stack { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-      .qright .opts { flex: 1; grid-auto-rows: minmax(64px, 1fr); }
+      .qright .opts { flex: 1 0 auto; grid-auto-rows: minmax(64px, auto); }
       .qright .opt { min-height: 0; }
       .qright .matchrow { flex-wrap: wrap; }
       .qleft .qimg { max-height: calc(100dvh - 330px); width: auto; max-width: 100%; object-fit: contain; margin: 0 0 12px; }
@@ -82,7 +82,7 @@
     @media (min-width: 900px) {
       body.player .qsplit { align-items: start; height: auto; min-height: 0; }
       body.player .qsplit > .card { height: auto; }
-      body.player .qright .opts { flex: 0 0 auto; grid-auto-rows: minmax(70px, 96px); align-content: start; }
+      body.player .qright .opts { flex: 0 0 auto; grid-auto-rows: minmax(70px, auto); align-content: start; }
     }
     /* Answer feedback and reveal */
     body.player .result { border-radius: 18px; padding: 22px; text-align: center; }

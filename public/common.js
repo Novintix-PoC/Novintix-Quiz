@@ -203,6 +203,8 @@ window.QL.clockIST = (ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone
   // A longer help (steps to follow): the bubble is wider. `steps` is a list of lines (text or nodes), shown numbered,
   // with optional notes before and after.
   window.QL.infoLine = (text, label = 'Help') => { const d = document.createElement('div'); d.className = 'ql-info-line'; d.append(make(text, label)); return d; };
+  // The class for a grid of answers: 'long' (one per row on phones) when any answer is long.
+  window.QL.optsClass = (options) => 'opts' + ((options || []).some((o) => String(o || '').length > 28 || /\S{18,}/.test(String(o || ''))) ? ' long' : '');
   window.QL.infoSteps = (label, { intro = '', steps = [], notes = [] } = {}) => {
     const box = document.createElement('span'); box.className = 'ql-steps';
     const para = (t) => { const p = document.createElement('span'); p.className = 'ql-steps-p'; p.append(t); return p; };

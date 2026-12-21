@@ -417,7 +417,7 @@
     if (q.type === 'mcq') {
       body = h('div', { class: 'stack' },
         h('p', { class: 'center' }, q.multi ? 'Tick every answer you think is correct, then press Submit. Right ones add points, wrong ones take points away.' : 'Select ONE answer, then press Submit.'),
-        h('div', { class: 'opts' }, q.options.map((o, i) => {
+        h('div', { class: QL.optsClass(q.options) }, q.options.map((o, i) => {
           const sel = picks.includes(i);
           return h('button', { class: `opt o${i}${sel ? ' picked' : ''}`, 'aria-pressed': sel ? 'true' : 'false', onclick: () => togglePick(i) },
             h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o), h('span', { class: 'tick' + (q.multi ? ' box' : ''), 'aria-hidden': 'true' }));

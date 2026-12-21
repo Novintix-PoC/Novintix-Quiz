@@ -3829,7 +3829,7 @@ let shuffleDraft = null;
   function hostOptions(q, revealed) {
     // Each option shows how many players picked it so far (host only).
     const cnt = (i) => h('span', { class: 'hcnt', id: `h-cnt-${i}`, title: 'Players who picked this' }, '0');
-    if (q.type === 'mcq') return h('div', { class: 'opts' }, q.options.map((o, i) => h('div', { class: `btn opt o${i}${revealed && q.correct.includes(i) ? ' good' : ''}${revealed && !q.correct.includes(i) ? ' dim' : ''}` }, h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o), cnt(i))));
+    if (q.type === 'mcq') return h('div', { class: QL.optsClass(q.options) }, q.options.map((o, i) => h('div', { class: `btn opt o${i}${revealed && q.correct.includes(i) ? ' good' : ''}${revealed && !q.correct.includes(i) ? ' dim' : ''}` }, h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o), cnt(i))));
     if (q.type === 'tf') { const [yes, no] = QL.tfLabels(q); return h('div', { class: 'opts' }, h('div', { class: `btn opt o1${revealed && q.correct === true ? ' good' : ''}${revealed && q.correct !== true ? ' dim' : ''}` }, h('span', null, `✔ ${yes}`), cnt(0)), h('div', { class: `btn opt o0${revealed && q.correct === false ? ' good' : ''}${revealed && q.correct !== false ? ' dim' : ''}` }, h('span', null, `✖ ${no}`), cnt(1))); }
     if (q.type === 'match') {
       // While the question is open the Matches column is rotated, so the rows do not show the answers. Once revealed, pairs line up.

@@ -78,7 +78,7 @@
       !revealed ? ring() : null);
     if (!revealed) {
       let body;
-      if (q.type === 'mcq') body = h('div', { class: 'opts' }, q.options.map((o, i) => h('div', { class: `btn opt o${i}` }, h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o))));
+      if (q.type === 'mcq') body = h('div', { class: QL.optsClass(q.options) }, q.options.map((o, i) => h('div', { class: `btn opt o${i}` }, h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o))));
       else if (q.type === 'tf') body = h('div', { class: 'opts' }, h('div', { class: 'btn opt o1' }, `✔ ${QL.tfLabels(q)[0]}`), h('div', { class: 'btn opt o0' }, `✖ ${QL.tfLabels(q)[1]}`));
       else if (q.type === 'match') body = h('div', { class: 'matchgrid' },
         h('div', null, q.left.map((l) => h('div', { class: 'btn' }, itemNode(l)))),
@@ -106,7 +106,7 @@
     if (q.type === 'mcq') {
       const t = total(r.counts);
       return h('div', null,
-        h('div', { class: 'opts' }, q.options.map((o, i) => h('div', { class: `btn opt o${i}${r.correct.includes(i) ? ' good' : ' dim'}` }, h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o), h('span', { class: 'pct' }, `${r.counts[i]} · ${pct(r.counts[i], t)}`)))),
+        h('div', { class: QL.optsClass(q.options) }, q.options.map((o, i) => h('div', { class: `btn opt o${i}${r.correct.includes(i) ? ' good' : ' dim'}` }, h('span', { class: 'shape' }, QL.shapes[i]), h('span', null, o), h('span', { class: 'pct' }, `${r.counts[i]} · ${pct(r.counts[i], t)}`)))),
         revealFacts(r));
     }
     if (q.type === 'tf') {

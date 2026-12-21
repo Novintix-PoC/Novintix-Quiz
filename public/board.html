@@ -144,7 +144,7 @@
     .main { display: flex; flex-direction: column; }
     .main > .lobby { flex: 1 1 auto; }
     .main > .card:has(> .opts) { flex: 1 1 auto; display: flex; flex-direction: column; }
-    .main > .card > .opts { flex: 1; grid-auto-rows: 1fr; align-content: stretch; }
+    .main > .card > .opts { flex: 1; grid-auto-rows: minmax(min-content, 1fr); align-content: stretch; }
     .main > .card > .opts .opt { min-height: clamp(4rem, 11vh, 10rem); font-size: clamp(1.2rem, 2vw, 2.6rem); padding: .8rem 1.4rem; gap: 1rem; }
     .main > .card > .opts .opt .shape { width: 3rem; height: 3rem; font-size: 1.4rem; }
     @media (prefers-reduced-motion: reduce) { body::before, .board .opts .opt { animation: none !important; } }
