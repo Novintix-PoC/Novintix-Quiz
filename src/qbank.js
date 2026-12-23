@@ -18,7 +18,7 @@
  *   qb:retake:<id>              a retake request: pending, approved, declined or used
  *   qb:retakeof:<test>:<email>  the open retake request id for that email
  */
-import { markAnswer, share } from './marking.js';
+import { markAnswer, share, essayMax, pointsFor, percentOf, isRight } from './marking.js';
 import { isShared } from './sharing.js';
 
 export function createQbank(h) {
@@ -309,7 +309,7 @@ export function createQbank(h) {
       if (!a || (a.mark && a.mark.status === 'host')) return att; // the host has already marked it by hand
       a.mark = mark;
       a.points = share(mark);
-      a.correct = mark.status === 'marked' && mark.max > 0 && mark.got === mark.max;
+      a.correct = isRight(mark);
       att.score = scoreOf(att);
       await store.put(ATT(id), att);
       return att;
@@ -336,8 +336,8 @@ export function createQbank(h) {
     return locked(id, async () => {
       const now = await store.get(ATT(id));
       const x = now.answers[i];
-      if (x.mark && x.mark.status === 'host') x.mark.system = { got: mark.got, max: mark.max, comment: mark.comment, points: mark.points };
-      else { x.mark = mark; x.points = share(mark); x.correct = mark.max > 0 && mark.got === mark.max; now.score = scoreOf(now); }
+      if (x.mark && x.mark.status === 'host') x.mark.system = { got: mark.got, max: mark.max, percent: mark.percent, comment: mark.comment, ...(mark.unsure ? { unsure: true } : {}) };
+      else { x.mark = mark; x.points = share(mark); x.correct = isRight(mark); now.score = scoreOf(now); }
       await store.put(ATT(id), now);
       return { att: now };
     });
@@ -346,10 +346,11 @@ export function createQbank(h) {
   function resumeMarking(env, store, att) {
     att.answers.forEach((a, i) => { if (a && a.mark && a.mark.status === 'marking' && !marking.has(`${att.id}:${i}`)) startMarking(env, store, att, i); });
   }
+  // What the person sees about a written answer: the percentage, the points and the teacher-style comment.
+  const pctOf = (m) => (typeof m.percent === 'number' ? m.percent : percentOf(m.got, m.max));
   const essayFeedback = (q, mark) => ({
     essay: true, modelAnswer: q.modelAnswer || '', rationale: q.rationale || '',
-    ...(mark ? { mark: { status: mark.status, got: mark.got, max: mark.max, comment: mark.comment || '',
-      points: (mark.points || []).map((m, k) => ({ text: q.keyPoints[k].text, met: !!m.met, marks: m.marks, of: m.of, reason: m.reason || '', quote: m.quote || '' })) } } : { pending: true }),
+    ...(mark ? { mark: { status: mark.status, got: mark.got, max: mark.max, percent: pctOf(mark), comment: mark.comment || '' } } : { pending: true }),
   });
 
   function view(att) {
@@ -393,7 +394,7 @@ export function createQbank(h) {
     return '(no answer)';
   }
   function correctText(q) {
-    if (q.type === 'essay') return (q.keyPoints || []).map((k, n) => `${n + 1}. ${k.text} (${k.marks} mark${k.marks === 1 ? '' : 's'})`).join('\n') + (q.modelAnswer ? `\n\nModel answer: ${q.modelAnswer}` : '');
+    if (q.type === 'essay') return String(q.modelAnswer || q.rationale || (q.keyPoints || []).map((k) => k.text).join('; ') || '');
     if (q.type === 'tf') return tfLabelsOf(q)[q.correct ? 0 : 1];
     if (q.type === 'mcq') return q.correct.map((i) => q.options[i]).join(', ');
     if (q.type === 'text') return q.open ? '(any answer)' : q.accepted.join(' / ');
@@ -427,19 +428,19 @@ export function createQbank(h) {
   // What the system suggested for a written answer (kept when a person re-marks it), for reviewers.
   function sysSuggestion(mark) {
     const s = mark.status === 'marked' ? mark : mark.system;
-    return s ? { got: s.got, max: s.max, comment: s.comment || '', points: (s.points || []).map((p) => ({ met: !!p.met, reason: p.reason || '', quote: p.quote || '', unsure: !!p.unsure })) } : null;
+    return s ? { got: s.got, max: s.max, percent: pctOf(s), comment: s.comment || '', unsure: !!s.unsure } : null;
   }
   function reportRows(att) {
     return att.questions.map((q, i) => {
       const ans = att.answers[i];
       const essay = q.type === 'essay' && ans && ans.mark;
       const status = !ans || ans.answer === null || ans.answer === undefined || ans.answer === '' ? 'No answer'
-        : essay ? (ans.mark.status === 'marked' || ans.mark.status === 'host' ? `${ans.mark.got} of ${ans.mark.max} marks` : ans.mark.status === 'marking' ? 'Being marked' : 'Awaiting host review')
+        : essay ? (ans.mark.status === 'marked' || ans.mark.status === 'host' ? `${pctOf(ans.mark)}% · ${ans.mark.got} of ${ans.mark.max} points` : ans.mark.status === 'marking' ? 'Being marked' : 'Awaiting host review')
         : ans.correct ? 'Right' : 'Wrong';
       return { n: i + 1, text: q.text, status, category: q.category || '',
         yours: status === 'No answer' ? '' : answerText(q, ans).replace(/ -> /g, ' → '), correct: correctText(q).replace(/ -> /g, ' → '),
         points: ans ? (typeof ans.points === 'number' ? ans.points : ans.correct ? 1 : 0) : 0, why: q.rationale || '',
-        ...(essay ? { essay: { got: ans.mark.got, max: ans.mark.max, status: ans.mark.status, comment: ans.mark.comment || '', points: (ans.mark.points || []).map((m, k) => ({ text: (q.keyPoints[k] || {}).text || '', met: !!m.met, marks: m.marks, of: m.of, reason: m.reason || '', quote: m.quote || '', unsure: !!m.unsure })), suggested: sysSuggestion(ans.mark) } } : {}) };
+        ...(essay ? { essay: { got: ans.mark.got, max: ans.mark.max, percent: pctOf(ans.mark), status: ans.mark.status, comment: ans.mark.comment || '', unsure: !!ans.mark.unsure, suggested: sysSuggestion(ans.mark) } } : {}) };
     });
   }
   function reportPage(att) {
@@ -463,10 +464,10 @@ export function createQbank(h) {
 ${[...byKey.entries()].map(([k, r]) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6px">${esc(key === 'difficulty' ? String(k).charAt(0).toUpperCase() + String(k).slice(1) : k)}</td><td style="padding:6px;text-align:right">${r.correct}</td><td style="padding:6px;text-align:right">${r.asked}</td><td style="padding:6px;text-align:right">${pct(r.correct, r.asked)}%</td></tr>`).join('')}
 </table>`;
     };
-    // A written answer: each key point with ✓ / ✗, the person's words that earned it, and the reason.
+    // A written answer: the percentage and points, and the teacher-style comment.
     const essayRows = (e) => `<tr><td></td><td colspan="4" style="padding:2px 6px 12px;font-size:14px">
 <div style="border:1px solid #e1e7ec;border-radius:8px;padding:8px 10px;background:#fbfcfd">
-${e.points.map((m) => `<div style="margin:4px 0"><b style="color:${m.met ? '#16a34a' : m.marks > 0 ? '#b54708' : '#b91c1c'}">${m.met ? '✓' : m.marks > 0 ? '◐' : '✗'} ${esc(m.text)}</b> <span style="color:#6b7b86">(${m.marks} of ${m.of})</span><br><span style="color:#33424d">${esc(m.reason)}</span>${m.quote ? `<br><i style="color:#033c59">“${esc(m.quote)}”</i>` : ''}</div>`).join('')}
+${e.status === 'marked' || e.status === 'host' ? `<div style="margin:0 0 4px"><b>${e.percent}%</b> <span style="color:#6b7b86">· ${e.got} of ${e.max} points</span></div>` : ''}
 ${e.comment ? `<p style="margin:8px 0 0;color:#33424d"><b>Comment:</b> ${esc(e.comment)}</p>` : ''}
 ${e.status === 'failed' || e.status === 'off' ? '<p style="margin:8px 0 0;color:#b45309"><b>This answer is waiting for the host to mark it.</b></p>' : ''}
 </div></td></tr>`;
@@ -675,7 +676,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
             answer = (words.length > limit ? words.slice(0, limit).join(' ') : String(answer || '').trim()).slice(0, 8000);
             att.answers.push({ id: q.id, answer, correct: false, points: 0, mark: { status: answer ? 'marking' : 'empty', at: now } });
             if (answer) essayAt = att.answers.length - 1;
-            else feedback = essayFeedback(q, { status: 'empty', got: 0, max: q.keyPoints.reduce((n, k) => n + k.marks, 0), points: q.keyPoints.map((k) => ({ met: false, marks: 0, of: k.marks, reason: 'No answer was written.' })), comment: '' });
+            else feedback = essayFeedback(q, { status: 'empty', got: 0, max: essayMax(q), percent: 0, comment: '' });
           } else {
             const correct = isCorrect(q, answer);
             att.answers.push({ id: q.id, answer, correct });
@@ -1123,11 +1124,11 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       timeUsedMs: timeUsed(att), timedOut: !!att.timedOut, totalMinutes: att.clock ? att.clock.ms / 60000 : 0,
       away: att.away || 0, panel: att.panel || 0, awayQs: (att.awayQs || []).map((i) => i + 1),
       questions: att.questions,
-      // Written answers, with their marks per key point, for the host to read and change.
+      // Written answers, with their percentage and points, for the host to read and change.
       written: att.questions.map((q, i) => {
         if (q.type !== 'essay') return null;
         const a = att.answers[i];
-        return { i, n: i + 1, text: q.text, keyPoints: q.keyPoints, modelAnswer: q.modelAnswer || q.rationale || '', answer: a ? String(a.answer || '') : '', mark: a && a.mark ? a.mark : null };
+        return { i, n: i + 1, text: q.text, modelAnswer: q.modelAnswer || q.rationale || '', max: essayMax(q), answer: a ? String(a.answer || '') : '', mark: a && a.mark ? a.mark : null };
       }).filter(Boolean),
       players: [{ name: att.name, score: scoreOf(att), correctCount: att.answers.filter((a) => a && a.correct).length, results }],
     };
@@ -1149,26 +1150,23 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
   // A finished-or-not attempt brought up to date (time-outs applied) without saving.
   const refresh = (att) => advance(att, Date.now());
 
-  // The host marks (or re-marks) a written answer by hand: which key points it covers. Their marks replace Claude's.
-  async function hostMark(store, id, i, met, by) {
+  // A person (the quiz owner, the admin or a panel reviewer) marks a written answer by hand: a percentage from 0 to 100.
+  // The points follow from it (the question's points x the percentage). Their mark replaces the system's.
+  async function hostMark(store, id, i, input, by) {
     return locked(id, async () => {
       const att = await store.get(ATT(id));
       const q = att && att.questions[i];
       const a = att && att.answers[i];
       if (!q || q.type !== 'essay' || !a) return { error: 'That written answer was not found.' };
       const prev = a.mark || {};
-      // Each point gets marks out of its own fixed marks (in halves); true/false still means all or nothing.
-      const points = q.keyPoints.map((k, n) => {
-        const was = (prev.points || [])[n] || {};
-        const v = Array.isArray(met) ? met[n] : 0;
-        const marks = typeof v === 'number' && Number.isFinite(v) ? Math.min(k.marks, Math.max(0, Math.round(v * 2) / 2)) : v ? k.marks : 0;
-        const on = marks > 0, same = marks === (Number(was.marks) || 0);
-        return { met: marks >= k.marks, quote: on ? was.quote || '' : '', reason: same ? was.reason || '' : marks >= k.marks ? 'Given by hand.' : on ? `${marks} of ${k.marks} marks, given by hand.` : 'Not given (marked by hand).', marks, of: k.marks };
-      });
-      const changed = points.some((x, n) => x.marks !== (Number(((prev.points || [])[n] || {}).marks) || 0));
-      a.mark = { ...prev, status: 'host', points, comment: changed ? '' : prev.comment || '', got: points.reduce((t, x) => t + x.marks, 0), max: q.keyPoints.reduce((t, k) => t + k.marks, 0), by, at: Date.now(), claude: prev.status === 'marked' ? { got: prev.got } : prev.claude, system: prev.status === 'marked' ? { got: prev.got, max: prev.max, comment: prev.comment || '', points: prev.points || [] } : prev.system };
+      const v = Number(input && input.percent);
+      if (!Number.isFinite(v)) return { error: 'Give a percentage from 0 to 100.' };
+      const max = essayMax(q), percent = Math.min(100, Math.max(0, Math.round(v * 10) / 10));
+      const was = prev.status ? pctOf(prev) : 0;
+      a.mark = { status: 'host', percent, got: pointsFor(max, percent), max, points: [], comment: percent !== was ? '' : prev.comment || '', by, at: Date.now(),
+        system: prev.status === 'marked' ? { got: prev.got, max: prev.max, percent: pctOf(prev), comment: prev.comment || '', ...(prev.unsure ? { unsure: true } : {}) } : prev.system };
       a.points = share(a.mark);
-      a.correct = a.mark.got === a.mark.max;
+      a.correct = isRight(a.mark);
       att.score = scoreOf(att);
       await store.put(ATT(id), att);
       return { att };

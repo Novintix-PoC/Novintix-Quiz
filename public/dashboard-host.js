@@ -17,7 +17,7 @@
   // points and 1st place; their own answers (if they also played) still count for accuracy, nothing else does.
   function resultsOf(p, s, events) {
     const out = { ...p.results };
-    if (s.rewardOrganizers) for (const e of events) if (e.organizer && e.organizer.key === p.key) {
+    if (s.rewardOrganizers) for (const e of events) if (e.kind === 'battle' && e.organizer && e.organizer.key === p.key) {
       const own = p.results[e.id];
       out[e.id] = { points: e.top, correct: own ? own.correct : 0, total: own ? own.total : 0, rank: 1, away: own ? own.away : 0, organizer: true };
     }
@@ -60,6 +60,8 @@
   }
   const fmt = (s, v) => (s.method === 'D' ? `${v.toFixed(1)}%` : s.method === 'B' ? v.toFixed(1) : String(Math.round(v)));
   // Everyone who organized at least one battle in the series, most battles first.
+  // "2 battles", "1 self assessment" or both.
+  const orgCount = (evs) => [[evs.filter((e) => e.kind !== 'self').length, 'battle'], [evs.filter((e) => e.kind === 'self').length, 'self assessment']].filter(([c]) => c).map(([c, w]) => plural(c, w)).join(' and ');
   function organizersOf(data) {
     const m = new Map();
     for (const e of data.events) if (e.organizer) { const o = m.get(e.organizer.key) || { ...e.organizer, events: [] }; o.events.push(e); m.set(e.organizer.key, o); }
@@ -189,9 +191,9 @@
           QL.infoLine('Ties: more correct answers, then more events played. ▲▼ shows the change since the event before the latest one.'));
         // Thanks to the organizers: who ran which battles.
         const orgCard = orgs.length ? h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h3', { class: 'card-h', style: 'margin:0' }, 'Organizers'), h('span', { class: 'spacer' }),
-            h('span', { class: 'muted small' }, s.rewardOrganizers ? 'Given the winner\'s points for each battle they organized' : 'Recognised only, no points')),
+            h('span', { class: 'muted small' }, s.rewardOrganizers ? 'Given the winner\'s points for each battle they organized (self assessments: thanks only)' : 'Recognised only, no points')),
           h('div', { class: 'db-orgs' }, ...orgs.map((o) => h('div', { class: 'db-org-card' }, h('b', null, o.name), h('span', { class: 'muted small' }, o.email),
-            h('span', { class: 'small' }, `${plural(o.events.length, 'battle')} organized`),
+            h('span', { class: 'small' }, `${orgCount(o.events)} organized`),
             h('span', { class: 'muted small' }, o.events.map((e) => `${e.title} (${day(e.at)})`).join(' · ')))))) : null;
         const leader = rows[0];
         const cards = h('div', { class: 'qcc-cards' },
@@ -270,7 +272,7 @@ footer{max-width:1100px;margin:0 auto;padding:0 40px 30px;color:#7A8790;font-siz
 <table><thead><tr><th>Rank</th><th>Name</th><th class="n">Events</th><th class="n">${esc(METHODS[s.method].short)}</th><th class="n">Accuracy</th><th class="n">Wins</th></tr></thead><tbody>
 ${top.map((r) => `<tr><td class="rk">${r.rank} ${r.move === undefined || r.move === 'new' || r.move === 0 ? '' : r.move > 0 ? `<span class="up">▲${r.move}</span>` : `<span class="down">▼${-r.move}</span>`}</td><td><b>${esc(r.p.name)}</b>${r.p.dept ? `<div class="dept">${esc(r.p.dept)}</div>` : ''}</td><td class="n">${r.played}</td><td class="n"><b>${esc(fmt(s, r.value))}</b></td><td class="n">${r.accuracy === null ? '–' : r.accuracy + '%'}</td><td class="n">${r.wins || '–'}</td></tr>`).join('')}
 </tbody></table>${s.showTop && rows.length > s.showTop ? `<p style="color:#7A8790">Showing the top ${s.showTop} of ${rows.length}.</p>` : ''}
-${orgs.length ? `<section class="thanks"><h2>Thank you to our organizers</h2><p>${s.rewardOrganizers ? 'Each organizer received the winner\'s points for the battles they ran.' : 'The people who ran the battles in this series.'}</p><ul>${orgs.map((o) => `<li><b>${esc(o.name)}</b><span>${plural(o.events.length, 'battle')} organized</span></li>`).join('')}</ul></section>` : ''}</main>
+${orgs.length ? `<section class="thanks"><h2>Thank you to our organizers</h2><p>${s.rewardOrganizers ? 'Each organizer received the winner\'s points for the battles they ran.' : 'The people who ran the battles and self assessments in this series.'}</p><ul>${orgs.map((o) => `<li><b>${esc(o.name)}</b><span>${orgCount(o.events)} organized</span></li>`).join('')}</ul></section>` : ''}</main>
 <footer><span>Novintix · Quiz Platform · Confidential</span><span>Prepared ${esc(day(Date.now()))}</span></footer></body></html>`;
       return html;
     }

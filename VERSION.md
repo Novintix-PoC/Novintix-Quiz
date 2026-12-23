@@ -14,7 +14,34 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.21.1411 — current benchmark (built locally, not deployed)
+## 2026.12.22.2315 — current benchmark (built locally, not deployed)
+
+Includes 2026.12.21.1709 and everything before it that was not deployed (data moves: take a backup first).
+
+Written answers: one percentage, points from the question's points, custom points
+- **What changed:**
+  - A written answer is marked as one percentage (0-100), leniently, like a teacher, by reading the whole answer next to the model answer. No key points, no keywords, no quotes.
+  - The mark in points = the question's points x the percentage, to the nearest half. The learner sees the percentage, the points and a short comment.
+  - An answer in the middle (25-75%) or one the system is unsure about gets a second look; the two are averaged and flagged for a person to check when they differ.
+  - A reviewer, the quiz owner or the admin can change the percentage or the points (the other follows). "After panel review" still waits for approval.
+  - The editor no longer has key points. The explanation is the model answer. Older questions work as they are (their key points become the model answer if there is no explanation).
+  - Points are Half (500), Standard (1000), Double (2000) or Custom (any whole number, 1 to 10000; 0 "No points" stays for other question types). Custom works for every question type, including written answers.
+  - An answer counts as "right" in the counts at 75% or more.
+- **Not changed:** a whole Self Assessment still counts each question as 1, and a written answer counts as its percentage (so dashboards and My results are unchanged).
+- **Checks:** all suites pass (t25, about key points, was removed; t23, t24, t29, t33, t34 rewritten for percentage marking).
+
+## 2026.12.21.1709 — built locally, not deployed (replaced by 2026.12.22.2315)
+
+Includes 2026.12.21.1411 and everything before it that was not deployed (data moves: take a backup first).
+
+Dashboard organizers: self assessments too, and clearer wording
+- **What changed:**
+  - A self assessment's organizer is the owner of its quiz, so self assessments now show an organizer on the dashboard, the presentation view and the export.
+  - Organizer cards say "2 battles and 1 self assessment organized".
+  - Winner's points for organizers apply to battles only. Self assessment owners are thanked, not scored.
+- **Checks:** all suites t1–t39 pass.
+
+## 2026.12.21.1411 — built locally, not deployed (replaced by 2026.12.21.1709)
 
 Includes 2026.12.21.1338 and everything before it that was not deployed (data moves: take a backup first).
 

@@ -839,47 +839,43 @@ let shuffleDraft = null;
           h('thead', null, h('tr', null, h('th', null, 'Question'), h('th', null, 'Result'), h('th', null, 'Points'))),
           h('tbody', null, (rec.questions || []).map((q, i) => {
             const r = p.results[i];
-            const res = !r ? 'No answer' : r.mark ? (r.mark === 'marking' ? 'Being marked' : r.mark === 'failed' || r.mark === 'off' ? 'Needs your marks' : r.mark === 'empty' ? 'No answer' : `${r.got} of ${r.max} marks`) : r.correct ? 'Correct' : 'Not quite';
+            const res = !r ? 'No answer' : r.mark ? (r.mark === 'marking' ? 'Being marked' : r.mark === 'failed' || r.mark === 'off' ? 'Needs your marks' : r.mark === 'empty' ? 'No answer' : `${r.max ? Math.round((r.got / r.max) * 100) : 0}% · ${r.got} of ${r.max} points`) : r.correct ? 'Correct' : 'Not quite';
             return h('tr', null, h('td', null, `${i + 1}. ${q.text}`), h('td', null, res), h('td', null, QL.fmtNum(r ? r.points : 0)));
           })))),
       ...(rec.written || []).map((w) => writtenCard(rec, w, id, back)));
   }
-  // A written answer: what the person wrote, and each key point with its marks. The quiz owner or the admin can tick
-  // or untick points and save; their marks replace Claude's for this answer.
+  // A written answer: what the person wrote, the percentage and points, and the comment. The quiz owner or the admin
+  // can change the percentage (or the points) and save; their mark replaces the system's for this answer.
   function writtenCard(rec, w, id, back) {
     const mk = w.mark || {};
-    const pts = w.keyPoints.map((k, n) => ({ ...k, ...(mk.points && mk.points[n] ? mk.points[n] : { met: false, reason: '', quote: '' }) }));
-    const ticks = pts.map((x) => Number(x.marks) || 0);
+    const max = Number(mk.max) || w.max || 0;
+    let pct = typeof mk.percent === 'number' ? mk.percent : mk.max ? Math.round((mk.got / mk.max) * 1000) / 10 : 0;
     const who = { marked: 'Marked by the system', host: 'Marked by hand', marking: 'Being marked…', failed: 'The system could not mark it: please mark it', off: 'Marking is not connected: please mark it', empty: 'No answer written' }[mk.status] || '';
     const got = h('b');
-    const paintGot = () => { got.textContent = `${pts.reduce((t, x, n) => t + Math.min(w.keyPoints[n].marks, ticks[n] || 0), 0)} of ${w.keyPoints.reduce((t, k) => t + k.marks, 0)} marks`; };
+    const paintGot = () => { got.textContent = `${pct}% · ${half((max * pct) / 100)} of ${max} points`; got.className = pctClass(pct); };
     paintGot();
     const canEdit = rec.canDelete && w.answer;
     const save = h('button', { class: 'primary', hidden: true, onclick: async (e) => {
       e.currentTarget.disabled = true;
-      try { await api('POST', `/api/practice-attempts/${id}/mark`, { i: w.i, met: ticks }); QL.toast('Marks saved. The score is updated.'); showPractice(id, back); }
+      try { await api('POST', `/api/practice-attempts/${id}/mark`, { i: w.i, percent: pct }); QL.toast('Mark saved. The score is updated.'); showPractice(id, back); }
       catch (x) { e.currentTarget.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
-    } }, 'Save marks');
+    } }, 'Save mark');
     return h('div', { class: 'card stack' },
       h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:baseline' }, h('h3', { class: 'card-h', style: 'margin:0' }, `✍ Question ${w.n}: written answer`), h('span', { class: 'spacer' }), got, h('span', { class: 'muted small' }, who)),
       h('p', { style: 'margin:0' }, w.text),
       h('div', { class: 'wa-answer' }, w.answer || h('i', { class: 'muted' }, 'No answer')),
-      h('ul', { class: 'kp' }, pts.map((x, n) => h('li', { class: liClass(ticks[n], w.keyPoints[n].marks) },
-        h('div', { class: 'row', style: 'gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
-          h('b', null, x.text),
-          markBox(ticks[n], w.keyPoints[n].marks, x.text, !canEdit, (v, el) => { ticks[n] = v; el.closest('li').className = liClass(v, w.keyPoints[n].marks); paintGot(); save.hidden = false; })),
-        x.reason ? h('div', { class: 'small' }, x.reason) : null,
-        x.quote ? h('q', { class: 'small' }, x.quote) : null))),
+      mk.unsure && mk.status === 'marked' ? h('p', { class: 'small rv-unsure', style: 'margin:0' }, '⚠ The system was unsure about this mark. Please check it.') : null,
       mk.comment ? h('p', { class: 'small', style: 'margin:0' }, h('b', null, 'Comment to the person: '), mk.comment) : null,
-      w.modelAnswer ? h('details', { class: 'qt-model' }, h('summary', null, 'Explanation (what a good answer says)'), h('p', null, w.modelAnswer)) : null,
-      mk.status === 'host' && mk.system ? h('p', { class: 'muted small', style: 'margin:0' }, `The system suggests ${mk.system.got} of ${mk.system.max} marks${mk.system.points ? ' (' + mk.system.points.map((p2, n) => `${n + 1} ${p2.met ? '✓' : '✗'}`).join(', ') + ')' : ''}.`) : null,
-      canEdit ? h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, save,
-        h('button', { type: 'button', class: 'ghost', title: 'Ask the system to mark this answer again with today’s rules', onclick: async (e) => {
+      w.modelAnswer ? h('details', { class: 'qt-model' }, h('summary', null, 'Model answer (what a good answer says)'), h('p', null, w.modelAnswer)) : null,
+      mk.status === 'host' && mk.system ? h('p', { class: 'muted small', style: 'margin:0' }, `The system suggests ${typeof mk.system.percent === 'number' ? mk.system.percent : Math.round((mk.system.got / (mk.system.max || 1)) * 100)}% (${mk.system.got} of ${mk.system.max} points).`) : null,
+      canEdit ? h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' },
+        h('span', { class: 'row', style: 'gap:6px;align-items:center' }, h('b', null, 'Your mark: '), pctBox(pct, max, w.text, false, (v) => { pct = v; paintGot(); save.hidden = false; })), save,
+        h('button', { type: 'button', class: 'ghost', title: 'Ask the system to mark this answer again', onclick: async (e) => {
           e.currentTarget.disabled = true; e.currentTarget.textContent = 'Marking…';
-          try { await api('POST', `/api/practice-attempts/${id}/remark`, { i: w.i }); QL.toast(mk.status === 'host' ? 'Marked again. Your marks stay; the system’s suggestion is updated.' : 'Marked again. The score is updated.'); showPractice(id, back); }
+          try { await api('POST', `/api/practice-attempts/${id}/remark`, { i: w.i }); QL.toast(mk.status === 'host' ? 'Marked again. Your mark stays; the system’s suggestion is updated.' : 'Marked again. The score is updated.'); showPractice(id, back); }
           catch (x) { e.currentTarget.disabled = false; e.currentTarget.textContent = '↻ Mark again'; if (x.message !== 'AUTH') QL.toast(x.message); }
         } }, '↻ Mark again'),
-        h('span', { class: 'muted small' }, 'Change the marks for any point, out of its fixed marks.')) : null);
+        h('span', { class: 'muted small' }, 'Change the percentage or the points; the other follows.')) : null);
   }
 
   // ------------------------------------------------ groups: named lists of work emails
@@ -1928,7 +1924,7 @@ let shuffleDraft = null;
         h('div', { class: 'row', style: 'gap:10px;align-items:center' }, h('h3', { style: 'margin:0' }, '✍ Written-answer marking'), h('span', { class: 'spacer' }),
           h('span', { class: `st-pill ${mk.on ? 'good' : 'warn'}` }, status)),
         mk.on ? h('div', { class: 'stack', style: 'gap:6px' }, line('Today', mk.today), line('Last 30 days', mk.month),
-          QL.infoLine('Written answers in Self Assessments are marked by Claude against their key points. The cost is an estimate from the words sent and received; your Claude Console shows the exact bill.')) : null,
+          QL.infoLine('Written answers in Self Assessments are marked by Claude as one percentage against the model answer. The cost is an estimate from the words sent and received; your Claude Console shows the exact bill.')) : null,
         mk.broken ? h('p', { class: 'small err', style: 'margin:0' }, 'The saved key can no longer be read (the app’s secret was changed). Paste it again below.') : null,
         mk.source === 'app' ? h('div', { class: 'stack', style: 'gap:8px' },
           h('p', { class: 'muted small', style: 'margin:0' }, `Saved ${mk.stored && mk.stored.savedAt ? QL.fmtIST(mk.stored.savedAt) : ''} on this page.`),
@@ -2507,6 +2503,19 @@ let shuffleDraft = null;
     const qz = isCourse ? courseEdit : isBank ? bankEdit : editing;
     if (isCourse) for (const q of qz.questions) { if (!q.use) q.use = 'final'; if (q.module === undefined) q.module = courseHooks.defaultModule || ''; }
     const field = (labelText, el) => h('div', null, h('label', null, labelText), el);
+    // Points for one question: Half, Standard, Double, or any whole number from 1 to 10000 (Custom).
+    const pointsField = (q) => {
+      const essay = q.type === 'essay';
+      const presets = [...(essay ? [] : [[0, 'No points']]), [500, 'Half (500)'], [1000, 'Standard (1000)'], [2000, 'Double (2000)']];
+      const isPreset = presets.some(([x]) => x === Number(q.points));
+      const custom = !!q.customPts || !isPreset;
+      const pick = h('select', { 'aria-label': 'Points', onchange: (e) => { if (e.target.value === 'custom') q.customPts = true; else { q.customPts = false; q.points = Number(e.target.value); } renderEditor(); } },
+        ...presets.map(([v, l]) => h('option', { value: v, selected: !custom && Number(q.points) === v }, l)), h('option', { value: 'custom', selected: custom }, 'Custom…'));
+      if (!custom) return pick;
+      return h('div', { class: 'row', style: 'gap:6px;align-items:center' }, pick,
+        h('input', { type: 'number', min: essay ? 1 : 0, max: 10000, step: 1, value: q.points, 'aria-label': 'Custom points', style: 'width:96px', onchange: (e) => { let v = Math.round(Number(e.target.value)); if (!Number.isFinite(v)) v = 1000; v = Math.min(10000, Math.max(essay ? 1 : 0, v)); q.points = v; e.target.value = v; } }),
+        h('span', { class: 'muted small' }, 'points'));
+    };
     const sel = (value, options, onchange) => h('select', { onchange: (e) => onchange(e.target.value) },
       options.map(([v, l]) => { const o = h('option', { value: v }, l); if (String(v) === String(value)) o.selected = true; return o; }));
 
@@ -2624,29 +2633,10 @@ let shuffleDraft = null;
             q.pairs.length > 2 ? h('button', { class: 'icon-btn', title: 'Remove pair', onclick: () => { q.pairs.splice(k, 1); renderEditor(); } }, '✕') : null)),
           q.pairs.length < 6 ? h('button', { onclick: () => { q.pairs.push({ left: '', right: '' }); renderEditor(); } }, '+ Add pair') : null);
       } else if (q.type === 'essay') {
-        if (!Array.isArray(q.keyPoints)) q.keyPoints = [];
         if (!q.maxWords) q.maxWords = 300;
-        const total = q.keyPoints.reduce((t, k) => t + (Number(k.marks) || 0), 0);
-        const byClaude = q.kpSource === 'claude';
-        const edited = () => { q.kpSource = 'host'; delete q.kpFor; };
-        const stale = byClaude && q.kpFor !== undefined && String(q.rationale || '').trim() !== String(q.kpFor || '').trim();
         answerUi = h('div', { class: 'stack essay-ed' },
-          QL.infoLine('✍ Self Assessment only (a Quiz Battle leaves it out). People write in their own words. The system marks each answer against the key points below and quotes the words that earn each mark. The question counts as 1 in the score, in proportion to the marks.'),
-          h('div', { class: 'row', style: 'gap:8px;align-items:baseline;flex-wrap:wrap' },
-            h('label', { style: 'margin:0' }, q.keyPoints.length ? `Key points (${total} mark${total === 1 ? '' : 's'} in all)` : 'Key points'),
-            h('span', { class: 'muted small' }, !q.keyPoints.length ? 'The system makes these from the explanation when you press Save.'
-              : stale ? 'The explanation has changed: the system will make new key points when you save.'
-              : byClaude ? 'Made by the system from your explanation. Change any if needed.' : 'Set by you. They stay as they are when the explanation changes.')),
-          ...q.keyPoints.map((k, n) => h('div', { class: 'optrow' },
-            h('span', { class: 'muted', style: 'min-width:1.5em' }, `${n + 1}.`),
-            h('input', { type: 'text', maxlength: 200, value: k.text, 'aria-label': `Key point ${n + 1}`, oninput: (e) => { k.text = e.target.value; edited(); } }),
-            h('select', { 'aria-label': `Marks for key point ${n + 1}`, style: 'width:auto', onchange: (e) => { k.marks = Number(e.target.value); edited(); renderEditor(); } },
-              ...[1, 2, 3, 4, 5].map((v) => h('option', { value: v, selected: Number(k.marks) === v }, `${v} mark${v === 1 ? '' : 's'}`))),
-            h('button', { class: 'icon-btn', title: 'Remove key point', onclick: () => { q.keyPoints.splice(n, 1); edited(); renderEditor(); } }, '✕'))),
-          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
-            q.keyPoints.length && q.keyPoints.length < 10 ? h('button', { onclick: () => { q.keyPoints.push({ text: '', marks: 1 }); edited(); renderEditor(); } }, '+ Add key point') : null,
-            q.keyPoints.length && !byClaude ? h('button', { title: 'Replace these with key points made from the explanation when you save', onclick: () => { q.keyPoints = []; q.kpSource = 'claude'; delete q.kpFor; renderEditor(); } }, '↻ Make again from the explanation') : null),
-          q.modelAnswer ? h('div', null, h('label', null, 'Model answer (from before; the explanation is used now)'),
+          QL.infoLine('✍ Self Assessment only (a Quiz Battle leaves it out). People write in their own words. The system reads the whole answer next to your model answer below and gives a percentage, leniently, like a teacher. The question\'s points × that percentage is the mark. A reviewer can change it. The question counts as 1 in the score, in proportion to the percentage.'),
+          q.modelAnswer && !String(q.rationale || '').trim() ? h('div', null, h('label', null, 'Model answer (from before; write it in the box below to replace it)'),
             h('textarea', { rows: 3, maxlength: 2000, value: q.modelAnswer, oninput: (e) => { q.modelAnswer = e.target.value; } })) : null,
           h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('label', { style: 'margin:0' }, 'Word limit'),
             h('select', { style: 'width:auto', 'aria-label': 'Word limit', onchange: (e) => { q.maxWords = Number(e.target.value); } },
@@ -2674,7 +2664,7 @@ let shuffleDraft = null;
           field('Type', sel(q.type, [['mcq', 'Multiple choice'], ['tf', 'True / False'], ['text', 'Type the answer'], ['match', 'Match the answers'], ['pic', 'Click the picture'], ...(isBank ? [] : [['essay', 'Written answer (Self Assessment)']])], (v) => {
             const wasEssay = q.type === 'essay';
             q.type = v; if (v === 'tf') q.correct = true; else if (v === 'mcq' && !Array.isArray(q.correct)) q.correct = [0];
-            if (v === 'essay' && !wasEssay) { q.time = 600; q.keyPoints = []; q.kpSource = 'claude'; } else if (wasEssay && v !== 'essay') q.time = 20;
+            if (v === 'essay' && !wasEssay) { q.time = 600; } else if (wasEssay && v !== 'essay') q.time = 20;
             renderEditor();
           })),
           ...(isCourse ? [
@@ -2691,7 +2681,7 @@ let shuffleDraft = null;
             if (!isBank && qz.noQuestionTimer) { el.disabled = true; el.title = '"No timer per question" is on for this quiz'; }
             return el;
           })()),
-          q.type === 'essay' ? null : field('Points', sel(q.points, withCurrentPairs([[0, 'No points'], [500, 'Half (500)'], [1000, 'Standard (1000)'], [2000, 'Double (2000)']], q.points), (v) => { q.points = Number(v); })),
+          field('Points', pointsField(q)),
           ])),
         field('Question', h('textarea', { rows: 2, maxlength: 500, value: q.text, placeholder: 'Type your question', oninput: (e) => { q.text = e.target.value; } })),
         isBank || q.type === 'essay' ? null : h('div', { class: 'row ed-labels' },
@@ -2702,7 +2692,7 @@ let shuffleDraft = null;
             ...[['', 'Difficulty: none'], ['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']].map(([v, l]) => h('option', { value: v, selected: (q.difficulty || '') === v }, l)))),
         field(q.type === 'pic' ? 'Picture (required: players tap the right spot on it)' : 'Picture (optional)', pictureUi(q)),
         q.type === 'essay'
-          ? field(h('span', null, 'Explanation: what a good answer says ', QL.info('Required for a written answer. The system makes the key points from it, and the person sees it after answering.')), h('textarea', { rows: 6, maxlength: 2000, value: q.rationale || '', placeholder: 'e.g. Stop the machine at once and keep people away. Report it to the supervisor. Do not restart until the guard is fixed and checked.', oninput: (e) => { q.rationale = e.target.value; } }))
+          ? field(h('span', null, 'Model answer: what a good answer says ', QL.info('Required for a written answer. This is the model answer: the system marks each answer against it, by meaning, and the person sees it after answering.')), h('textarea', { rows: 6, maxlength: 2000, value: q.rationale || '', placeholder: 'e.g. Stop the machine at once and keep people away. Report it to the supervisor. Do not restart until the guard is fixed and checked.', oninput: (e) => { q.rationale = e.target.value; } }))
           : field(h('span', null, 'Explanation (optional) ', QL.info('Shown to every player after they answer. Press Enter for a new line.')), h('textarea', { rows: 3, maxlength: 500, value: q.rationale || '', placeholder: 'e.g. Paris is the capital of France.\nRome is the capital of Italy.', oninput: (e) => { q.rationale = e.target.value; } })),
         answerUi,
         isBank && !isCourse && moveLiveFor === q.id ? movePanel(q) : null);
@@ -2719,7 +2709,7 @@ let shuffleDraft = null;
     const addQ = (type) => {
       const q = blankQ(type);
       if (type === 'tf') q.correct = true;
-      if (type === 'essay') { q.keyPoints = []; q.kpSource = 'claude'; }
+      
       qz.questions.splice(nQ ? si + 1 : 0, 0, q);
       edSel = q.id; edView = 'question'; renderEditor();
     };
@@ -2734,7 +2724,7 @@ let shuffleDraft = null;
       if (q.type === 'text' && !q.open && !(q.accepted || []).some(t)) return 'Add an accepted answer';
       if (q.type === 'match' && (q.pairs || []).filter((p) => (t(p.left) || p.leftImage) && (t(p.right) || p.rightImage)).length < 2) return 'Needs 2 complete pairs';
       if (q.type === 'pic') { if (!q.image) return 'Add a picture'; if (!q.target) return 'Draw the box on the picture'; }
-      if (q.type === 'essay' && !t(q.rationale) && !(q.keyPoints || []).length) return 'Write the explanation';
+      if (q.type === 'essay' && !t(q.rationale) && !t(q.modelAnswer) && !(q.keyPoints || []).length) return 'Write the model answer';
       return serverIssue.get(i + 1) || '';
     };
     const listEl = h('div', { class: 'ed-list', role: 'listbox', 'aria-label': 'Questions' });
@@ -2905,12 +2895,17 @@ let shuffleDraft = null;
         r.waiting.length ? h('div', { class: 'stack', style: 'gap:8px' }, ...r.waiting.map((x) => row(x, false))) : h('p', { class: 'muted', style: 'margin:0' }, 'Nothing is waiting for review.')),
       r.done.length ? h('details', { class: 'card' }, h('summary', null, h('b', null, `Released recently (${r.done.length})`)), h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' }, ...r.done.map((x) => row(x, true)))) : null);
   }
-  // Marks for one key point, out of its fixed marks, in halves.
-  const markBox = (val, of, label, disabled, onset) => h('span', { class: 'mk-in' },
-    h('input', { type: 'number', min: 0, max: of, step: 0.5, value: val, disabled, 'aria-label': `Marks for: ${label} (out of ${of})`,
-      onchange: (e) => { let v = Math.round(Number(e.target.value) * 2) / 2; if (!Number.isFinite(v) || v < 0) v = 0; if (v > of) v = of; e.target.value = v; onset(v, e.target); } }),
-    h('span', { class: 'muted small' }, `of ${of}`));
-  const liClass = (v, of) => (v >= of ? 'ok' : v > 0 ? 'part' : 'no');
+  // A written answer's mark: a percentage and the points it comes to (the question's points x the percentage, to the
+  // nearest half). Change either one and the other follows.
+  const half = (n) => Math.round(n * 2) / 2;
+  const pctBox = (val, max, label, disabled, onset) => {
+    const pct = h('input', { type: 'number', min: 0, max: 100, step: 1, value: Math.round(val * 10) / 10, disabled, 'aria-label': `Percentage for: ${label}` });
+    const pts = h('input', { type: 'number', min: 0, max, step: 0.5, value: half((max * val) / 100), disabled, 'aria-label': `Points for: ${label} (out of ${max})` });
+    pct.onchange = () => { let v = Number(pct.value); if (!Number.isFinite(v) || v < 0) v = 0; if (v > 100) v = 100; pct.value = v; pts.value = half((max * v) / 100); onset(v); };
+    pts.onchange = () => { let n = Number(pts.value); if (!Number.isFinite(n) || n < 0) n = 0; if (n > max) n = max; n = half(n); pts.value = n; const v = Math.round((n / max) * 1000) / 10; pct.value = v; onset(v); };
+    return h('span', { class: 'mk-in' }, pct, h('span', { class: 'muted small' }, '% ='), pts, h('span', { class: 'muted small' }, `of ${max} points`));
+  };
+  const pctClass = (v) => (v >= 75 ? 'ok' : v >= 25 ? 'part' : 'no');
   async function showReview(id) {
     app.classList.remove('live-mode');
     let a;
@@ -2920,54 +2915,43 @@ let shuffleDraft = null;
     // The reviewer's own marks: start empty; the system's marks are a suggestion they can use.
     const ticks = {}, decided = new Set();
     for (const r of essays) {
-      if (!pending || r.essay.status === 'host') { ticks[r.i] = r.essay.points.map((p) => Number(p.marks) || 0); decided.add(r.i); }
-      else ticks[r.i] = r.essay.points.map(() => 0);
+      if (!pending || r.essay.status === 'host') { ticks[r.i] = Number(r.essay.percent) || 0; decided.add(r.i); }
+      else ticks[r.i] = 0;
     }
-    const sugg = (r) => r.essay.suggested || (r.essay.status === 'marked' ? { got: r.essay.got, max: r.essay.max, comment: r.essay.comment, points: r.essay.points } : null);
+    const sugg = (r) => r.essay.suggested || (r.essay.status === 'marked' ? { got: r.essay.got, max: r.essay.max, percent: r.essay.percent, comment: r.essay.comment, unsure: r.essay.unsure } : null);
     const comment = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'A note for the person (optional)', 'aria-label': 'Comment to the person', disabled: !pending }, a.reviewComment || '');
     const totalLine = h('b'), left = h('span', { class: 'muted small' });
     const release = h('button', { class: 'primary' }, 'Approve and release');
     const paintTotal = () => {
       let n = 0;
       for (const r of a.rows) {
-        if (r.essay) { const t = ticks[r.i]; const got = r.essay.points.reduce((s2, p, k) => s2 + Math.min(p.of, t[k] || 0), 0); const max = r.essay.points.reduce((s2, p) => s2 + p.of, 0); n += max ? Math.round((got / max) * 10) / 10 : 0; }
+        if (r.essay) n += (ticks[r.i] || 0) / 100;
         else n += r.points || 0;
       }
       totalLine.textContent = `Score: ${Math.round(n * 10) / 10} out of ${a.total}`;
       const todo = essays.filter((r) => !decided.has(r.i)).length;
       release.disabled = todo > 0;
-      left.textContent = todo ? `Mark ${todo === 1 ? 'the written answer' : `all ${todo} written answers`} first: give marks for each point, or use the system's marks.` : 'They see their result and your comment, and get a Teams message.';
+      left.textContent = todo ? `Mark ${todo === 1 ? 'the written answer' : `all ${todo} written answers`} first: give a percentage, or use the system's mark.` : 'They see their result and your comment, and get a Teams message.';
     };
     const cards = new Map();
     const paintCard = (r) => QL.mount(cards.get(r.i), ...essayBody(r));
-    const useSystem = (r) => { const sg = sugg(r); if (!sg) return; ticks[r.i] = r.essay.points.map((p, k) => ((sg.points[k] || {}).met ? p.of : 0)); decided.add(r.i); paintCard(r); paintTotal(); };
+    const useSystem = (r) => { const sg = sugg(r); if (!sg) return; ticks[r.i] = Number(sg.percent) || 0; decided.add(r.i); paintCard(r); paintTotal(); };
     const essayBody = (r) => {
-      const t = ticks[r.i], sg = sugg(r);
-      const sysLine = (k) => {
-        const sp = sg && sg.points[k];
-        if (!sp) return null;
-        return h('div', { class: 'rv-sys small' }, h('b', null, sp.met ? 'System: ✓ given' : 'System: ✗ not given'),
-          sp.unsure ? h('span', { class: 'rv-unsure' }, ' · ⚠ the system was unsure, please check') : null,
-          sp.reason ? h('span', null, ` · ${sp.reason}`) : null, sp.quote ? h('q', null, sp.quote) : null);
-      };
+      const t = ticks[r.i] || 0, sg = sugg(r);
       return [
         h('div', { class: 'row', style: 'gap:8px;align-items:baseline;flex-wrap:wrap' }, h('b', null, `${r.n}. ${r.text}`), decided.has(r.i) ? null : h('span', { class: 'pill' }, 'Not marked yet')),
         h('div', { class: 'wa-answer' }, r.yours || h('i', { class: 'muted' }, 'No answer')),
         h('div', { class: 'rv-sugg' },
           r.essay.status === 'marking' ? h('span', { class: 'muted small' }, 'The system is still marking this. Open it again in a moment.')
-            : sg ? h('span', { class: 'small' }, h('b', null, `The system suggests ${sg.got} of ${sg.max} marks.`), sg.comment ? ` “${sg.comment}”` : '')
+            : sg ? h('span', { class: 'small' }, h('b', null, `The system suggests ${sg.percent}% (${sg.got} of ${sg.max} points).`), sg.unsure ? h('span', { class: 'rv-unsure' }, ' ⚠ it was unsure, please check') : null, sg.comment ? ` “${sg.comment}”` : '')
             : h('span', { class: 'muted small' }, 'The system could not mark this.'),
-          pending && sg ? h('button', { type: 'button', class: 'ghost', onclick: () => useSystem(r) }, '✓ Use the system’s marks') : null,
+          pending && sg ? h('button', { type: 'button', class: 'ghost', onclick: () => useSystem(r) }, '✓ Use the system’s mark') : null,
           pending ? h('button', { type: 'button', class: 'ghost', title: 'Ask the system to mark this answer again', onclick: async (e) => {
             e.currentTarget.disabled = true; e.currentTarget.textContent = 'Marking…';
             try { await api('POST', `/api/reviews/${id}/remark`, { i: r.i }); const fresh = await api('GET', `/api/reviews/${id}`); const nr = fresh.rows.find((x) => x.i === r.i); r.essay = nr.essay; paintCard(r); QL.toast('Marked again. The new suggestion is shown.'); }
             catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); paintCard(r); }
           } }, '↻ Mark again') : null),
-        h('ul', { class: 'kp' }, r.essay.points.map((p, k) => h('li', { class: liClass(t[k], p.of) },
-          h('div', { class: 'row', style: 'gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
-            h('b', null, p.text),
-            markBox(t[k], p.of, p.text, !pending, (v) => { t[k] = v; decided.add(r.i); paintCard(r); paintTotal(); })),
-          sysLine(k)))),
+        h('div', { class: `rv-pct ${pctClass(t)}` }, h('b', null, 'Your mark: '), pctBox(t, r.essay.max, r.text, !pending, (v) => { ticks[r.i] = v; decided.add(r.i); paintCard(r); paintTotal(); })),
         pending && !decided.has(r.i) ? h('button', { type: 'button', class: 'ghost small', onclick: () => { decided.add(r.i); paintCard(r); paintTotal(); } }, 'Give no marks for this answer') : null,
       ];
     };
@@ -2984,7 +2968,7 @@ let shuffleDraft = null;
     };
     release.onclick = async () => {
       release.disabled = true;
-      try { await api('POST', `/api/reviews/${id}/release`, { marks: ticks, comment: comment.value }); QL.toast(`Released. ${a.name || 'They'} can see the result now.`); showReviews(); }
+      try { await api('POST', `/api/reviews/${id}/release`, { marks: Object.fromEntries(Object.entries(ticks).map(([i, v]) => [i, { percent: v }])), comment: comment.value }); QL.toast(`Released. ${a.name || 'They'} can see the result now.`); showReviews(); }
       catch (x) { release.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
     };
     const sysComments = essays.map((r) => (sugg(r) || {}).comment).filter(Boolean);
@@ -2992,7 +2976,7 @@ let shuffleDraft = null;
     mount(app,
       subHead({ back: showReviews, title: a.title, actions: [h('span', { class: 'pill' }, pending ? 'Waiting for review' : `Released by ${a.reviewedByName}`)] }),
       h('div', { class: 'card stack' }, h('div', null, h('b', null, a.name), ` · ${a.email} · finished ${QL.fmtIST(a.finishedAt)}`), totalLine,
-        pending && essays.length > 1 && anySugg ? h('div', null, h('button', { type: 'button', onclick: () => essays.forEach(useSystem) }, '✓ Use the system’s marks for all written answers')) : null),
+        pending && essays.length > 1 && anySugg ? h('div', null, h('button', { type: 'button', onclick: () => essays.forEach(useSystem) }, '✓ Use the system’s mark for all written answers')) : null),
       ...a.rows.map(qCard),
       h('div', { class: 'card stack' }, h('label', null, 'Comment to the person (optional)'), comment,
         pending && sysComments.length ? h('div', null, h('button', { type: 'button', class: 'ghost', onclick: () => { comment.value = [comment.value.trim(), ...sysComments].filter(Boolean).join('\n'); comment.focus(); } }, '✓ Use the system’s feedback')) : null,
@@ -3130,8 +3114,6 @@ let shuffleDraft = null;
 
   async function save(andLaunch) {
     try {
-      const making = (editing.questions || []).some((q) => q.type === 'essay' && q.rationale && q.kpSource !== 'host' && (!(q.keyPoints || []).length || q.kpFor !== q.rationale));
-      if (making) QL.toast('Saving… the system is making the key points from your explanation.');
       const r = await api('PUT', `/api/quizzes/${editing.id || 'new'}`, editing);
       editing = r.quiz;
       editorErrors = r.errors || [];

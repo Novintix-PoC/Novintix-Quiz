@@ -367,16 +367,15 @@
       bind(q);
     }
 
-    // A written answer's marks: each key point with ✓ / ✗, the reason, and the words of yours that earned it.
+    // A written answer's mark: the percentage and the points, with a short teacher-style comment.
     function essayMarks(f) {
       const model = f.modelAnswer ? `<details class="qt-model"><summary>Model answer</summary><p>${esc(f.modelAnswer)}</p></details>` : '';
       if (f.pending) return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">The system is still checking it. Your marks will be on your result at the end.</p>${model}`;
       const m = f.mark;
       if (m.status === 'failed' || m.status === 'off') return `<h2 style="margin:0">✍ Your answer is saved</h2><p style="margin:0">It could not be checked just now. The host will mark it, and your result will update.</p>${model}`;
-      const full = m.max && m.got === m.max, none = !m.got;
-      return `<h2 style="margin:0;color:${full ? 'var(--good-text)' : none ? 'var(--bad-text)' : 'inherit'}">${full ? '✔' : none ? '✖' : '✍'} ${m.got} of ${m.max} marks</h2>
-        <ul class="kp">${m.points.map((p) => `<li class="${p.met ? 'ok' : p.marks > 0 ? 'part' : 'no'}"><b>${p.met ? '✓' : p.marks > 0 ? '◐' : '✗'} ${esc(p.text)}</b> <span class="muted small">${p.marks} of ${p.of}</span>
-          ${p.reason ? `<div class="small">${esc(p.reason)}</div>` : ''}${p.quote ? `<q class="small">${esc(p.quote)}</q>` : ''}</li>`).join('')}</ul>
+      const pct = typeof m.percent === 'number' ? m.percent : m.max ? Math.round((m.got / m.max) * 100) : 0;
+      const tone = pct >= 75 ? 'var(--good-text)' : pct < 25 ? 'var(--bad-text)' : 'inherit';
+      return `<h2 style="margin:0;color:${tone}">${pct >= 75 ? '✔' : pct < 25 ? '✖' : '✍'} ${pct}% <span class="muted small" style="font-weight:400">· ${m.got} of ${m.max} points</span></h2>
         ${m.comment ? `<p style="margin:0">${esc(m.comment)}</p>` : ''}${model}`;
     }
 

@@ -3,7 +3,6 @@
  * server.js runs it on Azure App Service (Node.js): Express in front, MongoDB Atlas behind (src/mongo-store.js).
  * It needs `ctx.storage` (get / put / list by prefix / delete; src/mongo-store.js provides it) and `env`
  * (ALLOWED_EMAIL_DOMAIN, ENTRA_* to know Microsoft sign-in is on, PLAYER_SIGNIN, AI). */
-import { makeKeyPoints } from './marking.js';
 import { createQbank } from './qbank.js';
 import { encodeValue, decodeValue } from './storage-codec.js';
 import { createEntra } from './entra.js';
@@ -171,7 +170,7 @@ function reportHtml(rec) {
     if (q.type === 'text') return q.open ? 'Any answer (open question)' : (Array.isArray(q.accepted) ? q.accepted.join(' / ') : String(q.accepted || ''));
     if (q.type === 'match') return (q.pairs || []).map((x) => `${x.left} → ${x.right}`).join('; ');
     if (q.type === 'pic') return 'The highlighted area on the picture';
-    if (q.type === 'essay') return (q.keyPoints || []).map((k) => `${k.text} (${k.marks})`).join('; ');
+    if (q.type === 'essay') return String(q.modelAnswer || q.rationale || (q.keyPoints || []).map((k) => k.text).join('; ') || '');
     return '';
   };
   const rows = qs.map((q, i) => {
@@ -323,7 +322,7 @@ function answerText(q) {
   if (q.type === 'match' && q.pairs) return q.pairs.map((x) => `${x.left || '[picture]'} → ${x.right || '[picture]'}`).join('; ');
   if (q.type === 'pic') return 'The highlighted area on the picture';
   if (q.type === 'text') return q.open ? 'Any answer counts' : (q.accepted || []).join(' / ');
-  if (q.type === 'essay') return (q.keyPoints || []).map((k) => `${k.text} (${k.marks})`).join('; ');
+  if (q.type === 'essay') return String(q.modelAnswer || q.rationale || (q.keyPoints || []).map((k) => k.text).join('; ') || '');
   return '';
 }
 // A practice attempt as a CSV file: its details, then one row per question.
@@ -416,7 +415,7 @@ function normalizeQuiz(input = {}) {
       text: str(q.text, 500),
       image: '',
       time: type === 'essay' ? clampInt(q.time, 60, 1800, 600) : clampInt(q.time, 5, 240, 20), // a written answer gets up to 30 minutes
-      points: clampInt(q.points, 0, 5000, 1000),
+      points: type === 'essay' ? clampInt(q.points, 1, 10000, 1000) : clampInt(q.points, 0, 10000, 1000),
     };
     const img = str(q.image, 1000);
     if (/^https?:\/\//i.test(img) || /^\/api\/images\/[a-f0-9]{16,40}$/.test(img)) out.image = img;
@@ -460,15 +459,12 @@ function normalizeQuiz(input = {}) {
       if (!out.image) errors.push(`Question ${n}: add a picture`);
       if (!out.target) errors.push(`Question ${n}: draw the correct box on the picture`);
     } else if (type === 'essay') {
-      // Written answer (Self Assessment only): marked by Claude against the key points, each with its marks.
+      // Written answer (Self Assessment only): marked by Claude as one percentage against the model answer (the explanation).
       out.modelAnswer = str(q.modelAnswer, 2000);
-      out.keyPoints = (Array.isArray(q.keyPoints) ? q.keyPoints : []).map((k) => ({ text: str(k && k.text, 200).trim(), marks: clampInt(k && k.marks, 1, 10, 1) }))
-        .filter((k) => k.text).slice(0, 10);
       out.maxWords = clampInt(q.maxWords, 30, 1000, 300);
-      // Where the key points came from: 'claude' (made from the explanation, kpFor = that explanation) or 'host'.
-      out.kpSource = q.kpSource === 'claude' ? 'claude' : 'host';
-      if (out.kpSource === 'claude') out.kpFor = str(q.kpFor, 2000);
-      if (!out.keyPoints.length) errors.push(out.rationale ? `Question ${n}: key points could not be made from the explanation yet` : `Question ${n}: write the explanation (what a good answer says); Claude makes the key points from it`);
+      if (!out.rationale.trim() && !out.modelAnswer.trim() && !(Array.isArray(q.keyPoints) && q.keyPoints.length)) errors.push(`Question ${n}: write the model answer (what a good answer says)`);
+      // Older questions keep their key points as the model answer's source, but they are no longer used to mark.
+      if (Array.isArray(q.keyPoints) && !out.rationale.trim() && !out.modelAnswer.trim()) out.rationale = q.keyPoints.map((k) => str(k && k.text, 200).trim()).filter(Boolean).join('. ').slice(0, 2000);
     } else {
       // "Open" questions accept any typed answer (slogans, opinions): there is nothing to match.
       out.open = q.open === true;
@@ -752,29 +748,6 @@ export class HubCore {
   canEdit(q, me) { return !!me.id && (me.role === 'admin' || q.owner === me.id || (me.role === 'ldlead' && !!this.ldOwners && this.ldOwners.has(q.owner))); }
   canRunGame(g, me) { return !!me.id && ['admin', 'host'].includes(me.role) && (me.role === 'admin' || g.launchedBy === me.id || g.owner === me.id || isShared(g.assignedTo, me)); }
 
-  // Written answers: key points are made by Claude from the explanation when the quiz is saved, once, so everyone is
-  // marked on the same points. They are made again when the explanation changes, unless the host has edited them.
-  async keyPointsFromExplanations(raw) {
-    const qs = Array.isArray(raw && raw.questions) ? raw.questions.slice(0, 200) : [];
-    const errors = [];
-    await Promise.all(qs.map(async (q, i) => {
-      if (!q || q.type !== 'essay') return;
-      const expl = String(q.rationale || '').trim().slice(0, 2000);
-      const pts = Array.isArray(q.keyPoints) ? q.keyPoints.filter((k) => k && String(k.text || '').trim()) : [];
-      const hostMade = q.kpSource === 'host' && pts.length;
-      if (!expl || hostMade) return;
-      if (pts.length && q.kpSource === 'claude' && q.kpFor === expl) return; // already made from this explanation
-      try {
-        q.keyPoints = await makeKeyPoints(this.env, this.ctx.storage, String(q.text || ''), expl);
-        q.kpSource = 'claude'; q.kpFor = expl;
-      } catch (e) {
-        errors.push(`Question ${i + 1}: ${e.message}`);
-        if (!pts.length) q.keyPoints = [];
-      }
-    }));
-    return errors;
-  }
-
   // Once: every question bank becomes a quiz (in the "Knowledge Tests" folder, with its owner and shares), and the
   // bank's tests take their questions from that quiz from then on. Test codes, links, attempts and retakes are
   // unchanged. The banks themselves are kept (not shown) as they were.
@@ -846,10 +819,10 @@ export class HubCore {
         if (att.review !== 'pending') return json({ error: 'This result has already been released.' }, 409);
         const b = await body();
         const marks = b && typeof b.marks === 'object' && b.marks ? b.marks : {};
-        for (const [k, met] of Object.entries(marks)) {
+        for (const [k, mk] of Object.entries(marks)) {
           const i = clampInt(k, 0, 199, -1);
-          if (i < 0 || !att.questions[i] || att.questions[i].type !== 'essay' || !Array.isArray(met)) continue;
-          const r = await this.qb.hostMark(this.ctx.storage, att.id, i, met.map((v) => (typeof v === 'number' ? v : !!v)), me.id);
+          if (i < 0 || !att.questions[i] || att.questions[i].type !== 'essay' || !mk || !Number.isFinite(Number(mk.percent))) continue;
+          const r = await this.qb.hostMark(this.ctx.storage, att.id, i, { percent: Number(mk.percent) }, me.id);
           if (r.error) return json({ error: r.error }, 400);
         }
         const done = await this.qb.locked(att.id, async () => {
@@ -1598,10 +1571,8 @@ export class HubCore {
         if (existing && !this.canEdit(existing, me)) return json({ error: 'Only the owner can change this quiz. Ask them to assign it to you, or copy it.' }, 403);
         const realId = existing ? existing.id : (id === 'new' ? crypto.randomUUID() : id);
         const raw = await body();
-        const kpErrors = await this.keyPointsFromExplanations(raw);
         const { quiz, errors: errs } = normalizeQuiz(raw);
-        // A key-point problem from Claude replaces the general "could not be made yet" line for that question.
-        const errors = [...kpErrors, ...errs.filter((e) => !kpErrors.some((k) => k.startsWith(e.split(':')[0] + ':')))];
+        const errors = errs;
         const saved = { id: realId, updatedAt: Date.now(), owner: existing ? existing.owner : me.id, assignedTo: existing ? (existing.assignedTo || []) : [], practiceOn: existing ? !!existing.practiceOn : false, practiceSlug: existing ? existing.practiceSlug || null : null, practiceTotalMinutes: existing ? existing.practiceTotalMinutes || 0 : 0,
           folder: existing ? existing.folder || '' : '', archived: existing ? !!existing.archived : false, archivedAt: existing ? existing.archivedAt || 0 : 0, lastRunAt: existing ? existing.lastRunAt || 0 : 0, runs: existing ? existing.runs || 0 : 0, ...quiz };
         await this.ctx.storage.put('quiz:' + realId, saved);
@@ -2022,6 +1993,9 @@ export class HubCore {
               const total = Math.max(...atts.map(([, a]) => a.questions.length));
               const ev = { id: 's:' + qid, kind: 'self', title: atts[0][1].title, at, questions: total, players: atts.length, top: Math.max(0, ...atts.map(([, a]) => a.score || 0)) };
               events.push(ev);
+              // The organizer of a self assessment is the owner of its quiz.
+              const qz = await this.ctx.storage.get('quiz:' + qid), ou = qz && qz.owner ? await this.ctx.storage.get('user:' + qz.owner) : null;
+              if (ou && ou.email) { const em = String(ou.email).toLowerCase(), k = key(em, null); touch(k, groupNames.get(em) || ou.name || em.split('@')[0], em, 0); ev.organizer = { key: k, email: em }; }
               const scores = atts.map(([, a]) => a.score || 0);
               for (const [k, a] of atts) {
                 const pr = touch(k, a.name, linked(a.email, a.name), a.finishedAt || 0);
@@ -2076,7 +2050,7 @@ export class HubCore {
       if (!this.canSeePractice(rec, me)) return json({ error: 'Self assessment attempt not found' }, 404);
       if (!this.canDeletePractice(rec, me)) return json({ error: 'Only the quiz owner or the admin can change marks.' }, 403);
       const b = await body();
-      const r = await this.qb.hostMark(this.ctx.storage, att.id, clampInt(b.i, 0, 199, -1), Array.isArray(b.met) ? b.met.map((v) => (typeof v === 'number' ? v : !!v)) : [], me.id);
+      const r = await this.qb.hostMark(this.ctx.storage, att.id, clampInt(b.i, 0, 199, -1), { percent: b.percent }, me.id);
       if (r.error) return json({ error: r.error }, 400);
       return json({ ...this.qb.selfRecord(r.att), canDelete: true });
     }
