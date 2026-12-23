@@ -505,6 +505,18 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     const review = b.review === 'panel' ? 'panel' : '';
     const panel = [...new Set((Array.isArray(b.panel) ? b.panel : []).map((x) => str(x, 120).trim().toLowerCase()).filter(Boolean))].slice(0, 200);
     if (review && !panel.length) return { error: 'Choose at least one reviewer for the panel.' };
+    // Optional: a reviewer (person or group) for each written question, keyed by the question's id. Questions with none
+    // go to the panel. Questions that are not written answers in this quiz are dropped.
+    const sme = {};
+    if (review) {
+      const src = b.sme === undefined ? (existing && existing.sme) : b.sme;
+      const essayIds = new Set(pool.filter((q) => q.type === 'essay').map((q) => q.id));
+      if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) {
+        if (!essayIds.has(k) || !Array.isArray(v)) continue;
+        const list = [...new Set(v.map((x) => str(x, 120).trim().toLowerCase()).filter(Boolean))].slice(0, 20);
+        if (list.length) sme[k] = list;
+      }
+    }
     const totalMinutes = Number(b.totalMinutes) > 0 ? clampInt(b.totalMinutes, 1, 600, 20) : 0; // 0 = no total time
     const pick = b.pick === 'all' || b.pick === 'random' ? b.pick : 'mix';
     let draw = [], total = 0, count = 0;
@@ -531,7 +543,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if (closesAt && endChanged && closesAt <= Date.now()) return { error: 'The end time has already passed.' };
     const groupIds = [...new Set((Array.isArray(b.groupIds) ? b.groupIds : []).map((x) => str(x, 60)).filter(Boolean))].slice(0, 20);
     for (const gid of groupIds) if (!(await store.get('group:' + gid))) return { error: 'One of the chosen groups no longer exists. Pick again.' };
-    return { settings: { title, seconds, timing, reveal: review ? false : reveal, review, panel: review ? panel : [], keepOrder: pick === 'all' && keepOrder, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
+    return { settings: { title, seconds, timing, reveal: review ? false : reveal, review, panel: review ? panel : [], sme, keepOrder: pick === 'all' && keepOrder, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
   }
 
   async function publicRoute({ store, request, url, p, m, body, domain, env }) {
@@ -985,8 +997,10 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       if (!(await testAccess(t))) return notFound();
       const s = await testSettings(store, await testPool(store, t), await body(), t);
       if (s.error) return json({ error: s.error }, 400);
+      const before = { sme: t.sme || {}, panel: t.panel || [] };
       Object.assign(t, s.settings);
       await store.put(TEST(t.id), t);
+      if (h.onSmeChanged) h.onSmeChanged(t, before).catch((e) => console.error('[review]', e.message)); // tell new question reviewers what is waiting
       return json(shape(t));
     }
     if ((mm = p.match(/^\/api\/qbank\/tests\/([a-f0-9]{12})\/open$/)) && m === 'POST') {

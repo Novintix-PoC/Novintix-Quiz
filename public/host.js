@@ -1652,7 +1652,7 @@ let shuffleDraft = null;
   // email (anyone who has signed in, every account, everyone in a group), or typed as an email; a whole Group can be
   // added too. kind 'run': only hosts can use it (others are told it works once they get access); kind 'view': anyone.
   // save(list) stores the list of emails and "group:<id>"; done() refreshes the page underneath.
-  async function assignDialog({ what, owner, current, note, save, done, kind = 'run' }) {
+  async function assignDialog({ what, owner, current, note, save, done, kind = 'run', title }) {
     let groups = [], ownerEmail = '';
     const shown = new Map(); // key -> { kind, name, email, role, until, count }
     try {
@@ -1714,13 +1714,13 @@ let shuffleDraft = null;
     const go = h('button', { class: 'primary', onclick: async () => {
       go.disabled = true; msg.textContent = '';
       const keys = [...shown.entries()].map(([k, x]) => (x.kind === 'group' ? x.key || k : x.email || k));
-      try { await save(keys); close(); QL.toast(kind === 'review' ? `${keys.length} on the panel. Save the settings to keep it.` : keys.length ? `Shared with ${keys.length} ${keys.length === 1 ? 'person or group' : 'people and groups'}` : 'Not shared with anyone now'); if (done) done(); }
+      try { await save(keys); close(); QL.toast(kind === 'review' ? (title ? `${keys.length} chosen for this question. Save the settings to keep it.` : `${keys.length} on the panel. Save the settings to keep it.`) : keys.length ? `Shared with ${keys.length} ${keys.length === 1 ? 'person or group' : 'people and groups'}` : 'Not shared with anyone now'); if (done) done(); }
       catch (e) { go.disabled = false; if (e.message !== 'AUTH') msg.textContent = e.message; }
     } }, kind === 'review' ? 'Done' : 'Save');
     ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
     document.addEventListener('keydown', onKey);
     ov.append(h('div', { class: 'card stack qb-modal-box sh-box' },
-      h('h3', { class: 'card-h', style: 'margin:0' }, kind === 'review' ? '👥 Review panel' : `🤝 Share ${what}`),
+      h('h3', { class: 'card-h', style: 'margin:0' }, kind === 'review' ? (title || '👥 Review panel') : `🤝 Share ${what}`),
       h('p', { class: 'muted small', style: 'margin:0' }, note),
       h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Add people'), search, found),
       h('div', { class: 'stack', style: 'gap:6px' }, h('label', null, 'Or a group'), groupSel,
@@ -2891,12 +2891,15 @@ let shuffleDraft = null;
     try { me = await api('GET', '/api/auth/me'); renderSide('reviews'); } catch { /* the menu count updates next time */ }
     const when = (t) => (t ? QL.fmtIST(t) : '');
     const row = (x, done) => h('div', { class: 'qb-test' },
-      h('div', { class: 't' }, h('b', null, x.name || x.email), h('div', { class: 'muted small' }, `${x.title} · ${x.email} · finished ${when(x.finishedAt)}${x.written ? ` · ${x.written} written answer${x.written === 1 ? '' : 's'}` : ''}${x.marking ? ' · being marked…' : ''}`),
-        done ? h('div', { class: 'muted small' }, `Released by ${x.reviewedByName} · ${when(x.reviewedAt)}`) : null),
+      h('div', { class: 't' }, h('b', null, x.name || x.email), h('div', { class: 'muted small' }, `${x.title} · ${x.email} · finished ${when(x.finishedAt)}${x.written ? ` · ${x.mine ? 'your ' : ''}${x.written} written answer${x.written === 1 ? '' : 's'}` : ''}${x.marking ? ' · being marked…' : ''}`),
+        done ? h('div', { class: 'muted small' }, `Released by ${x.reviewedByName} · ${when(x.reviewedAt)}`) : null,
+        !done && x.progress ? h('div', { class: 'small' }, x.progress) : null,
+        !done && x.mine && !x.left ? h('div', { class: 'small' }, 'You approved yours. Waiting for the other reviewers.') : null),
       h('div', { class: 'qb-rowbtns' }, h('button', { class: done ? '' : 'cta', onclick: () => showReview(x.id) }, done ? 'View' : 'Review')));
     mount(app, pageHead({ current: 'reviews', title: 'Reviews', sub: 'Self Assessments that wait for a reviewer before the person sees the result. Open one, check the written answers (the system suggests the marks), add a comment if you like, and release it. One reviewer is enough.' }),
       h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, `Waiting (${r.waiting.length})`),
         r.waiting.length ? h('div', { class: 'stack', style: 'gap:8px' }, ...r.waiting.map((x) => row(x, false))) : h('p', { class: 'muted', style: 'margin:0' }, 'Nothing is waiting for review.')),
+      (r.others || []).length ? h('details', { class: 'card' }, h('summary', null, h('b', null, `Waiting for other reviewers (${r.others.length})`)), h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' }, ...r.others.map((x) => row(x, false)))) : null,
       r.done.length ? h('details', { class: 'card' }, h('summary', null, h('b', null, `Released recently (${r.done.length})`)), h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' }, ...r.done.map((x) => row(x, true)))) : null);
   }
   // A written answer's mark: a percentage and the points it comes to (the question's points x the percentage, to the
@@ -2915,27 +2918,30 @@ let shuffleDraft = null;
     let a;
     try { a = await api('GET', `/api/reviews/${id}`); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
     const pending = a.review === 'pending';
+    const mineOnly = a.scope === 'mine'; // a question reviewer: only their own written answers
+    const locked = (r) => !pending || (mineOnly && r.approved);
     const essays = a.rows.filter((r) => r.essay);
     // The reviewer's own marks: start empty; the system's marks are a suggestion they can use.
     const ticks = {}, decided = new Set(), cmts = {};
     for (const r of essays) {
-      if (!pending || r.essay.status === 'host') { ticks[r.i] = Number(r.essay.percent) || 0; decided.add(r.i); cmts[r.i] = r.essay.comment || ''; }
+      if (!pending || r.approved || r.essay.status === 'host') { ticks[r.i] = Number(r.essay.percent) || 0; decided.add(r.i); cmts[r.i] = r.essay.comment || ''; }
       else { ticks[r.i] = 0; cmts[r.i] = ''; }
     }
     const sugg = (r) => r.essay.suggested || (r.essay.status === 'marked' ? { got: r.essay.got, max: r.essay.max, percent: r.essay.percent, comment: r.essay.comment, unsure: r.essay.unsure } : null);
     const comment = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'A note for the person (optional)', 'aria-label': 'Comment to the person', disabled: !pending }, a.reviewComment || '');
     const totalLine = h('b'), left = h('span', { class: 'muted small' });
-    const release = h('button', { class: 'primary' }, 'Approve and release');
+    const release = h('button', { class: 'primary' }, mineOnly ? 'Approve my questions' : 'Approve and release');
     const paintTotal = () => {
       let n = 0;
       for (const r of a.rows) {
         if (r.essay) n += (ticks[r.i] || 0) / 100;
         else n += r.points || 0;
       }
-      totalLine.textContent = `Score: ${Math.round(n * 10) / 10} out of ${a.total}`;
+      totalLine.textContent = mineOnly ? '' : `Score: ${Math.round(n * 10) / 10} out of ${a.total}`;
       const todo = essays.filter((r) => !decided.has(r.i)).length;
       release.disabled = todo > 0;
-      left.textContent = todo ? `Mark ${todo === 1 ? 'the written answer' : `all ${todo} written answers`} first: give a percentage, or use the system's mark.` : 'They see their result and your comment, and get a Teams message.';
+      left.textContent = todo ? `Mark ${todo === 1 ? 'the written answer' : `all ${todo} written answers`} first: give a percentage, or use the system's mark.`
+        : mineOnly ? 'Their result goes out by itself once every reviewer has approved their questions.' : 'They see their result and your comment, and get a Teams message.';
     };
     const cards = new Map();
     const paintCard = (r) => QL.mount(cards.get(r.i), ...essayBody(r));
@@ -2943,23 +2949,23 @@ let shuffleDraft = null;
     const essayBody = (r) => {
       const t = ticks[r.i] || 0, sg = sugg(r);
       return [
-        h('div', { class: 'row', style: 'gap:8px;align-items:baseline;flex-wrap:wrap' }, h('b', null, `${r.n}. ${r.text}`), decided.has(r.i) ? null : h('span', { class: 'pill' }, 'Not marked yet')),
+        h('div', { class: 'row', style: 'gap:8px;align-items:baseline;flex-wrap:wrap' }, h('b', null, `${r.n}. ${r.text}`), r.approved && mineOnly ? h('span', { class: 'pill' }, '✓ You approved this') : decided.has(r.i) ? null : h('span', { class: 'pill' }, 'Not marked yet')),
         h('div', { class: 'wa-answer' }, r.yours || h('i', { class: 'muted' }, 'No answer')),
         h('div', { class: 'rv-sugg' },
           r.essay.status === 'marking' ? h('span', { class: 'muted small' }, 'The system is still marking this. Open it again in a moment.')
             : sg ? h('span', { class: 'small' }, h('b', null, `The system suggests ${sg.percent}% (${sg.got} of ${sg.max} points).`), sg.unsure ? h('span', { class: 'rv-unsure' }, ' ⚠ it was unsure, please check') : null, sg.comment ? ` “${sg.comment}”` : '')
             : h('span', { class: 'muted small' }, 'The system could not mark this.'),
-          pending && sg ? h('button', { type: 'button', class: 'ghost', onclick: () => useSystem(r) }, '✓ Use the system’s mark') : null,
-          pending ? h('button', { type: 'button', class: 'ghost', title: 'Ask the system to mark this answer again', onclick: async (e) => {
+          pending && sg && !locked(r) ? h('button', { type: 'button', class: 'ghost', onclick: () => useSystem(r) }, '✓ Use the system’s mark') : null,
+          pending && !locked(r) ? h('button', { type: 'button', class: 'ghost', title: 'Ask the system to mark this answer again', onclick: async (e) => {
             e.currentTarget.disabled = true; e.currentTarget.textContent = 'Marking…';
             try { await api('POST', `/api/reviews/${id}/remark`, { i: r.i }); const fresh = await api('GET', `/api/reviews/${id}`); const nr = fresh.rows.find((x) => x.i === r.i); r.essay = nr.essay; paintCard(r); QL.toast('Marked again. The new suggestion is shown.'); }
             catch (x) { if (x.message !== 'AUTH') QL.toast(x.message); paintCard(r); }
           } }, '↻ Mark again') : null),
-        h('div', { class: `rv-pct ${pctClass(t)}` }, h('b', null, 'Your mark: '), pctBox(t, r.essay.max, r.text, !pending, (v) => { ticks[r.i] = v; decided.add(r.i); paintCard(r); paintTotal(); })),
-        pending && !decided.has(r.i) ? h('button', { type: 'button', class: 'ghost small', onclick: () => { decided.add(r.i); paintCard(r); paintTotal(); } }, 'Give no marks for this answer') : null,
+        h('div', { class: `rv-pct ${pctClass(t)}` }, h('b', null, 'Your mark: '), pctBox(t, r.essay.max, r.text, locked(r), (v) => { ticks[r.i] = v; decided.add(r.i); paintCard(r); paintTotal(); })),
+        pending && !locked(r) && !decided.has(r.i) ? h('button', { type: 'button', class: 'ghost small', onclick: () => { decided.add(r.i); paintCard(r); paintTotal(); } }, 'Give no marks for this answer') : null,
         h('label', { class: 'small' }, 'Comment to the person for this answer (optional)'),
-        h('textarea', { rows: 2, maxlength: 600, placeholder: 'Write your own comment, or use the system’s', 'aria-label': `Comment for question ${r.n}`, disabled: !pending, oninput: (e) => { cmts[r.i] = e.target.value; } }, cmts[r.i] || ''),
-        pending && sg && sg.comment ? h('div', null, h('button', { type: 'button', class: 'ghost small', onclick: () => { cmts[r.i] = sg.comment; paintCard(r); } }, '✓ Use the system’s comment')) : null,
+        h('textarea', { rows: 2, maxlength: 600, placeholder: 'Write your own comment, or use the system’s', 'aria-label': `Comment for question ${r.n}`, disabled: locked(r), oninput: (e) => { cmts[r.i] = e.target.value; } }, cmts[r.i] || ''),
+        pending && !locked(r) && sg && sg.comment ? h('div', null, h('button', { type: 'button', class: 'ghost small', onclick: () => { cmts[r.i] = sg.comment; paintCard(r); } }, '✓ Use the system’s comment')) : null,
       ];
     };
     const qCard = (r) => {
@@ -2975,7 +2981,10 @@ let shuffleDraft = null;
     };
     release.onclick = async () => {
       release.disabled = true;
-      try { await api('POST', `/api/reviews/${id}/release`, { marks: Object.fromEntries(Object.entries(ticks).map(([i, v]) => [i, { percent: v, comment: cmts[i] || '' }])), comment: comment.value }); QL.toast(`Released. ${a.name || 'They'} can see the result now.`); showReviews(); }
+      try {
+        const res = await api('POST', `/api/reviews/${id}/release`, { marks: Object.fromEntries(Object.entries(ticks).map(([i, v]) => [i, { percent: v, comment: cmts[i] || '' }])), comment: mineOnly ? '' : comment.value });
+        QL.toast(mineOnly && res && res.released === false ? 'Approved. The result goes out once the other reviewers have approved theirs.' : `Released. ${a.name || 'They'} can see the result now.`); showReviews();
+      }
       catch (x) { release.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
     };
     const sysComments = essays.map((r) => (sugg(r) || {}).comment).filter(Boolean);
@@ -2983,11 +2992,12 @@ let shuffleDraft = null;
     mount(app,
       subHead({ back: showReviews, title: a.title, actions: [h('span', { class: 'pill' }, pending ? 'Waiting for review' : `Released by ${a.reviewedByName}`)] }),
       h('div', { class: 'card stack' }, h('div', null, h('b', null, a.name), ` · ${a.email} · finished ${QL.fmtIST(a.finishedAt)}`), totalLine,
-        pending && essays.length > 1 && anySugg ? h('div', null, h('button', { type: 'button', onclick: () => essays.forEach(useSystem) }, '✓ Use the system’s mark for all written answers')) : null),
+        a.progress ? h('div', { class: 'small' }, a.progress) : null,
+        pending && essays.length > 1 && anySugg ? h('div', null, h('button', { type: 'button', onclick: () => essays.filter((r) => !locked(r)).forEach(useSystem) }, '✓ Use the system’s mark for all written answers')) : null),
       ...a.rows.map(qCard),
-      h('div', { class: 'card stack' }, h('label', null, 'Comment to the person (optional)'), comment,
-        pending && sysComments.length ? h('div', null, h('button', { type: 'button', class: 'ghost', onclick: () => { comment.value = [comment.value.trim(), ...sysComments].filter(Boolean).join('\n'); comment.focus(); } }, '✓ Use the system’s feedback')) : null,
-        pending ? h('div', { class: 'row', style: 'gap:10px;align-items:center;flex-wrap:wrap' }, release, left) : null));
+      h('div', { class: 'card stack' }, mineOnly ? null : h('label', null, 'Comment to the person (optional)'), mineOnly ? null : comment,
+        pending && !mineOnly && sysComments.length ? h('div', null, h('button', { type: 'button', class: 'ghost', onclick: () => { comment.value = [comment.value.trim(), ...sysComments].filter(Boolean).join('\n'); comment.focus(); } }, '✓ Use the system’s feedback')) : null,
+        pending && (!mineOnly || a.left) ? h('div', { class: 'row', style: 'gap:10px;align-items:center;flex-wrap:wrap' }, release, left) : mineOnly && pending ? h('p', { class: 'muted', style: 'margin:0' }, 'You approved your questions. The result goes out once the other reviewers have approved theirs.') : mineOnly ? h('p', { class: 'muted', style: 'margin:0' }, 'This result has been released.') : null));
     for (const r of essays) paintCard(r);
     paintTotal();
   }
@@ -3009,6 +3019,7 @@ let shuffleDraft = null;
         draw: t && t.draw && t.draw.length ? t.draw.map((d) => ({ ...d })) : [{ category: cats[0] || '', difficulty: 'any', count: 1 }],
         reveal: t ? !!t.reveal : true, keepOrder: t ? !!t.keepOrder : true,
         mode: t ? (t.review === 'panel' ? 'panel' : t.reveal ? 'after' : 'end') : 'after', panel: t ? [...(t.panel || [])] : [],
+        sme: t && t.sme ? Object.fromEntries(Object.entries(t.sme).map(([k, v]) => [k, [...v]])) : {},
         timing: t ? t.timing : (qz.noQuestionTimer ? 'none' : 'quiz'), seconds: t && t.seconds ? t.seconds : 30,
         total: t ? t.totalMinutes || 0 : 0, opensAt: t ? t.opensAt : null, closesAt: t ? t.closesAt : null,
         groupIds: t ? t.groupIds || [] : [], open: t ? !!t.open : true,
@@ -3018,6 +3029,19 @@ let shuffleDraft = null;
       const seg = (label, key, opts, after) => h('div', { class: 'stack', style: 'gap:6px' }, h('label', { style: 'margin:0' }, label),
         h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label },
           ...opts.map(([k, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(st[key] === k), class: st[key] === k ? 'on' : '', onclick: () => { st[key] = k; after(); } }, l))));
+      // Optional: a reviewer for each written question. A reviewer sees and approves only their own questions.
+      const written = pool.map((q, i) => ({ ...q, id: q.id || 'q' + i, n: i + 1 })).filter((q) => q.type === 'essay');
+      const smeBox = () => {
+        if (!written.length) return null;
+        const names = (k) => { const l = st.sme[k] || []; return l.length ? `${l.length} chosen` : 'the panel'; };
+        return h('details', { class: 'sme-box', open: Object.keys(st.sme).length > 0 },
+          h('summary', null, h('b', null, 'Reviewers for each written question (optional)'), h('span', { class: 'muted small' }, Object.keys(st.sme).length ? ` · ${Object.keys(st.sme).length} set` : ' · everyone on the panel reviews everything')),
+          h('p', { class: 'muted small', style: 'margin:6px 0' }, 'Pick who reviews each written question, for example an expert in that subject. They see and approve only their own questions, with the person’s name. The result is released by itself once every written answer is approved. Questions with nobody picked go to the panel. This also covers answers that are already waiting.'),
+          h('div', { class: 'stack', style: 'gap:6px' }, ...written.map((q) => h('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between' },
+            h('span', { class: 'small', style: 'flex:1;min-width:200px' }, `Q${q.n}. ${String(q.text || '').slice(0, 90)}${String(q.text || '').length > 90 ? '…' : ''}`),
+            h('button', { type: 'button', 'aria-label': `Choose reviewers for question ${q.n}`, onclick: () => assignDialog({ what: 'this question', title: `👥 Reviewers for Q${q.n}`, owner: null, current: st.sme[q.id] || [], kind: 'review', note: 'These people review only this question. Leave it empty to use the panel.',
+              save: async (keys) => { if (keys.length) st.sme[q.id] = keys; else delete st.sme[q.id]; }, done: paintReveal }) }, `👤 ${names(q.id)}`)))));
+      };
       const revealBox = h('div');
       const paintReveal = () => QL.mount(revealBox, seg('Show the right answer', 'mode', [['after', 'After each question'], ['end', 'At the end'], ['panel', 'After panel review']], paintReveal),
         h('p', { class: 'muted small', style: 'margin:4px 0 0' }, st.mode === 'after' ? 'After each answer: right or wrong and the explanation, then Next.'
@@ -3025,7 +3049,8 @@ let shuffleDraft = null;
         st.mode === 'panel' ? h('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
           h('button', { type: 'button', onclick: () => assignDialog({ what: 'the review panel', owner: null, current: st.panel, kind: 'review',
             save: async (keys) => { st.panel = keys; }, done: () => { if (/reviewer/.test(msg.textContent)) msg.textContent = ''; paintReveal(); } }) }, `👥 Choose reviewers (${st.panel.length})`),
-          QL.info('Anyone who signs in with Microsoft can be a reviewer: pick people or groups. One reviewer is enough to release a result. Reviewers see every answer; they mark written answers (the system suggests the marks) and can add a comment. They get a Teams message when someone is waiting.')) : null);
+          QL.info('Anyone who signs in with Microsoft can be a reviewer: pick people or groups. One reviewer is enough to release a result. Reviewers see every answer; they mark written answers (the system suggests the marks) and can add a comment. They get a Teams message when someone is waiting.')) : null,
+        st.mode === 'panel' ? smeBox() : null);
       paintReveal();
       const pickBox = h('div', { class: 'stack', style: 'gap:8px' });
       const paintPick = () => {
@@ -3072,7 +3097,7 @@ let shuffleDraft = null;
       const openSw = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.open, onchange: (e) => { st.open = e.target.checked; } }), ' Open: people can take it');
       const doSave = async (quiet) => {
         msg.className = 'small'; msg.textContent = 'Saving…';
-        const body = { title: st.title.trim(), pick: st.pick, count: st.count, draw: st.draw, reveal: st.mode === 'after', review: st.mode === 'panel' ? 'panel' : '', panel: st.panel, keepOrder: st.keepOrder, timing: st.timing, seconds: Number(st.seconds),
+        const body = { title: st.title.trim(), pick: st.pick, count: st.count, draw: st.draw, reveal: st.mode === 'after', review: st.mode === 'panel' ? 'panel' : '', panel: st.panel, sme: st.mode === 'panel' ? st.sme : {}, keepOrder: st.keepOrder, timing: st.timing, seconds: Number(st.seconds),
           totalMinutes: st.total || 0, opensAt: st.opensAt, closesAt: st.closesAt, groupIds: st.groupIds };
         try {
           let r = t ? await api('POST', `/api/qbank/tests/${t.id}/update`, body) : await api('POST', '/api/qbank/tests', { ...body, quizId: qz.id, open: st.open });

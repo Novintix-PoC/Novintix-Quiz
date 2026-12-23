@@ -497,7 +497,7 @@ export class HubCore {
     this.meta = new Map(); // WebSocket -> { role, code, playerId }
     this.rooms = new Map(); // room name -> Set<WebSocket>
     this.pinFails = new Map();
-    this.qb = createQbank({ normalizeQuiz, str, json, randHex, clampInt, normText, onReviewWaiting: (a) => this.reviewWaiting(a) });
+    this.qb = createQbank({ normalizeQuiz, str, json, randHex, clampInt, normText, onReviewWaiting: (a) => this.reviewWaiting(a), onSmeChanged: (t, before) => this.smeChanged(t, before) });
     this.entra = createEntra({ randHex }); // Sign in with Microsoft
     this.handover = createHandover({ randHex }); // moving content between accounts
     this.hreq = createHostRequests({ str, json, randHex, normId, handover: this.handover }); // requests to host, time-limited access
@@ -752,91 +752,191 @@ export class HubCore {
   // bank's tests take their questions from that quiz from then on. Test codes, links, attempts and retakes are
   // unchanged. The banks themselves are kept (not shown) as they were.
   // ---- panel review
-  // The people on a Self Assessment's panel: emails, and the members of any group on it.
-  async panelEmails(t) {
+  // Optional: a Self Assessment can name a reviewer (person or group) for each written question (t.sme, keyed by the
+  // question's id). Those people see and approve only their questions; questions with nobody named go to the panel.
+  // The result is released by itself once every written answer is approved. The owner and the admin can do it all.
+  smeOf(t) { const s = t && t.sme; return s && typeof s === 'object' && Object.values(s).some((l) => Array.isArray(l) && l.length) ? s : null; }
+  whoFor(t, q) { const l = t && t.sme && q && t.sme[q.id]; return Array.isArray(l) && l.length ? l : (t && t.panel) || []; }
+  // Emails for people and groups (groups opened up).
+  async expandEmails(list) {
     const out = new Set();
-    for (const x of (t && t.panel) || []) {
-      if (x.startsWith('group:')) { const g = await this.ctx.storage.get('group:' + x.slice(6)); for (const e of (g && g.emails) || []) out.add(String(e.email || e).toLowerCase()); }
-      else if (x.includes('@')) out.add(x);
+    for (const x of list || []) {
+      if (String(x).startsWith('group:')) { const g = await this.ctx.storage.get('group:' + String(x).slice(6)); for (const e of (g && g.emails) || []) out.add(String(e.email || e).toLowerCase()); }
+      else if (String(x).includes('@')) out.add(String(x).toLowerCase());
     }
     return [...out];
   }
-  async canReview(t, me) {
-    if (!t || !me || !me.email && !me.id) return false;
-    if (me.role === 'admin') return true;
-    if (isShared(t.panel || [], me)) return true;
+  // The people on a Self Assessment's panel: emails, and the members of any group on it.
+  async panelEmails(t) { return this.expandEmails(t && t.panel); }
+  smeEveryone(t) { return [...((t && t.panel) || []), ...Object.values((t && t.sme) || {}).flat()]; }
+  // 'full' (the admin and the quiz owner: everything), 'member' (on the panel or named for a question), or null.
+  async reviewRole(t, me) {
+    if (!t || !me || (!me.email && !me.id)) return null;
+    if (me.role === 'admin') return 'full';
     const q = t.quizId ? await this.ctx.storage.get('quiz:' + t.quizId) : null;
-    return !!q && this.canEdit(q, me);
+    if (q && this.canEdit(q, me)) return 'full';
+    return isShared(this.smeEveryone(t), me) ? 'member' : null;
   }
+  async canReview(t, me) { return !!(await this.reviewRole(t, me)); }
+  // What this person may do with one attempt: { full } or { mine: [question indexes] } (or null).
+  scopeOf(t, att, me, role) {
+    if (!role) return null;
+    if (role === 'full') return { full: true };
+    const essays = att.questions.map((x, i) => [x, i]).filter(([x]) => x.type === 'essay');
+    if (!this.smeOf(t) || !essays.length) return isShared(t.panel || [], me) ? { full: true } : null;
+    const mine = essays.filter(([x]) => isShared(this.whoFor(t, x), me)).map(([, i]) => i);
+    return mine.length ? { full: false, mine } : null;
+  }
+  // The written answers still to approve: indexes.
+  smeLeft(att, idxs) { return idxs.filter((i) => !(att.approved && att.approved[att.questions[i].id])); }
   async reviewsFor(me) {
     const tests = new Map();
     for (const t of (await this.ctx.storage.list({ prefix: 'qb:test:' })).values()) if (t && (t.review === 'panel' || (t.panel || []).length)) tests.set(t.id, t);
-    const can = new Map();
+    const roles = new Map();
     const out = [];
     for (const a of (await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()) {
       if (!a || !a.done || !a.review || !tests.has(a.testId)) continue;
-      if (!can.has(a.testId)) can.set(a.testId, await this.canReview(tests.get(a.testId), me));
-      if (can.get(a.testId)) out.push({ a, t: tests.get(a.testId) });
+      const t = tests.get(a.testId);
+      if (!roles.has(a.testId)) roles.set(a.testId, await this.reviewRole(t, me));
+      const sc = this.scopeOf(t, a, me, roles.get(a.testId));
+      if (sc) out.push({ a, t, sc });
     }
     return out;
   }
-  async reviewCount(me) { try { return (await this.reviewsFor(me)).filter((x) => x.a.review === 'pending').length; } catch { return 0; } }
-  // On any review panel (so the Reviews page shows in the menu even when nothing is waiting).
-  async reviewerOn(me) { try { return [...(await this.ctx.storage.list({ prefix: 'qb:test:' })).values()].some((t) => t && t.review === 'panel' && isShared(t.panel || [], me)); } catch { return false; } }
+  // Waiting for this person: a full reviewer counts every pending result; a question reviewer counts only the results with
+  // a question of theirs still to approve.
+  waitingFor(x) { return x.a.review === 'pending' && (x.sc.full || this.smeLeft(x.a, x.sc.mine).length > 0); }
+  async reviewCount(me) { try { return (await this.reviewsFor(me)).filter((x) => this.waitingFor(x)).length; } catch { return 0; } }
+  // On any review panel or named for a question (so the Reviews page shows in the menu even when nothing is waiting).
+  async reviewerOn(me) { try { return [...(await this.ctx.storage.list({ prefix: 'qb:test:' })).values()].some((t) => t && t.review === 'panel' && isShared(this.smeEveryone(t), me)); } catch { return false; } }
   async reviewWaiting(att) {
     const t = await this.ctx.storage.get('qb:test:' + att.testId);
     if (!t || !this.env.TEAMS || !this.env.TEAMS.personal) return;
     const when = new Date(att.finishedAt || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ' IST';
-    await this.env.TEAMS.personal({ people: await this.panelEmails(t), title: `${att.name || att.email} is waiting for your review`, facts: [['Self Assessment', att.title], ['Finished', when]], link: '/host?view=reviews', linkText: 'Open Reviews' });
+    const title = `${att.name || att.email} is waiting for your review`;
+    const essays = att.questions.map((x, i) => [x, i]).filter(([x]) => x.type === 'essay');
+    if (!this.smeOf(t) || !essays.length) {
+      await this.env.TEAMS.personal({ people: await this.panelEmails(t), title, facts: [['Self Assessment', att.title], ['Finished', when]], link: '/host?view=reviews', linkText: 'Open Reviews' });
+      return;
+    }
+    // Each person is told which of the questions are theirs.
+    const per = new Map();
+    for (const [x, i] of essays) for (const e of await this.expandEmails(this.whoFor(t, x))) per.set(e, [...(per.get(e) || []), `Q${i + 1}`]);
+    for (const [email, qs] of per) await this.env.TEAMS.personal({ people: [email], title, facts: [['Self Assessment', att.title], ['Your questions', qs.join(', ')], ['Finished', when]], link: '/host?view=reviews', linkText: 'Open Reviews' });
+  }
+  // The reviewers for the questions changed: tell the people who are newly responsible for answers already waiting (once each).
+  async smeChanged(t, before) {
+    if (!t || t.review !== 'panel' || !this.smeOf(t) || !this.env.TEAMS || !this.env.TEAMS.personal) return;
+    const was = { sme: before.sme || {}, panel: before.panel || [] };
+    const per = new Map(); // email -> { answers, people:Set, qs:Set }
+    for (const a of (await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()) {
+      if (!a || !a.done || a.review !== 'pending' || a.testId !== t.id) continue;
+      for (let i = 0; i < a.questions.length; i++) {
+        const q = a.questions[i];
+        if (q.type !== 'essay' || (a.approved && a.approved[q.id])) continue;
+        const now = await this.expandEmails(this.whoFor(t, q)), old = new Set(await this.expandEmails(this.whoFor(was, q)));
+        for (const e of now) {
+          if (old.has(e)) continue;
+          const r = per.get(e) || { answers: 0, people: new Set(), qs: new Set() };
+          r.answers++; r.people.add(a.email); r.qs.add(`Q${i + 1}`); per.set(e, r);
+        }
+      }
+    }
+    for (const [email, r] of per) {
+      await this.env.TEAMS.personal({ people: [email], title: `${r.answers} written answer${r.answers === 1 ? ' is' : 's are'} waiting for your review`, facts: [['Self Assessment', t.title], ['From', `${r.people.size} ${r.people.size === 1 ? 'person' : 'people'}`], ['Your questions', [...r.qs].join(', ')]], link: '/host?view=reviews', linkText: 'Open Reviews' });
+    }
+  }
+  // "2 of 3 written answers approved · waiting for anita@x.com on Q3": for the owner and the admin.
+  async smeProgress(t, att) {
+    if (!this.smeOf(t) || !att || att.review !== 'pending') return '';
+    const essays = att.questions.map((x, i) => [x, i]).filter(([x]) => x.type === 'essay');
+    if (!essays.length) return '';
+    const left = essays.filter(([x]) => !(att.approved && att.approved[x.id]));
+    const names = async (list) => {
+      const out = [];
+      for (const k of list) { if (String(k).startsWith('group:')) { const g = await this.ctx.storage.get('group:' + String(k).slice(6)); out.push(g && g.name ? g.name : 'a group'); } else out.push(k); }
+      return out.join(' or ');
+    };
+    const who = [];
+    for (const [x, i] of left) who.push(`${await names(this.whoFor(t, x))} on Q${i + 1}`);
+    return `${essays.length - left.length} of ${essays.length} written answers approved${left.length ? ' · waiting for ' + who.join(', ') : ''}`;
   }
   async reviewRoute(me, p, m, body) {
     let mm;
     if (p === '/api/reviews' && m === 'GET') {
       const all = await this.reviewsFor(me);
-      const row = ({ a, t }) => ({ id: a.id, title: a.title, name: a.name, email: a.email, finishedAt: a.finishedAt || a.startedAt, review: a.review,
-        marking: a.answers.filter((x) => x && x.mark && x.mark.status === 'marking').length, written: a.questions.filter((q) => q.type === 'essay').length,
-        reviewedByName: a.reviewedByName || '', reviewedAt: a.reviewedAt || 0, testId: t.id });
-      const waiting = all.filter((x) => x.a.review === 'pending').sort((x, y) => (x.a.finishedAt || 0) - (y.a.finishedAt || 0)).map(row);
-      const done = all.filter((x) => x.a.review === 'released').sort((x, y) => (y.a.reviewedAt || 0) - (x.a.reviewedAt || 0)).slice(0, 30).map(row);
-      return json({ waiting, done });
+      const row = async ({ a, t, sc }) => ({ id: a.id, title: a.title, name: a.name, email: a.email, finishedAt: a.finishedAt || a.startedAt, review: a.review,
+        marking: a.answers.filter((x) => x && x.mark && x.mark.status === 'marking').length, written: sc.full ? a.questions.filter((q) => q.type === 'essay').length : sc.mine.length,
+        reviewedByName: a.reviewedByName || '', reviewedAt: a.reviewedAt || 0, testId: t.id,
+        ...(sc.full ? { progress: await this.smeProgress(t, a) } : { mine: true, left: this.smeLeft(a, sc.mine).length }) });
+      const rows = async (list) => { const o = []; for (const x of list) o.push(await row(x)); return o; };
+      const waiting = await rows(all.filter((x) => this.waitingFor(x)).sort((x, y) => (x.a.finishedAt || 0) - (y.a.finishedAt || 0)));
+      // The questions of theirs are approved; other reviewers still have theirs.
+      const others = await rows(all.filter((x) => x.a.review === 'pending' && !this.waitingFor(x)).sort((x, y) => (x.a.finishedAt || 0) - (y.a.finishedAt || 0)));
+      const done = await rows(all.filter((x) => x.a.review === 'released').sort((x, y) => (y.a.reviewedAt || 0) - (x.a.reviewedAt || 0)).slice(0, 30));
+      return json({ waiting, others, done });
     }
     if ((mm = p.match(/^\/api\/reviews\/([a-f0-9]{32})(\/release|\/remark)?$/))) {
       const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
       const t = att && att.testId ? await this.ctx.storage.get('qb:test:' + att.testId) : null;
-      if (!att || !att.review || !t || !(await this.canReview(t, me))) return json({ error: 'Not found' }, 404);
+      const sc = att && att.review && t ? this.scopeOf(t, att, me, await this.reviewRole(t, me)) : null;
+      if (!sc) return json({ error: 'Not found' }, 404);
       if (!mm[2] && m === 'GET') {
-        return json({ id: att.id, title: att.title, name: att.name, email: att.email, finishedAt: att.finishedAt || att.startedAt, review: att.review,
-          reviewedByName: att.reviewedByName || '', reviewedAt: att.reviewedAt || 0, reviewComment: att.reviewComment || '',
-          score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: this.qb.reportRows(att).map((r, i) => ({ ...r, i, type: att.questions[i].type })) });
+        const base = { id: att.id, title: att.title, name: att.name, email: att.email, finishedAt: att.finishedAt || att.startedAt, review: att.review,
+          reviewedByName: att.reviewedByName || '', reviewedAt: att.reviewedAt || 0, reviewComment: att.reviewComment || '' };
+        const all = this.qb.reportRows(att).map((r, i) => ({ ...r, i, type: att.questions[i].type, approved: !!(att.approved && att.approved[att.questions[i].id]) }));
+        if (sc.full) return json({ ...base, score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: all, progress: await this.smeProgress(t, att) });
+        // A question reviewer sees only their own written answers.
+        return json({ ...base, scope: 'mine', rows: all.filter((r) => sc.mine.includes(r.i)), left: this.smeLeft(att, sc.mine).length });
       }
       if (mm[2] === '/remark' && m === 'POST') {
         if (att.review !== 'pending') return json({ error: 'This result has already been released.' }, 409);
         const b = await body();
-        const r = await this.qb.remark(this.env, this.ctx.storage, att.id, clampInt(b && b.i, 0, 199, -1));
+        const i = clampInt(b && b.i, 0, 199, -1);
+        if (!sc.full && !sc.mine.includes(i)) return json({ error: 'Not found' }, 404);
+        const r = await this.qb.remark(this.env, this.ctx.storage, att.id, i);
         return r.error ? json({ error: r.error }, 400) : json({ ok: true });
       }
       if (mm[2] === '/release' && m === 'POST') {
         if (att.review !== 'pending') return json({ error: 'This result has already been released.' }, 409);
         const b = await body();
         const marks = b && typeof b.marks === 'object' && b.marks ? b.marks : {};
-        for (const [k, mk] of Object.entries(marks)) {
-          const i = clampInt(k, 0, 199, -1);
-          if (i < 0 || !att.questions[i] || att.questions[i].type !== 'essay' || !mk || !Number.isFinite(Number(mk.percent))) continue;
+        const okMark = (i, mk) => i >= 0 && att.questions[i] && att.questions[i].type === 'essay' && mk && Number.isFinite(Number(mk.percent)) && (sc.full || sc.mine.includes(i));
+        // A question reviewer approves all of their questions that are still waiting, in one go.
+        if (!sc.full) {
+          const missing = this.smeLeft(att, sc.mine).filter((i) => !okMark(i, marks[i]));
+          if (missing.length) return json({ error: `Mark ${missing.length === 1 ? 'your written answer' : `all ${missing.length} of your written answers`} first.` }, 400);
+        }
+        const want = sc.full ? Object.keys(marks).map((k) => clampInt(k, 0, 199, -1)) : this.smeLeft(att, sc.mine);
+        for (const i of want) {
+          const mk = marks[i];
+          if (!okMark(i, mk)) continue;
           const r = await this.qb.hostMark(this.ctx.storage, att.id, i, { percent: Number(mk.percent), ...(typeof mk.comment === 'string' ? { comment: mk.comment } : {}) }, me.id);
           if (r.error) return json({ error: r.error }, 400);
         }
+        const who = me.name || me.email || me.id;
         const done = await this.qb.locked(att.id, async () => {
           const a = await this.ctx.storage.get('qb:attempt:' + att.id);
           if (a.review !== 'pending') return null;
-          Object.assign(a, { review: 'released', reviewedBy: me.email || me.id, reviewedByName: me.name || me.email || me.id, reviewedAt: Date.now(), reviewComment: str(b.comment, 1000).trim() });
+          if (!sc.full) {
+            a.approved = a.approved || {};
+            for (const i of sc.mine) a.approved[a.questions[i].id] = a.approved[a.questions[i].id] || { by: me.email || me.id, name: who, at: Date.now() };
+            const allIn = a.questions.every((q) => q.type !== 'essay' || a.approved[q.id]);
+            if (!allIn) { await this.ctx.storage.put('qb:attempt:' + a.id, a); return { waiting: true }; }
+            const names = [...new Set(Object.values(a.approved).map((x) => x.name))];
+            Object.assign(a, { review: 'released', reviewedBy: me.email || me.id, reviewedByName: names.join(', '), reviewedAt: Date.now(), reviewComment: '' });
+          } else {
+            Object.assign(a, { review: 'released', reviewedBy: me.email || me.id, reviewedByName: who, reviewedAt: Date.now(), reviewComment: str(b.comment, 1000).trim() });
+          }
           await this.ctx.storage.put('qb:attempt:' + a.id, a);
           return a;
         });
         if (!done) return json({ error: 'This result has already been released.' }, 409);
+        if (done.waiting) return json({ ok: true, released: false });
         if (this.env.TEAMS && this.env.TEAMS.personal) {
           this.env.TEAMS.personal({ people: [done.email], title: `Your result for ${done.title} is ready`, facts: [['Score', `${this.qb.scoreOfAtt(done)} out of ${done.questions.length}`], ['Reviewed by', done.reviewedByName]], link: '/me', linkText: 'Open My results', kind: 'review' }).catch((e) => console.error('[review]', e.message));
         }
-        return json({ ok: true });
+        return json({ ok: true, released: true });
       }
     }
     return null;

@@ -14,7 +14,16 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.23.1117 — current benchmark (built locally, not deployed)
+## 2026.12.23.1536 — current benchmark (built locally, not deployed)
+- **Reviewers per written question (optional).** On a Self Assessment with "After panel review", each written question can have its own reviewer (a person or a group), for example a subject expert. No categories needed.
+  - They see only their own questions, with the learner's name, and mark them (percentage, points, comment) then "Approve my questions".
+  - The result goes out by itself once every written answer is approved; the learner gets one Teams message.
+  - Works for answers already waiting: assigning reviewers picks them up straight away, and each new reviewer gets one Teams message about what is waiting.
+  - Questions with nobody picked go to the panel. The quiz owner and the admin can mark any question and release a result themselves, and see "2 of 3 approved, waiting for X on Q3".
+  - If nobody is picked, everything works as before.
+- Checks: new suite t40 (21 checks), t32 23/23, full suite run.
+
+## 2026.12.23.1117 — built locally, not deployed (replaced by 2026.12.23.1536)
 - Reviewers can write their own comment for each written answer, or use the system's comment (review page and past attempts). The comment is kept when the mark is changed.
 
 ## 2026.12.22.2315 — built locally, not deployed (replaced by 2026.12.23.1117)
