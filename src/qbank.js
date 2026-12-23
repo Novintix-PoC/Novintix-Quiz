@@ -1163,7 +1163,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       if (!Number.isFinite(v)) return { error: 'Give a percentage from 0 to 100.' };
       const max = essayMax(q), percent = Math.min(100, Math.max(0, Math.round(v * 10) / 10));
       const was = prev.status ? pctOf(prev) : 0;
-      a.mark = { status: 'host', percent, got: pointsFor(max, percent), max, points: [], comment: percent !== was ? '' : prev.comment || '', by, at: Date.now(),
+      a.mark = { status: 'host', percent, got: pointsFor(max, percent), max, points: [], comment: input && typeof input.comment === 'string' ? input.comment.trim().slice(0, 600) : percent !== was ? '' : prev.comment || '', by, at: Date.now(),
         system: prev.status === 'marked' ? { got: prev.got, max: prev.max, percent: pctOf(prev), comment: prev.comment || '', ...(prev.unsure ? { unsure: true } : {}) } : prev.system };
       a.points = share(a.mark);
       a.correct = isRight(a.mark);

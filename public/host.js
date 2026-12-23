@@ -855,9 +855,11 @@ let shuffleDraft = null;
     const paintGot = () => { got.textContent = `${pct}% · ${half((max * pct) / 100)} of ${max} points`; got.className = pctClass(pct); };
     paintGot();
     const canEdit = rec.canDelete && w.answer;
+    let cm = mk.comment || '';
+    const cmBox = h('textarea', { rows: 2, maxlength: 600, 'aria-label': `Comment for question ${w.n}`, placeholder: 'Write your own comment, or use the system’s', oninput: (e) => { cm = e.target.value; save.hidden = false; } }, cm);
     const save = h('button', { class: 'primary', hidden: true, onclick: async (e) => {
       e.currentTarget.disabled = true;
-      try { await api('POST', `/api/practice-attempts/${id}/mark`, { i: w.i, percent: pct }); QL.toast('Mark saved. The score is updated.'); showPractice(id, back); }
+      try { await api('POST', `/api/practice-attempts/${id}/mark`, { i: w.i, percent: pct, comment: cm }); QL.toast('Mark saved. The score is updated.'); showPractice(id, back); }
       catch (x) { e.currentTarget.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
     } }, 'Save mark');
     return h('div', { class: 'card stack' },
@@ -865,7 +867,9 @@ let shuffleDraft = null;
       h('p', { style: 'margin:0' }, w.text),
       h('div', { class: 'wa-answer' }, w.answer || h('i', { class: 'muted' }, 'No answer')),
       mk.unsure && mk.status === 'marked' ? h('p', { class: 'small rv-unsure', style: 'margin:0' }, '⚠ The system was unsure about this mark. Please check it.') : null,
-      mk.comment ? h('p', { class: 'small', style: 'margin:0' }, h('b', null, 'Comment to the person: '), mk.comment) : null,
+      !canEdit && mk.comment ? h('p', { class: 'small', style: 'margin:0' }, h('b', null, 'Comment to the person: '), mk.comment) : null,
+      canEdit ? h('div', { class: 'stack' }, h('label', { class: 'small' }, 'Comment to the person'), cmBox,
+        mk.status === 'host' && mk.system && mk.system.comment ? h('div', null, h('button', { type: 'button', class: 'ghost small', onclick: () => { cm = mk.system.comment; cmBox.value = cm; save.hidden = false; } }, '✓ Use the system’s comment')) : null) : null,
       w.modelAnswer ? h('details', { class: 'qt-model' }, h('summary', null, 'Model answer (what a good answer says)'), h('p', null, w.modelAnswer)) : null,
       mk.status === 'host' && mk.system ? h('p', { class: 'muted small', style: 'margin:0' }, `The system suggests ${typeof mk.system.percent === 'number' ? mk.system.percent : Math.round((mk.system.got / (mk.system.max || 1)) * 100)}% (${mk.system.got} of ${mk.system.max} points).`) : null,
       canEdit ? h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' },
@@ -2913,10 +2917,10 @@ let shuffleDraft = null;
     const pending = a.review === 'pending';
     const essays = a.rows.filter((r) => r.essay);
     // The reviewer's own marks: start empty; the system's marks are a suggestion they can use.
-    const ticks = {}, decided = new Set();
+    const ticks = {}, decided = new Set(), cmts = {};
     for (const r of essays) {
-      if (!pending || r.essay.status === 'host') { ticks[r.i] = Number(r.essay.percent) || 0; decided.add(r.i); }
-      else ticks[r.i] = 0;
+      if (!pending || r.essay.status === 'host') { ticks[r.i] = Number(r.essay.percent) || 0; decided.add(r.i); cmts[r.i] = r.essay.comment || ''; }
+      else { ticks[r.i] = 0; cmts[r.i] = ''; }
     }
     const sugg = (r) => r.essay.suggested || (r.essay.status === 'marked' ? { got: r.essay.got, max: r.essay.max, percent: r.essay.percent, comment: r.essay.comment, unsure: r.essay.unsure } : null);
     const comment = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'A note for the person (optional)', 'aria-label': 'Comment to the person', disabled: !pending }, a.reviewComment || '');
@@ -2935,7 +2939,7 @@ let shuffleDraft = null;
     };
     const cards = new Map();
     const paintCard = (r) => QL.mount(cards.get(r.i), ...essayBody(r));
-    const useSystem = (r) => { const sg = sugg(r); if (!sg) return; ticks[r.i] = Number(sg.percent) || 0; decided.add(r.i); paintCard(r); paintTotal(); };
+    const useSystem = (r) => { const sg = sugg(r); if (!sg) return; ticks[r.i] = Number(sg.percent) || 0; cmts[r.i] = sg.comment || ''; decided.add(r.i); paintCard(r); paintTotal(); };
     const essayBody = (r) => {
       const t = ticks[r.i] || 0, sg = sugg(r);
       return [
@@ -2953,6 +2957,9 @@ let shuffleDraft = null;
           } }, '↻ Mark again') : null),
         h('div', { class: `rv-pct ${pctClass(t)}` }, h('b', null, 'Your mark: '), pctBox(t, r.essay.max, r.text, !pending, (v) => { ticks[r.i] = v; decided.add(r.i); paintCard(r); paintTotal(); })),
         pending && !decided.has(r.i) ? h('button', { type: 'button', class: 'ghost small', onclick: () => { decided.add(r.i); paintCard(r); paintTotal(); } }, 'Give no marks for this answer') : null,
+        h('label', { class: 'small' }, 'Comment to the person for this answer (optional)'),
+        h('textarea', { rows: 2, maxlength: 600, placeholder: 'Write your own comment, or use the system’s', 'aria-label': `Comment for question ${r.n}`, disabled: !pending, oninput: (e) => { cmts[r.i] = e.target.value; } }, cmts[r.i] || ''),
+        pending && sg && sg.comment ? h('div', null, h('button', { type: 'button', class: 'ghost small', onclick: () => { cmts[r.i] = sg.comment; paintCard(r); } }, '✓ Use the system’s comment')) : null,
       ];
     };
     const qCard = (r) => {
@@ -2968,7 +2975,7 @@ let shuffleDraft = null;
     };
     release.onclick = async () => {
       release.disabled = true;
-      try { await api('POST', `/api/reviews/${id}/release`, { marks: Object.fromEntries(Object.entries(ticks).map(([i, v]) => [i, { percent: v }])), comment: comment.value }); QL.toast(`Released. ${a.name || 'They'} can see the result now.`); showReviews(); }
+      try { await api('POST', `/api/reviews/${id}/release`, { marks: Object.fromEntries(Object.entries(ticks).map(([i, v]) => [i, { percent: v, comment: cmts[i] || '' }])), comment: comment.value }); QL.toast(`Released. ${a.name || 'They'} can see the result now.`); showReviews(); }
       catch (x) { release.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
     };
     const sysComments = essays.map((r) => (sugg(r) || {}).comment).filter(Boolean);

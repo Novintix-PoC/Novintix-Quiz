@@ -14,7 +14,10 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.22.2315 — current benchmark (built locally, not deployed)
+## 2026.12.23.1117 — current benchmark (built locally, not deployed)
+- Reviewers can write their own comment for each written answer, or use the system's comment (review page and past attempts). The comment is kept when the mark is changed.
+
+## 2026.12.22.2315 — built locally, not deployed (replaced by 2026.12.23.1117)
 
 Includes 2026.12.21.1709 and everything before it that was not deployed (data moves: take a backup first).
 

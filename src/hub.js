@@ -822,7 +822,7 @@ export class HubCore {
         for (const [k, mk] of Object.entries(marks)) {
           const i = clampInt(k, 0, 199, -1);
           if (i < 0 || !att.questions[i] || att.questions[i].type !== 'essay' || !mk || !Number.isFinite(Number(mk.percent))) continue;
-          const r = await this.qb.hostMark(this.ctx.storage, att.id, i, { percent: Number(mk.percent) }, me.id);
+          const r = await this.qb.hostMark(this.ctx.storage, att.id, i, { percent: Number(mk.percent), ...(typeof mk.comment === 'string' ? { comment: mk.comment } : {}) }, me.id);
           if (r.error) return json({ error: r.error }, 400);
         }
         const done = await this.qb.locked(att.id, async () => {
@@ -2050,7 +2050,7 @@ export class HubCore {
       if (!this.canSeePractice(rec, me)) return json({ error: 'Self assessment attempt not found' }, 404);
       if (!this.canDeletePractice(rec, me)) return json({ error: 'Only the quiz owner or the admin can change marks.' }, 403);
       const b = await body();
-      const r = await this.qb.hostMark(this.ctx.storage, att.id, clampInt(b.i, 0, 199, -1), { percent: b.percent }, me.id);
+      const r = await this.qb.hostMark(this.ctx.storage, att.id, clampInt(b.i, 0, 199, -1), { percent: b.percent, ...(typeof b.comment === 'string' ? { comment: b.comment } : {}) }, me.id);
       if (r.error) return json({ error: r.error }, 400);
       return json({ ...this.qb.selfRecord(r.att), canDelete: true });
     }
