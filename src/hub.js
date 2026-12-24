@@ -782,11 +782,14 @@ export class HubCore {
   scopeOf(t, att, me, role) {
     if (!role) return null;
     if (role === 'full') return { full: true };
-    const essays = att.questions.map((x, i) => [x, i]).filter(([x]) => x.type === 'essay');
-    if (!this.smeOf(t) || !essays.length) return isShared(t.panel || [], me) ? { full: true } : null;
-    const mine = essays.filter(([x]) => isShared(this.whoFor(t, x), me)).map(([, i]) => i);
+    const rev = this.reviewable(t, att);
+    if (!this.smeOf(t) || !rev.length) return isShared(t.panel || [], me) ? { full: true } : null;
+    const mine = rev.filter((i) => isShared(this.whoFor(t, att.questions[i]), me));
     return mine.length ? { full: false, mine } : null;
   }
+  // The questions someone has to approve: any question with its own reviewer, and every written answer (the panel has
+  // those when nobody is named).
+  reviewable(t, att) { return att.questions.map((x, i) => i).filter((i) => { const q = att.questions[i]; return q.type === 'essay' || (t.sme && Array.isArray(t.sme[q.id]) && t.sme[q.id].length); }); }
   // The written answers still to approve: indexes.
   smeLeft(att, idxs) { return idxs.filter((i) => !(att.approved && att.approved[att.questions[i].id])); }
   async reviewsFor(me) {
@@ -814,7 +817,7 @@ export class HubCore {
     if (!t || !this.env.TEAMS || !this.env.TEAMS.personal) return;
     const when = new Date(att.finishedAt || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ' IST';
     const title = `${att.name || att.email} is waiting for your review`;
-    const essays = att.questions.map((x, i) => [x, i]).filter(([x]) => x.type === 'essay');
+    const essays = this.reviewable(t, att).map((i) => [att.questions[i], i]);
     if (!this.smeOf(t) || !essays.length) {
       await this.env.TEAMS.personal({ people: await this.panelEmails(t), title, facts: [['Self Assessment', att.title], ['Finished', when]], link: '/host?view=reviews', linkText: 'Open Reviews' });
       return;
@@ -831,10 +834,10 @@ export class HubCore {
     const per = new Map(); // email -> { answers, people:Set, qs:Set }
     for (const a of (await this.ctx.storage.list({ prefix: 'qb:attempt:' })).values()) {
       if (!a || !a.done || a.review !== 'pending' || a.testId !== t.id) continue;
-      for (let i = 0; i < a.questions.length; i++) {
+      for (const i of this.reviewable(t, a)) {
         const q = a.questions[i];
-        if (q.type !== 'essay' || (a.approved && a.approved[q.id])) continue;
-        const now = await this.expandEmails(this.whoFor(t, q)), old = new Set(await this.expandEmails(this.whoFor(was, q)));
+        if (a.approved && a.approved[q.id]) continue;
+        const now = await this.expandEmails(this.whoFor(t, q)), old = new Set(q.type === 'essay' || (was.sme[q.id] || []).length ? await this.expandEmails(this.whoFor(was, q)) : []);
         for (const e of now) {
           if (old.has(e)) continue;
           const r = per.get(e) || { answers: 0, people: new Set(), qs: new Set() };
@@ -849,7 +852,7 @@ export class HubCore {
   // "2 of 3 written answers approved · waiting for anita@x.com on Q3": for the owner and the admin.
   async smeProgress(t, att) {
     if (!this.smeOf(t) || !att || att.review !== 'pending') return '';
-    const essays = att.questions.map((x, i) => [x, i]).filter(([x]) => x.type === 'essay');
+    const essays = this.reviewable(t, att).map((i) => [att.questions[i], i]);
     if (!essays.length) return '';
     const left = essays.filter(([x]) => !(att.approved && att.approved[x.id]));
     const names = async (list) => {
@@ -859,14 +862,14 @@ export class HubCore {
     };
     const who = [];
     for (const [x, i] of left) who.push(`${await names(this.whoFor(t, x))} on Q${i + 1}`);
-    return `${essays.length - left.length} of ${essays.length} written answers approved${left.length ? ' · waiting for ' + who.join(', ') : ''}`;
+    return `${essays.length - left.length} of ${essays.length} answers approved${left.length ? ' · waiting for ' + who.join(', ') : ''}`;
   }
   async reviewRoute(me, p, m, body) {
     let mm;
     if (p === '/api/reviews' && m === 'GET') {
       const all = await this.reviewsFor(me);
       const row = async ({ a, t, sc }) => ({ id: a.id, title: a.title, name: a.name, email: a.email, finishedAt: a.finishedAt || a.startedAt, review: a.review,
-        marking: a.answers.filter((x) => x && x.mark && x.mark.status === 'marking').length, written: sc.full ? a.questions.filter((q) => q.type === 'essay').length : sc.mine.length,
+        marking: a.answers.filter((x) => x && x.mark && x.mark.status === 'marking').length, written: sc.full ? a.questions.filter((q) => q.type === 'essay').length : sc.mine.filter((i) => a.questions[i].type === 'essay').length,
         reviewedByName: a.reviewedByName || '', reviewedAt: a.reviewedAt || 0, testId: t.id,
         ...(sc.full ? { progress: await this.smeProgress(t, a) } : { mine: true, left: this.smeLeft(a, sc.mine).length }) });
       const rows = async (list) => { const o = []; for (const x of list) o.push(await row(x)); return o; };
@@ -902,9 +905,10 @@ export class HubCore {
         const b = await body();
         const marks = b && typeof b.marks === 'object' && b.marks ? b.marks : {};
         const okMark = (i, mk) => i >= 0 && att.questions[i] && att.questions[i].type === 'essay' && mk && Number.isFinite(Number(mk.percent)) && (sc.full || sc.mine.includes(i));
+        const isEssay = (i) => att.questions[i] && att.questions[i].type === 'essay';
         // A question reviewer approves all of their questions that are still waiting, in one go.
         if (!sc.full) {
-          const missing = this.smeLeft(att, sc.mine).filter((i) => !okMark(i, marks[i]));
+          const missing = this.smeLeft(att, sc.mine).filter((i) => isEssay(i) && !okMark(i, marks[i]));
           if (missing.length) return json({ error: `Mark ${missing.length === 1 ? 'your written answer' : `all ${missing.length} of your written answers`} first.` }, 400);
         }
         const want = sc.full ? Object.keys(marks).map((k) => clampInt(k, 0, 199, -1)) : this.smeLeft(att, sc.mine);
@@ -921,7 +925,7 @@ export class HubCore {
           if (!sc.full) {
             a.approved = a.approved || {};
             for (const i of sc.mine) a.approved[a.questions[i].id] = a.approved[a.questions[i].id] || { by: me.email || me.id, name: who, at: Date.now() };
-            const allIn = a.questions.every((q) => q.type !== 'essay' || a.approved[q.id]);
+            const allIn = this.reviewable(t, a).every((i) => a.approved[a.questions[i].id]);
             if (!allIn) { await this.ctx.storage.put('qb:attempt:' + a.id, a); return { waiting: true }; }
             const names = [...new Set(Object.values(a.approved).map((x) => x.name))];
             Object.assign(a, { review: 'released', reviewedBy: me.email || me.id, reviewedByName: names.join(', '), reviewedAt: Date.now(), reviewComment: '' });

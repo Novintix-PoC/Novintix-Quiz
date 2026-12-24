@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.1536",
-  "built": "23 Dec 2026, 3:36 pm",
-  "summary": "Optional reviewer for each written question; results release when all are approved"
+  "version": "2026.12.24.1007",
+  "built": "24 Dec 2026, 10:07 am",
+  "summary": "Fix: a reviewer can be picked for every question, and sees only their own"
 }

@@ -506,11 +506,11 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     const panel = [...new Set((Array.isArray(b.panel) ? b.panel : []).map((x) => str(x, 120).trim().toLowerCase()).filter(Boolean))].slice(0, 200);
     if (review && !panel.length) return { error: 'Choose at least one reviewer for the panel.' };
     // Optional: a reviewer (person or group) for each written question, keyed by the question's id. Questions with none
-    // go to the panel. Questions that are not written answers in this quiz are dropped.
+    // go to the panel. Ids that are not in this quiz are dropped.
     const sme = {};
     if (review) {
       const src = b.sme === undefined ? (existing && existing.sme) : b.sme;
-      const essayIds = new Set(pool.filter((q) => q.type === 'essay').map((q) => q.id));
+      const essayIds = new Set(pool.map((q) => q.id));
       if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) {
         if (!essayIds.has(k) || !Array.isArray(v)) continue;
         const list = [...new Set(v.map((x) => str(x, 120).trim().toLowerCase()).filter(Boolean))].slice(0, 20);

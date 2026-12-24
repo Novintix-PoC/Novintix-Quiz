@@ -3030,13 +3030,13 @@ let shuffleDraft = null;
         h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label },
           ...opts.map(([k, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(st[key] === k), class: st[key] === k ? 'on' : '', onclick: () => { st[key] = k; after(); } }, l))));
       // Optional: a reviewer for each written question. A reviewer sees and approves only their own questions.
-      const written = pool.map((q, i) => ({ ...q, id: q.id || 'q' + i, n: i + 1 })).filter((q) => q.type === 'essay');
+      const written = pool.map((q, i) => ({ ...q, id: q.id || 'q' + i, n: i + 1 }));
       const smeBox = () => {
         if (!written.length) return null;
         const names = (k) => { const l = st.sme[k] || []; return l.length ? `${l.length} chosen` : 'the panel'; };
         return h('details', { class: 'sme-box', open: Object.keys(st.sme).length > 0 },
-          h('summary', null, h('b', null, 'Reviewers for each written question (optional)'), h('span', { class: 'muted small' }, Object.keys(st.sme).length ? ` · ${Object.keys(st.sme).length} set` : ' · everyone on the panel reviews everything')),
-          h('p', { class: 'muted small', style: 'margin:6px 0' }, 'Pick who reviews each written question, for example an expert in that subject. They see and approve only their own questions, with the person’s name. The result is released by itself once every written answer is approved. Questions with nobody picked go to the panel. This also covers answers that are already waiting.'),
+          h('summary', null, h('b', null, 'Reviewers for each question (optional)'), h('span', { class: 'muted small' }, Object.keys(st.sme).length ? ` · ${Object.keys(st.sme).length} set` : ' · everyone on the panel reviews everything')),
+          h('p', { class: 'muted small', style: 'margin:6px 0' }, 'Pick who reviews each question, for example an expert in that subject. They see and approve only their own questions, with the person’s name. The result is released by itself once every question with a reviewer, and every written answer, is approved. Written answers with nobody picked go to the panel. This also covers answers that are already waiting.'),
           h('div', { class: 'stack', style: 'gap:6px' }, ...written.map((q) => h('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between' },
             h('span', { class: 'small', style: 'flex:1;min-width:200px' }, `Q${q.n}. ${String(q.text || '').slice(0, 90)}${String(q.text || '').length > 90 ? '…' : ''}`),
             h('button', { type: 'button', 'aria-label': `Choose reviewers for question ${q.n}`, onclick: () => assignDialog({ what: 'this question', title: `👥 Reviewers for Q${q.n}`, owner: null, current: st.sme[q.id] || [], kind: 'review', note: 'These people review only this question. Leave it empty to use the panel.',

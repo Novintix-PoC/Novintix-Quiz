@@ -14,7 +14,11 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.23.1536 — current benchmark (built locally, not deployed)
+## 2026.12.24.1007 — current benchmark (built locally, not deployed)
+- **Fix: reviewers per question.** Reviewers could only be picked for written questions; choices for other question types were dropped, so the test fell back to "panel sees everything". Now every question can have its own reviewer. Each reviewer sees only their own questions; the result releases when every question with a reviewer, and every written answer, is approved. If you picked reviewers before this build, pick them again and save.
+- Checks: t40 now 25 checks (includes a quiz with no written questions), t32 23/23, full suite run.
+
+## 2026.12.23.1536 — built locally, not deployed (replaced by 2026.12.24.1007)
 - **Reviewers per written question (optional).** On a Self Assessment with "After panel review", each written question can have its own reviewer (a person or a group), for example a subject expert. No categories needed.
   - They see only their own questions, with the learner's name, and mark them (percentage, points, comment) then "Approve my questions".
   - The result goes out by itself once every written answer is approved; the learner gets one Teams message.
