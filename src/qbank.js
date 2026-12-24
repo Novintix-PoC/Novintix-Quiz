@@ -507,7 +507,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if (review && !panel.length) return { error: 'Choose at least one reviewer for the panel.' };
     // Optional: a reviewer (person or group) for each written question, keyed by the question's id. Questions with none
     // go to the panel. Ids that are not in this quiz are dropped.
-    const sme = {};
+    const sme = {}, smeText = {};
     if (review) {
       const src = b.sme === undefined ? (existing && existing.sme) : b.sme;
       const essayIds = new Set(pool.map((q) => q.id));
@@ -515,6 +515,17 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
         if (!essayIds.has(k) || !Array.isArray(v)) continue;
         const list = [...new Set(v.map((x) => str(x, 120).trim().toLowerCase()).filter(Boolean))].slice(0, 20);
         if (list.length) sme[k] = list;
+      }
+      // Also by the question's wording: attempts taken before the quiz's questions had stable ids still match.
+      for (const q of pool) if (sme[q.id]) smeText[normText(String(q.text || '')).trim().slice(0, 300)] = sme[q.id];
+      // Keep the quiz's question ids from changing between loads (old quizzes without ids).
+      const qid = (existing && existing.quizId) || (b.quizId ? str(b.quizId, 60) : '');
+      if (qid && Object.keys(sme).length) {
+        const qz = await store.get('quiz:' + qid);
+        if (qz && Array.isArray(qz.questions) && qz.questions.some((x) => !x.id)) {
+          const { quiz } = normalizeQuiz(qz);
+          if (quiz.questions.length === qz.questions.length) await store.put('quiz:' + qz.id, { ...qz, questions: qz.questions.map((x, i) => (x.id ? x : { ...x, id: quiz.questions[i].id })) });
+        }
       }
     }
     const totalMinutes = Number(b.totalMinutes) > 0 ? clampInt(b.totalMinutes, 1, 600, 20) : 0; // 0 = no total time
@@ -543,7 +554,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
     if (closesAt && endChanged && closesAt <= Date.now()) return { error: 'The end time has already passed.' };
     const groupIds = [...new Set((Array.isArray(b.groupIds) ? b.groupIds : []).map((x) => str(x, 60)).filter(Boolean))].slice(0, 20);
     for (const gid of groupIds) if (!(await store.get('group:' + gid))) return { error: 'One of the chosen groups no longer exists. Pick again.' };
-    return { settings: { title, seconds, timing, reveal: review ? false : reveal, review, panel: review ? panel : [], sme, keepOrder: pick === 'all' && keepOrder, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
+    return { settings: { title, seconds, timing, reveal: review ? false : reveal, review, panel: review ? panel : [], sme, smeText, keepOrder: pick === 'all' && keepOrder, totalMinutes, pick, count, draw, total, groupIds, opensAt, closesAt } };
   }
 
   async function publicRoute({ store, request, url, p, m, body, domain, env }) {
@@ -997,7 +1008,7 @@ ${rows.map((r) => `<tr style="border-top:1px solid #e1e7ec"><td style="padding:6
       if (!(await testAccess(t))) return notFound();
       const s = await testSettings(store, await testPool(store, t), await body(), t);
       if (s.error) return json({ error: s.error }, 400);
-      const before = { sme: t.sme || {}, panel: t.panel || [] };
+      const before = { sme: t.sme || {}, smeText: t.smeText || {}, panel: t.panel || [] };
       Object.assign(t, s.settings);
       await store.put(TEST(t.id), t);
       if (h.onSmeChanged) h.onSmeChanged(t, before).catch((e) => console.error('[review]', e.message)); // tell new question reviewers what is waiting

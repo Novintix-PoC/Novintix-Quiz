@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.1007",
-  "built": "24 Dec 2026, 10:07 am",
-  "summary": "Fix: a reviewer can be picked for every question, and sees only their own"
+  "version": "2026.12.24.1021",
+  "built": "24 Dec 2026, 10:21 am",
+  "summary": "Question reviewers also match older attempts by question wording"
 }

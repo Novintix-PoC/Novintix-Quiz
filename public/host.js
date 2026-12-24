@@ -2993,6 +2993,7 @@ let shuffleDraft = null;
       subHead({ back: showReviews, title: a.title, actions: [h('span', { class: 'pill' }, pending ? 'Waiting for review' : `Released by ${a.reviewedByName}`)] }),
       h('div', { class: 'card stack' }, h('div', null, h('b', null, a.name), ` · ${a.email} · finished ${QL.fmtIST(a.finishedAt)}`), totalLine,
         a.progress ? h('div', { class: 'small' }, a.progress) : null,
+        a.seesAll ? h('div', { class: 'muted small' }, 'You see every question because you own this quiz or are an admin. Reviewers named for a question see only theirs.') : null,
         pending && essays.length > 1 && anySugg ? h('div', null, h('button', { type: 'button', onclick: () => essays.filter((r) => !locked(r)).forEach(useSystem) }, '✓ Use the system’s mark for all written answers')) : null),
       ...a.rows.map(qCard),
       h('div', { class: 'card stack' }, mineOnly ? null : h('label', null, 'Comment to the person (optional)'), mineOnly ? null : comment,

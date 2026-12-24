@@ -756,7 +756,13 @@ export class HubCore {
   // question's id). Those people see and approve only their questions; questions with nobody named go to the panel.
   // The result is released by itself once every written answer is approved. The owner and the admin can do it all.
   smeOf(t) { const s = t && t.sme; return s && typeof s === 'object' && Object.values(s).some((l) => Array.isArray(l) && l.length) ? s : null; }
-  whoFor(t, q) { const l = t && t.sme && q && t.sme[q.id]; return Array.isArray(l) && l.length ? l : (t && t.panel) || []; }
+  // The reviewers named for one question (by its id, or by its wording for attempts taken before ids were stable), or null.
+  explicit(t, q) {
+    if (!t || !q) return null;
+    const l = (t.sme && t.sme[q.id]) || (t.smeText && t.smeText[normText(String(q.text || '')).trim().slice(0, 300)]);
+    return Array.isArray(l) && l.length ? l : null;
+  }
+  whoFor(t, q) { return this.explicit(t, q) || (t && t.panel) || []; }
   // Emails for people and groups (groups opened up).
   async expandEmails(list) {
     const out = new Set();
@@ -789,7 +795,7 @@ export class HubCore {
   }
   // The questions someone has to approve: any question with its own reviewer, and every written answer (the panel has
   // those when nobody is named).
-  reviewable(t, att) { return att.questions.map((x, i) => i).filter((i) => { const q = att.questions[i]; return q.type === 'essay' || (t.sme && Array.isArray(t.sme[q.id]) && t.sme[q.id].length); }); }
+  reviewable(t, att) { return att.questions.map((x, i) => i).filter((i) => { const q = att.questions[i]; return q.type === 'essay' || this.explicit(t, q); }); }
   // The written answers still to approve: indexes.
   smeLeft(att, idxs) { return idxs.filter((i) => !(att.approved && att.approved[att.questions[i].id])); }
   async reviewsFor(me) {
@@ -837,7 +843,7 @@ export class HubCore {
       for (const i of this.reviewable(t, a)) {
         const q = a.questions[i];
         if (a.approved && a.approved[q.id]) continue;
-        const now = await this.expandEmails(this.whoFor(t, q)), old = new Set(q.type === 'essay' || (was.sme[q.id] || []).length ? await this.expandEmails(this.whoFor(was, q)) : []);
+        const now = await this.expandEmails(this.whoFor(t, q)), old = new Set(q.type === 'essay' || this.explicit(was, q) ? await this.expandEmails(this.whoFor(was, q)) : []);
         for (const e of now) {
           if (old.has(e)) continue;
           const r = per.get(e) || { answers: 0, people: new Set(), qs: new Set() };
@@ -888,7 +894,7 @@ export class HubCore {
         const base = { id: att.id, title: att.title, name: att.name, email: att.email, finishedAt: att.finishedAt || att.startedAt, review: att.review,
           reviewedByName: att.reviewedByName || '', reviewedAt: att.reviewedAt || 0, reviewComment: att.reviewComment || '' };
         const all = this.qb.reportRows(att).map((r, i) => ({ ...r, i, type: att.questions[i].type, approved: !!(att.approved && att.approved[att.questions[i].id]) }));
-        if (sc.full) return json({ ...base, score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: all, progress: await this.smeProgress(t, att) });
+        if (sc.full) return json({ ...base, score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: all, progress: await this.smeProgress(t, att), ...(this.smeOf(t) ? { seesAll: true } : {}) });
         // A question reviewer sees only their own written answers.
         return json({ ...base, scope: 'mine', rows: all.filter((r) => sc.mine.includes(r.i)), left: this.smeLeft(att, sc.mine).length });
       }

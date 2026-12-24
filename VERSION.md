@@ -14,7 +14,12 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.24.1007 — current benchmark (built locally, not deployed)
+## 2026.12.24.1021 — current benchmark (built locally, not deployed)
+- **Fix: reviewers matching on older attempts.** A question's reviewer is now also matched by the question's wording, so attempts taken before the quiz's questions had stable ids (older games and tests) still go to the right reviewer. The quiz's missing question ids are saved when you save the reviewers.
+- The owner's and admin's review page says why they see every question.
+- Checks: t40 26 checks, t32 23/23, full suite run.
+
+## 2026.12.24.1007 — built locally, not deployed (replaced by 2026.12.24.1021)
 - **Fix: reviewers per question.** Reviewers could only be picked for written questions; choices for other question types were dropped, so the test fell back to "panel sees everything". Now every question can have its own reviewer. Each reviewer sees only their own questions; the result releases when every question with a reviewer, and every written answer, is approved. If you picked reviewers before this build, pick them again and save.
 - Checks: t40 now 25 checks (includes a quiz with no written questions), t32 23/23, full suite run.
 
