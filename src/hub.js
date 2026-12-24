@@ -787,9 +787,10 @@ export class HubCore {
   // What this person may do with one attempt: { full } or { mine: [question indexes] } (or null).
   scopeOf(t, att, me, role) {
     if (!role) return null;
-    if (role === 'full') return { full: true };
+    // The owner and the admin can also be named for some questions: then they may review just those (the "mine" view).
+    if (role === 'full') return { full: true, mine: this.smeOf(t) ? this.reviewable(t, att).filter((i) => isShared(this.explicit(t, att.questions[i]) || [], me)) : [] };
     const rev = this.reviewable(t, att);
-    if (!this.smeOf(t) || !rev.length) return isShared(t.panel || [], me) ? { full: true } : null;
+    if (!this.smeOf(t) || !rev.length) return isShared(t.panel || [], me) ? { full: true, mine: [] } : null;
     const mine = rev.filter((i) => isShared(this.whoFor(t, att.questions[i]), me));
     return mine.length ? { full: false, mine } : null;
   }
@@ -877,7 +878,7 @@ export class HubCore {
       const row = async ({ a, t, sc }) => ({ id: a.id, title: a.title, name: a.name, email: a.email, finishedAt: a.finishedAt || a.startedAt, review: a.review,
         marking: a.answers.filter((x) => x && x.mark && x.mark.status === 'marking').length, written: sc.full ? a.questions.filter((q) => q.type === 'essay').length : sc.mine.filter((i) => a.questions[i].type === 'essay').length,
         reviewedByName: a.reviewedByName || '', reviewedAt: a.reviewedAt || 0, testId: t.id,
-        ...(sc.full ? { progress: await this.smeProgress(t, a) } : { mine: true, left: this.smeLeft(a, sc.mine).length }) });
+        ...(sc.full ? { progress: await this.smeProgress(t, a), ...(sc.mine.length ? { alsoMine: sc.mine.length, mineLeft: this.smeLeft(a, sc.mine).length } : {}) } : { mine: true, left: this.smeLeft(a, sc.mine).length }) });
       const rows = async (list) => { const o = []; for (const x of list) o.push(await row(x)); return o; };
       const waiting = await rows(all.filter((x) => this.waitingFor(x)).sort((x, y) => (x.a.finishedAt || 0) - (y.a.finishedAt || 0)));
       // The questions of theirs are approved; other reviewers still have theirs.
@@ -885,18 +886,21 @@ export class HubCore {
       const done = await rows(all.filter((x) => x.a.review === 'released').sort((x, y) => (y.a.reviewedAt || 0) - (x.a.reviewedAt || 0)).slice(0, 30));
       return json({ waiting, others, done });
     }
-    if ((mm = p.match(/^\/api\/reviews\/([a-f0-9]{32})(\/release|\/remark)?$/))) {
+    if ((mm = p.match(/^\/api\/reviews\/([a-f0-9]{32})(\/release|\/remark|\/mine)?$/))) {
       const att = await this.ctx.storage.get('qb:attempt:' + mm[1]);
       const t = att && att.testId ? await this.ctx.storage.get('qb:test:' + att.testId) : null;
       const sc = att && att.review && t ? this.scopeOf(t, att, me, await this.reviewRole(t, me)) : null;
       if (!sc) return json({ error: 'Not found' }, 404);
-      if (!mm[2] && m === 'GET') {
+      if ((!mm[2] || mm[2] === '/mine') && m === 'GET') {
+        // "/mine": the owner or admin who is also named for some questions reviews only those.
+        const eff = mm[2] === '/mine' ? (sc.mine && sc.mine.length ? { full: false, mine: sc.mine, canAll: !!sc.full } : null) : sc;
+        if (!eff) return json({ error: 'Not found' }, 404);
         const base = { id: att.id, title: att.title, name: att.name, email: att.email, finishedAt: att.finishedAt || att.startedAt, review: att.review,
           reviewedByName: att.reviewedByName || '', reviewedAt: att.reviewedAt || 0, reviewComment: att.reviewComment || '' };
         const all = this.qb.reportRows(att).map((r, i) => ({ ...r, i, type: att.questions[i].type, approved: !!(att.approved && att.approved[att.questions[i].id]) }));
-        if (sc.full) return json({ ...base, score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: all, progress: await this.smeProgress(t, att), ...(this.smeOf(t) ? { seesAll: true } : {}) });
+        if (eff.full) return json({ ...base, mineCount: (sc.mine || []).length, score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: all, progress: await this.smeProgress(t, att), ...(this.smeOf(t) ? { seesAll: true } : {}) });
         // A question reviewer sees only their own written answers.
-        return json({ ...base, scope: 'mine', rows: all.filter((r) => sc.mine.includes(r.i)), left: this.smeLeft(att, sc.mine).length });
+        return json({ ...base, scope: 'mine', rows: all.filter((r) => eff.mine.includes(r.i)), left: this.smeLeft(att, eff.mine).length, canAll: !!eff.canAll });
       }
       if (mm[2] === '/remark' && m === 'POST') {
         if (att.review !== 'pending') return json({ error: 'This result has already been released.' }, 409);
@@ -909,15 +913,17 @@ export class HubCore {
       if (mm[2] === '/release' && m === 'POST') {
         if (att.review !== 'pending') return json({ error: 'This result has already been released.' }, 409);
         const b = await body();
+                // onlyMine: the owner or admin approves just the questions they are named for, like any other reviewer.
+        const eff = b && b.onlyMine && sc.mine && sc.mine.length ? { full: false, mine: sc.mine } : sc;
         const marks = b && typeof b.marks === 'object' && b.marks ? b.marks : {};
-        const okMark = (i, mk) => i >= 0 && att.questions[i] && att.questions[i].type === 'essay' && mk && Number.isFinite(Number(mk.percent)) && (sc.full || sc.mine.includes(i));
+        const okMark = (i, mk) => i >= 0 && att.questions[i] && att.questions[i].type === 'essay' && mk && Number.isFinite(Number(mk.percent)) && (eff.full || eff.mine.includes(i));
         const isEssay = (i) => att.questions[i] && att.questions[i].type === 'essay';
         // A question reviewer approves all of their questions that are still waiting, in one go.
-        if (!sc.full) {
-          const missing = this.smeLeft(att, sc.mine).filter((i) => isEssay(i) && !okMark(i, marks[i]));
+        if (!eff.full) {
+          const missing = this.smeLeft(att, eff.mine).filter((i) => isEssay(i) && !okMark(i, marks[i]));
           if (missing.length) return json({ error: `Mark ${missing.length === 1 ? 'your written answer' : `all ${missing.length} of your written answers`} first.` }, 400);
         }
-        const want = sc.full ? Object.keys(marks).map((k) => clampInt(k, 0, 199, -1)) : this.smeLeft(att, sc.mine);
+        const want = eff.full ? Object.keys(marks).map((k) => clampInt(k, 0, 199, -1)) : this.smeLeft(att, eff.mine);
         for (const i of want) {
           const mk = marks[i];
           if (!okMark(i, mk)) continue;
@@ -928,9 +934,9 @@ export class HubCore {
         const done = await this.qb.locked(att.id, async () => {
           const a = await this.ctx.storage.get('qb:attempt:' + att.id);
           if (a.review !== 'pending') return null;
-          if (!sc.full) {
+          if (!eff.full) {
             a.approved = a.approved || {};
-            for (const i of sc.mine) a.approved[a.questions[i].id] = a.approved[a.questions[i].id] || { by: me.email || me.id, name: who, at: Date.now() };
+            for (const i of eff.mine) a.approved[a.questions[i].id] = a.approved[a.questions[i].id] || { by: me.email || me.id, name: who, at: Date.now() };
             const allIn = this.reviewable(t, a).every((i) => a.approved[a.questions[i].id]);
             if (!allIn) { await this.ctx.storage.put('qb:attempt:' + a.id, a); return { waiting: true }; }
             const names = [...new Set(Object.values(a.approved).map((x) => x.name))];

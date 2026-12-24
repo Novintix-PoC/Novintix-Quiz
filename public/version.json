@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.1021",
-  "built": "24 Dec 2026, 10:21 am",
-  "summary": "Question reviewers also match older attempts by question wording"
+  "version": "2026.12.24.1050",
+  "built": "24 Dec 2026, 10:50 am",
+  "summary": "Owner or admin named for some questions can review and approve only those"
 }

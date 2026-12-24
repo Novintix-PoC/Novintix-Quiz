@@ -14,7 +14,11 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.24.1021 — current benchmark (built locally, not deployed)
+## 2026.12.24.1050 — current benchmark (built locally, not deployed)
+- **Owner or admin who is also named for some questions can review only those.** In Reviews, such a person gets "Only mine (N)" next to each result, and "Review only my questions" inside it. That shows and approves just their questions (like any reviewer); the result goes out when everyone has approved theirs. "Review all" still lets them mark and release everything.
+- Checks: new suite t41 (9 checks), t40 26, t32 23, full suite run.
+
+## 2026.12.24.1021 — built locally, not deployed (replaced by 2026.12.24.1050)
 - **Fix: reviewers matching on older attempts.** A question's reviewer is now also matched by the question's wording, so attempts taken before the quiz's questions had stable ids (older games and tests) still go to the right reviewer. The quiz's missing question ids are saved when you save the reviewers.
 - The owner's and admin's review page says why they see every question.
 - Checks: t40 26 checks, t32 23/23, full suite run.

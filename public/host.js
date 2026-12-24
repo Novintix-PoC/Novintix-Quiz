@@ -2895,7 +2895,7 @@ let shuffleDraft = null;
         done ? h('div', { class: 'muted small' }, `Released by ${x.reviewedByName} · ${when(x.reviewedAt)}`) : null,
         !done && x.progress ? h('div', { class: 'small' }, x.progress) : null,
         !done && x.mine && !x.left ? h('div', { class: 'small' }, 'You approved yours. Waiting for the other reviewers.') : null),
-      h('div', { class: 'qb-rowbtns' }, h('button', { class: done ? '' : 'cta', onclick: () => showReview(x.id) }, done ? 'View' : 'Review')));
+      h('div', { class: 'qb-rowbtns' }, h('button', { class: done ? '' : 'cta', onclick: () => showReview(x.id) }, done ? 'View' : x.alsoMine ? 'Review all' : 'Review'), !done && x.alsoMine ? h('button', { onclick: () => showReview(x.id, true) }, `Only mine (${x.mineLeft})`) : null));
     mount(app, pageHead({ current: 'reviews', title: 'Reviews', sub: 'Self Assessments that wait for a reviewer before the person sees the result. Open one, check the written answers (the system suggests the marks), add a comment if you like, and release it. One reviewer is enough.' }),
       h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, `Waiting (${r.waiting.length})`),
         r.waiting.length ? h('div', { class: 'stack', style: 'gap:8px' }, ...r.waiting.map((x) => row(x, false))) : h('p', { class: 'muted', style: 'margin:0' }, 'Nothing is waiting for review.')),
@@ -2913,10 +2913,10 @@ let shuffleDraft = null;
     return h('span', { class: 'mk-in' }, pct, h('span', { class: 'muted small' }, '% ='), pts, h('span', { class: 'muted small' }, `of ${max} points`));
   };
   const pctClass = (v) => (v >= 75 ? 'ok' : v >= 25 ? 'part' : 'no');
-  async function showReview(id) {
+  async function showReview(id, onlyMine) {
     app.classList.remove('live-mode');
     let a;
-    try { a = await api('GET', `/api/reviews/${id}`); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
+    try { a = await api('GET', `/api/reviews/${id}${onlyMine ? '/mine' : ''}`); } catch (e) { if (e.message !== 'AUTH') QL.toast(e.message); return; }
     const pending = a.review === 'pending';
     const mineOnly = a.scope === 'mine'; // a question reviewer: only their own written answers
     const locked = (r) => !pending || (mineOnly && r.approved);
@@ -2982,7 +2982,7 @@ let shuffleDraft = null;
     release.onclick = async () => {
       release.disabled = true;
       try {
-        const res = await api('POST', `/api/reviews/${id}/release`, { marks: Object.fromEntries(Object.entries(ticks).map(([i, v]) => [i, { percent: v, comment: cmts[i] || '' }])), comment: mineOnly ? '' : comment.value });
+        const res = await api('POST', `/api/reviews/${id}/release`, { marks: Object.fromEntries(Object.entries(ticks).map(([i, v]) => [i, { percent: v, comment: cmts[i] || '' }])), comment: mineOnly ? '' : comment.value, ...(onlyMine ? { onlyMine: true } : {}) });
         QL.toast(mineOnly && res && res.released === false ? 'Approved. The result goes out once the other reviewers have approved theirs.' : `Released. ${a.name || 'They'} can see the result now.`); showReviews();
       }
       catch (x) { release.disabled = false; if (x.message !== 'AUTH') QL.toast(x.message); }
@@ -2993,6 +2993,8 @@ let shuffleDraft = null;
       subHead({ back: showReviews, title: a.title, actions: [h('span', { class: 'pill' }, pending ? 'Waiting for review' : `Released by ${a.reviewedByName}`)] }),
       h('div', { class: 'card stack' }, h('div', null, h('b', null, a.name), ` · ${a.email} · finished ${QL.fmtIST(a.finishedAt)}`), totalLine,
         a.progress ? h('div', { class: 'small' }, a.progress) : null,
+        a.mineCount ? h('div', null, h('button', { type: 'button', onclick: () => showReview(id, true) }, `Review only my questions (${a.mineCount})`), h('span', { class: 'muted small' }, ' You are also named for some of these. This approves just yours; the result goes out when everyone has approved theirs.')) : null,
+        a.canAll ? h('div', null, h('button', { type: 'button', onclick: () => showReview(id) }, 'Show all questions'), h('span', { class: 'muted small' }, ' Opens the full view where you can mark and release everything.')) : null,
         a.seesAll ? h('div', { class: 'muted small' }, 'You see every question because you own this quiz or are an admin. Reviewers named for a question see only theirs.') : null,
         pending && essays.length > 1 && anySugg ? h('div', null, h('button', { type: 'button', onclick: () => essays.filter((r) => !locked(r)).forEach(useSystem) }, '✓ Use the system’s mark for all written answers')) : null),
       ...a.rows.map(qCard),
