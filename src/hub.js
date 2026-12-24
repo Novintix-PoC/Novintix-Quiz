@@ -857,19 +857,21 @@ export class HubCore {
     }
   }
   // "2 of 3 written answers approved · waiting for anita@x.com on Q3": for the owner and the admin.
-  async smeProgress(t, att) {
+  async smeProgress(t, att, detail) {
     if (!this.smeOf(t) || !att || att.review !== 'pending') return '';
-    const essays = this.reviewable(t, att).map((i) => [att.questions[i], i]);
-    if (!essays.length) return '';
-    const left = essays.filter(([x]) => !(att.approved && att.approved[x.id]));
+    const rev = this.reviewable(t, att);
+    if (!rev.length) return '';
+    const left = rev.filter((i) => !(att.approved && att.approved[att.questions[i].id]));
     const names = async (list) => {
       const out = [];
-      for (const k of list) { if (String(k).startsWith('group:')) { const g = await this.ctx.storage.get('group:' + String(k).slice(6)); out.push(g && g.name ? g.name : 'a group'); } else out.push(k); }
+      for (const k of list) { if (String(k).startsWith('group:')) { const g = await this.ctx.storage.get('group:' + String(k).slice(6)); out.push(g && g.name ? g.name : 'a group'); } else out.push(String(k).split('@')[0]); }
       return out.join(' or ');
     };
-    const who = [];
-    for (const [x, i] of left) who.push(`${await names(this.whoFor(t, x))} on Q${i + 1}`);
-    return `${essays.length - left.length} of ${essays.length} answers approved${left.length ? ' · waiting for ' + who.join(', ') : ''}`;
+    // One entry per reviewer, not per question.
+    const per = new Map();
+    for (const i of left) { const n = await names(this.whoFor(t, att.questions[i])); per.set(n, [...(per.get(n) || []), `Q${i + 1}`]); }
+    const who = [...per].sort((x, y) => y[1].length - x[1].length).map(([n, qs]) => detail ? `${n}: ${qs.join(', ')}` : `${n} (${qs.length})`);
+    return `${rev.length - left.length} of ${rev.length} approved${left.length ? ' · waiting for ' + who.join(detail ? '; ' : ', ') : ''}`;
   }
   async reviewRoute(me, p, m, body) {
     let mm;
@@ -898,7 +900,7 @@ export class HubCore {
         const base = { id: att.id, title: att.title, name: att.name, email: att.email, finishedAt: att.finishedAt || att.startedAt, review: att.review,
           reviewedByName: att.reviewedByName || '', reviewedAt: att.reviewedAt || 0, reviewComment: att.reviewComment || '' };
         const all = this.qb.reportRows(att).map((r, i) => ({ ...r, i, type: att.questions[i].type, approved: !!(att.approved && att.approved[att.questions[i].id]) }));
-        if (eff.full) return json({ ...base, mineCount: (sc.mine || []).length, score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: all, progress: await this.smeProgress(t, att), ...(this.smeOf(t) ? { seesAll: true } : {}) });
+        if (eff.full) return json({ ...base, mineCount: (sc.mine || []).length, score: this.qb.scoreOfAtt(att), total: att.questions.length, rows: all, progress: await this.smeProgress(t, att, true), ...(this.smeOf(t) ? { seesAll: true } : {}) });
         // A question reviewer sees only their own written answers.
         return json({ ...base, scope: 'mine', rows: all.filter((r) => eff.mine.includes(r.i)), left: this.smeLeft(att, eff.mine).length, canAll: !!eff.canAll });
       }

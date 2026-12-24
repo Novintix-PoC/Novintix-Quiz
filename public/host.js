@@ -2895,7 +2895,7 @@ let shuffleDraft = null;
         done ? h('div', { class: 'muted small' }, `Released by ${x.reviewedByName} · ${when(x.reviewedAt)}`) : null,
         !done && x.progress ? h('div', { class: 'small' }, x.progress) : null,
         !done && x.mine && !x.left ? h('div', { class: 'small' }, 'You approved yours. Waiting for the other reviewers.') : null),
-      h('div', { class: 'qb-rowbtns' }, h('button', { class: done ? '' : 'cta', onclick: () => showReview(x.id) }, done ? 'View' : x.alsoMine ? 'Review all' : 'Review'), !done && x.alsoMine ? h('button', { onclick: () => showReview(x.id, true) }, `Only mine (${x.mineLeft})`) : null));
+      h('div', { class: 'qb-rowbtns' }, h('button', { class: done ? '' : 'cta', onclick: () => showReview(x.id) }, done ? 'View' : x.alsoMine && x.mineLeft ? 'Review all' : 'Review'), !done && x.alsoMine && x.mineLeft ? h('button', { onclick: () => showReview(x.id, true) }, `Only mine (${x.mineLeft})`) : null));
     mount(app, pageHead({ current: 'reviews', title: 'Reviews', sub: 'Self Assessments that wait for a reviewer before the person sees the result. Open one, check the written answers (the system suggests the marks), add a comment if you like, and release it. One reviewer is enough.' }),
       h('div', { class: 'card stack' }, h('h3', { class: 'card-h', style: 'margin:0' }, `Waiting (${r.waiting.length})`),
         r.waiting.length ? h('div', { class: 'stack', style: 'gap:8px' }, ...r.waiting.map((x) => row(x, false))) : h('p', { class: 'muted', style: 'margin:0' }, 'Nothing is waiting for review.')),

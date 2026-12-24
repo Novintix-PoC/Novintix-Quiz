@@ -14,7 +14,11 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.24.1150 — current benchmark (built locally, not deployed)
+## 2026.12.24.1343 — current benchmark (built locally, not deployed)
+- **Tidier review status.** The status line in Reviews was one long sentence naming a reviewer for every question. It is now short and grouped by reviewer, e.g. "5 of 30 approved · waiting for saurabh.rs (9), shakkil.ahamed (6)". Inside a result it lists each reviewer's question numbers. "Only mine" is hidden when you have none left.
+- Checks: t40 updated, t32, t40, t41 and the full suite re-run.
+
+## 2026.12.24.1150 — built locally, not deployed (replaced by 2026.12.24.1343)
 - **Fix: Results page player cards.** A player with a long "Left page" warning (many questions) squeezed the name into one letter per line and pushed the buttons out of the card. The score and warnings column now has a limited width and wraps.
 - Checks: style change only; t32, t40 and t41 re-run.
 
