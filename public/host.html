@@ -729,10 +729,11 @@
     .qb-test-title { font-weight: 700; margin-bottom: 2px; overflow-wrap: anywhere; }
     .qb-player { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); }
     .qb-player + .qb-player { margin-top: 10px; }
-    .qb-player-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+    .qb-player-head { display: grid; grid-template-columns: minmax(120px, 1fr) fit-content(55%); gap: 12px; align-items: start; }
     .qb-player-head .who { min-width: 0; flex: 1; }
     .qb-player-head .who b { overflow-wrap: anywhere; }
-    .qb-score { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; white-space: nowrap; height: auto; }
+    .qb-score { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; white-space: normal; text-align: right; min-width: 0; height: auto; }
+    .qb-score .away-flag { white-space: normal; }
     .qb-score .qb-status { height: auto; align-self: flex-end; line-height: 1.2; }
     .qb-score .big-num { font-size: 1.3rem; font-weight: 800; }
     .qb-score-num { display: flex; align-items: baseline; gap: 4px; }

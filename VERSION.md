@@ -14,7 +14,11 @@ Every deployed build gets an entry here. The live version is shown in the corner
 
 ---
 
-## 2026.12.24.1050 — current benchmark (built locally, not deployed)
+## 2026.12.24.1150 — current benchmark (built locally, not deployed)
+- **Fix: Results page player cards.** A player with a long "Left page" warning (many questions) squeezed the name into one letter per line and pushed the buttons out of the card. The score and warnings column now has a limited width and wraps.
+- Checks: style change only; t32, t40 and t41 re-run.
+
+## 2026.12.24.1050 — built locally, not deployed (replaced by 2026.12.24.1150)
 - **Owner or admin who is also named for some questions can review only those.** In Reviews, such a person gets "Only mine (N)" next to each result, and "Review only my questions" inside it. That shows and approves just their questions (like any reviewer); the result goes out when everyone has approved theirs. "Review all" still lets them mark and release everything.
 - Checks: new suite t41 (9 checks), t40 26, t32 23, full suite run.
 

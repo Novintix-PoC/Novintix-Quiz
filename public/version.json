@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.1050",
-  "built": "24 Dec 2026, 10:50 am",
-  "summary": "Owner or admin named for some questions can review and approve only those"
+  "version": "2026.12.24.1150",
+  "built": "24 Dec 2026, 11:50 am",
+  "summary": "Fix: Results player cards with a long left-page warning"
 }
